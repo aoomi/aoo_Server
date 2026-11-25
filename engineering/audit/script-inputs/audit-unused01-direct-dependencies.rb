@@ -22,6 +22,15 @@ module Unused01DirectDependencies
     /rocketmq-client/ => 'RocketMQ reflective listener/runtime factory',
     /com\.alibaba:druid:jar/ => 'configured JDBC pool runtime'
   }.freeze
+  JUNIT_AGGREGATE_COORDINATE = 'org.junit.jupiter:junit-jupiter:jar:6.0.3:test'
+  JUNIT_AGGREGATE_MODULES = [
+    'Aoo Game SPI 1.0.0-SNAPSHOT',
+    'game-common 1.0.0-SNAPSHOT',
+    'game-category-poker 1.0.0-SNAPSHOT',
+    'game-poker-cx 1.0.0-SNAPSHOT'
+  ].freeze
+  JUNIT_AGGREGATE_REASON =
+    'JUnit aggregate/engine test-runtime; junit-jupiter-api is separately reported used-undeclared'.freeze
 
   module_function
 
@@ -59,7 +68,12 @@ module Unused01DirectDependencies
 
     dynamic = dynamic_evidence(root)
     classified = unused.map do |item|
-      reason = PROTECTED_PATTERNS.find { |pattern, _| item[:coordinate].match?(pattern) }&.last
+      reason = if item[:coordinate] == JUNIT_AGGREGATE_COORDINATE &&
+                  JUNIT_AGGREGATE_MODULES.include?(item[:module])
+                 JUNIT_AGGREGATE_REASON
+               else
+                 PROTECTED_PATTERNS.find { |pattern, _| item[:coordinate].match?(pattern) }&.last
+               end
       item.merge(reason: reason)
     end
     unproved = classified.select { |item| item[:reason].nil? }

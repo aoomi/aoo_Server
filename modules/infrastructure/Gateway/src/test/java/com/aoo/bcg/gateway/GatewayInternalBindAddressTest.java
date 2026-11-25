@@ -10,10 +10,35 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
+import io.netty.bootstrap.ServerBootstrap;
+import io.netty.channel.ChannelInitializer;
+import io.netty.channel.nio.NioEventLoopGroup;
+import io.netty.channel.socket.SocketChannel;
+import io.netty.channel.socket.nio.NioServerSocketChannel;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class GatewayInternalBindAddressTest {
+    @Test void publicBindDefaultsToAndOnlyAcceptsLiteralIpv4Loopback() throws Exception {
+        assertEquals("127.0.0.1",GatewayApplication.publicBindAddress(null,null).getHostAddress());
+        assertEquals("127.0.0.1",GatewayApplication.publicBindAddress("127.0.0.1","invalid").getHostAddress());
+        assertEquals("127.0.0.1",GatewayApplication.publicBindAddress(null,"127.0.0.1").getHostAddress());
+        for(String address:new String[]{""," ","127.0.0.1 ","127.0.0.1\n","0.0.0.0","127.0.0.2","10.0.0.1","192.168.1.1","8.8.8.8","localhost","gateway","::","::1"})
+            assertThrows(IllegalArgumentException.class,()->GatewayApplication.publicBindAddress(address));
+    }
+
+    @Test void publicGatewayListenerActuallyBindsOnlyLiteralLoopback() throws Exception {
+        var boss=new NioEventLoopGroup(1);var workers=new NioEventLoopGroup(1);io.netty.channel.Channel listener=null;
+        try{
+            var bootstrap=new ServerBootstrap().group(boss,workers).channel(NioServerSocketChannel.class).childHandler(new ChannelInitializer<SocketChannel>(){@Override protected void initChannel(SocketChannel channel){}});
+            listener=GatewayApplication.bindPublic(bootstrap,GatewayApplication.publicBindAddress("127.0.0.1"),0).sync().channel();
+            var address=(java.net.InetSocketAddress)listener.localAddress();
+            assertEquals("127.0.0.1",address.getAddress().getHostAddress());assertTrue(address.getPort()>0);
+        }finally{
+            if(listener!=null)listener.close().sync();boss.shutdownGracefully().sync();workers.shutdownGracefully().sync();
+        }
+    }
+
     @Test void defaultsToNumericLoopbackOnlyWhenConfigurationIsAbsent() throws Exception {
         assertEquals("127.0.0.1", GatewayApplication.internalBindAddress(null, null).getHostAddress());
         assertEquals("127.0.0.7", GatewayApplication.internalBindAddress("127.0.0.7").getHostAddress());

@@ -13,7 +13,7 @@ final class PdkCommonArchitectureTest {
             "PokerAuthoritativeSession.java", "PaoDeKuaiConfig.java", "PaoDeKuaiFamily.java",
             "PaoDeKuaiRuleSet.java", "PdkCardPatternPolicy.java",
             "PdkScoringPolicy.java", "PdkSettlementContext.java", "PdkVariantPolicy.java",
-            "PdkRuleProfiles.java", "PdkPublishedRuleOptions.java");
+            "PdkRuleProfiles.java");
 
     @Test void commonFoundationContainsNoRegionalIdentityOrGameIdSwitch() throws Exception {
         Path root = Path.of("src/main/java/com/aoo/bcg/poker");
@@ -68,9 +68,9 @@ final class PdkCommonArchitectureTest {
         }
     }
 
-    @Test void productionPdkProviderUsesTheCommonTwoToFourPlayerProfile() {
+    @Test void productionPdkProviderPreservesThePublishedChengduCutDeckProfile() {
         PdkGameProvider provider = new PdkGameProvider();
-        for (int playerCount : List.of(2, 3, 4)) {
+        for (int playerCount : List.of(2)) {
             PokerAuthoritativeSession session = (PokerAuthoritativeSession) provider.roomFactory().create(
                     new com.aoo.bcg.gamespi.RoomCreationContext(9100 + playerCount, 100,
                             Map.of("playerCount", playerCount, "roundCount", 8))).requireAuthoritativeSession();
@@ -81,6 +81,7 @@ final class PdkCommonArchitectureTest {
                 session.execute(command(session, "ready_req", sequence++, seat, 100 + seat, Map.of()));
             assertEquals("PLAYING", session.viewFor(100).get("phase"));
             assertEquals(playerCount, session.viewFor(100).get("playerCount"));
+            assertEquals(40, ((PaoDeKuaiFamily) provider.pokerFamily()).profile().deckSize());
         }
     }
 

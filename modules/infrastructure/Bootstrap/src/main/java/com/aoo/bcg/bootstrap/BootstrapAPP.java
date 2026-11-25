@@ -9,6 +9,7 @@ import com.aoo.bcg.hall.http.HallRequestAuthenticator;
 import com.aoo.bcg.lobby.JdbcLobbyRepository;
 import com.aoo.bcg.club.ClubHttpRoutes;
 import com.aoo.bcg.club.JdbcClubService;
+import com.aoo.bcg.common.config.RuntimeConfigKey;
 import com.aoo.bcg.common.persistence.DriverManagerDataSource;
 import com.aoo.bcg.common.id.DistributedIdGenerator;
 import com.aoo.bcg.billing.*;
@@ -42,6 +43,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 
 import java.net.InetSocketAddress;
+import java.net.InetAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -238,7 +240,7 @@ public final class BootstrapAPP {
         int port=Integer.parseInt(value("account.http.port","ACCOUNT_HTTP_PORT","8096"));
         var source=new DriverManagerDataSource(url,user,password);
         try(var connection=source.getConnection();var query=connection.prepareStatement("SELECT 1 FROM aoo_account LIMIT 1")){query.executeQuery();}
-        HttpServer server=HttpServer.create(new InetSocketAddress(port),128);
+        HttpServer server=HttpServer.create(publicSocketAddress(port),128);
         Clock clock=Clock.systemUTC();ObjectMapper json=new ObjectMapper().findAndRegisterModules();
         var replacementNotifier=new com.aoo.bcg.account.HttpGatewaySessionReplacementNotifier(
                 java.net.URI.create(required("account.gateway.internal.url","ACCOUNT_GATEWAY_INTERNAL_URL","account")),
@@ -307,7 +309,7 @@ public final class BootstrapAPP {
         int port=Integer.parseInt(value("version.http.port","VERSION_HTTP_PORT","8095"));
         var source=new DriverManagerDataSource(url,user,password);
         try(var connection=source.getConnection();var query=connection.prepareStatement("SELECT 1 FROM aoo_client_release LIMIT 1")){query.executeQuery();}
-        HttpServer server=HttpServer.create(new InetSocketAddress(port),128);
+        HttpServer server=HttpServer.create(publicSocketAddress(port),128);
         new VersionHttpRoutes(new JdbcVersionRepository(source),new ObjectMapper().findAndRegisterModules(),clientToken,token,Clock.systemUTC()).mount(server);
         server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());server.start();
         System.out.println("version/notice/update routes mounted by Bootstrap on "+port);return server;
@@ -328,7 +330,7 @@ public final class BootstrapAPP {
         var source=new DriverManagerDataSource(url,user,password);
         try(var connection=source.getConnection();var query=connection.prepareStatement("SELECT 1 FROM aoo_compiled_index_active LIMIT 1")){query.executeQuery();}
         var runtimeMetadataProjection=loadRegistry().requireRuntimeMetadataProjection();
-        ObjectMapper json=new ObjectMapper().findAndRegisterModules();HttpServer server=HttpServer.create(new InetSocketAddress(port),128);
+        ObjectMapper json=new ObjectMapper().findAndRegisterModules();HttpServer server=HttpServer.create(publicSocketAddress(port),128);
         Clock hallClock=Clock.systemUTC();var roomAuthority=new com.aoo.bcg.lobby.LobbyHttpRoomAuthorityPort(java.net.URI.create(required("hall.room.authority.url","HALL_ROOM_AUTHORITY_URL","hall")),required("hall.room.authority.token","HALL_ROOM_AUTHORITY_TOKEN","hall"),json);JdbcLobbyRepository hallRepository=new JdbcLobbyRepository(source,json,hallClock,roomAuthority,runtimeMetadataProjection);
         var sagaStore=new com.aoo.bcg.lobby.LobbyRoomCreateSagaStore(source,json);
         var sagaBilling=roomBillingLifecycle(source,new DistributedIdGenerator(Long.parseLong(value("hall.billing.node.id","HALL_BILLING_NODE_ID","38")),hallClock),hallClock);
@@ -424,6 +426,18 @@ public final class BootstrapAPP {
         return required(property,environment,service);
     }
     private static String value(String property,String environment,String fallback){String propertyValue=System.getProperty(property);return propertyValue!=null?propertyValue:System.getenv().getOrDefault(environment,fallback);}
+
+    static InetAddress publicBindAddress(String propertyValue,String environmentValue)throws java.net.UnknownHostException{
+        return publicBindAddress(propertyValue!=null?propertyValue:environmentValue);
+    }
+    static InetAddress publicBindAddress(String configured)throws java.net.UnknownHostException{
+        String literal=configured==null?"127.0.0.1":configured;
+        if(!"127.0.0.1".equals(literal))throw new IllegalArgumentException("public bind must be the literal IPv4 loopback address 127.0.0.1");
+        return InetAddress.getByAddress(new byte[]{127,0,0,1});
+    }
+    static InetSocketAddress publicSocketAddress(int port)throws java.net.UnknownHostException{
+        return new InetSocketAddress(publicBindAddress(System.getProperty(RuntimeConfigKey.PUBLIC_BIND_ADDRESS.canonicalName()),System.getenv(RuntimeConfigKey.PUBLIC_BIND_ADDRESS.environmentName())),port);
+    }
 
     static GameRegistry loadRegistry() {
         return ProviderCatalogAssembler.production();

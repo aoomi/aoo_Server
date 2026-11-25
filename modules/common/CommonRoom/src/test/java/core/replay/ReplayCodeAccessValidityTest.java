@@ -72,7 +72,7 @@ class ReplayCodeAccessValidityTest {
         private final JdbcReplayCodeRepository repo;
 
         Fixture() throws Exception {
-            source.setURL("jdbc:h2:mem:replay-access-" + UUID.randomUUID() + ";MODE=MySQL");
+            source.setURL("jdbc:h2:mem:replay-access-" + UUID.randomUUID() + ";MODE=MySQL;TIME ZONE=UTC");
             keeper = source.getConnection();
             execute("SET TIME ZONE 'UTC'");
             execute("CREATE TABLE replay_participant(room_id BIGINT,set_id INT,player_id BIGINT)");

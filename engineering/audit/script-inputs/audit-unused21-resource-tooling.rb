@@ -28,20 +28,41 @@ unreferenced_duplicate_fonts = font_rows.group_by { |row| row[:sha256] }.values.
   rows.length > 1 ? rows.select { |row| row[:referenceCount].zero? } : []
 end
 
+policy = JSON.parse(root.join('config/client-profile-allowlist.json').read)
+allowed_platforms = Array(policy['allowedPlatforms']).map(&:to_s)
+pipeline_policy = policy['resourcePipeline']
 builder = JSON.parse(client.join('profiles/v2/packages/builder.json').read)
-options = builder.dig('BuildTaskManager', 'taskMap')&.values&.first&.dig('options') || {}
+task_map = builder.dig('BuildTaskManager', 'taskMap') || {}
+configured_tasks = task_map.map do |id, task|
+  options = task['options'] || {}
+  { id: id.to_s, platform: options['platform'], packAutoAtlas: options['packAutoAtlas'],
+    skipCompressTexture: options['skipCompressTexture'] }
+end
+allowed_tasks = configured_tasks.select { |task| allowed_platforms.include?(task[:platform]) }
+tracked_builder = JSON.parse(client.join('settings/v2/packages/builder.json').read)
 errors = []
 errors << "resource processing packages remain: #{packages.map { |x| x[:name] }.join(', ')}" unless packages.empty?
 errors << "unowned stylesheet pipeline inputs remain: #{style_sources.join(', ')}" unless style_sources.empty?
 errors << "unreferenced duplicate fonts remain: #{unreferenced_duplicate_fonts.map { |x| x[:path] }.join(', ')}" unless unreferenced_duplicate_fonts.empty?
-errors << 'Creator auto-atlas owner is not enabled' unless options['packAutoAtlas'] == true
-errors << 'Creator texture compression was bypassed' unless options['skipCompressTexture'] == false
+unless pipeline_policy.is_a?(Hash) && pipeline_policy['packAutoAtlas'] == true &&
+       pipeline_policy['skipCompressTexture'] == false
+  errors << 'tracked resource pipeline policy must use typed packAutoAtlas=true and skipCompressTexture=false'
+end
+allowed_tasks.each do |task|
+  errors << "Creator auto-atlas owner is not enabled for task #{task[:id]}" unless task[:packAutoAtlas] == true
+  errors << "Creator texture compression was bypassed for task #{task[:id]}" unless task[:skipCompressTexture] == false
+end
 
 report = {
   task: 'UNUSED21', status: errors.empty? ? 'passed' : 'failed',
   externalResourcePackages: packages, stylesheetSources: style_sources.map { |p| p.delete_prefix(client.to_s + '/') },
   fonts: font_rows, unreferencedDuplicateFonts: unreferenced_duplicate_fonts,
-  creatorPipeline: { version: '3.8.8', packAutoAtlas: options['packAutoAtlas'], skipCompressTexture: options['skipCompressTexture'], genMipmaps: false },
+  creatorPipeline: {
+    version: '3.8.8', authority: 'tracked-policy', policy: pipeline_policy,
+    configuredTaskCount: configured_tasks.length, allowedTaskCount: allowed_tasks.length,
+    configuredTasks: configured_tasks, ignoredEmptyTaskMap: task_map.empty?,
+    genMipmaps: tracked_builder.dig('textureCompressConfig', 'genMipmaps')
+  },
   legacyAtlasPolicy: 'PAC/PLIST/Spine atlas files are migration inputs or runtime data, not executable plugins; keep while 2.22 capability references remain.',
   errors: errors
 }

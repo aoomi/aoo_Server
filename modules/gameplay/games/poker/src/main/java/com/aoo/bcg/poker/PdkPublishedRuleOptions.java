@@ -467,6 +467,30 @@ public final class PdkPublishedRuleOptions {
         return Map.copyOf(migrated);
     }
 
+    /** Migrates only the exact record-rendered identity emitted by the pre-canonical runtime. */
+    public static Map<String,Object> migrateExactWaitingRecordIdentity(
+            Map<String,Object> state, PaoDeKuaiFamily family) {
+        Objects.requireNonNull(state);
+        Objects.requireNonNull(family);
+        String persisted = String.valueOf(state.get("ruleSnapshotKey"));
+        if (family.ruleSnapshotKey().equals(persisted)) return state;
+        String legacy = sha256(family.profile() + "|" + family.rules().config());
+        if (!"WAITING".equals(state.get("state")) || !legacy.equals(persisted)) return state;
+        Map<String,Object> migrated = new LinkedHashMap<>(state);
+        migrated.put("ruleSnapshotKey", family.ruleSnapshotKey());
+        return Map.copyOf(migrated);
+    }
+
+    private static String sha256(String value) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(
+                    value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
     private static boolean allowsPairs(PaoDeKuaiConfig.AttachmentMode mode) {
         return mode.allowsPairs();
     }

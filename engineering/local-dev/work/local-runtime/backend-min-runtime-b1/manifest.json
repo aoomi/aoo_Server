@@ -1,0 +1,35 @@
+{
+  "schema": "aoo-backend-legacy-runtime/v1",
+  "attempt": "backend-legacy-runtime-impl-b1",
+  "claimLimit": "2026-11-20 unprovenanced legacy JARs; local Version/Account/Hall/Gateway health only; not current HEAD, not a build or release candidate, not production",
+  "root": "/Users/aoo/Code/Game/aoo/Server/engineering/local-dev/work/local-runtime/backend-min-runtime-b1",
+  "nodeCount": 22,
+  "nodes": ["manifest.json","version-run.sh","account-run.sh","hall-run.sh","gateway-run.sh","version.plist","account.plist","hall.plist","gateway.plist","status.sh","health.sh","stop.sh","pids","pids/version.pid","pids/account.pid","pids/hall.pid","pids/gateway.pid","logs","logs/version.log","logs/account.log","logs/hall.log","logs/gateway.log"],
+  "staticFiles": {
+    "version-run.sh":{"sha256":"598d5716e9da6d864a76c2d4c89c24f20bc709d99875daf49525c340433c71a6","size":1407,"mode":"0700"},
+    "account-run.sh":{"sha256":"b9527ed9c83f88706d049da24d11cd638788237e56b897e762b35c079dd49e63","size":1686,"mode":"0700"},
+    "hall-run.sh":{"sha256":"b1a3bb300769bff367cb5c38ecb21b9fe3668bb7809bc1f19b3e3f46fc9738b8","size":1823,"mode":"0700"},
+    "gateway-run.sh":{"sha256":"87141f6ef57731ac1bf868cf9e6a466746eadf5b4fe0960aa0de471cf415c8b6","size":2015,"mode":"0700"},
+    "version.plist":{"sha256":"a4fae1bd1c08f957ac2b3cdfe5f4b14bdbff0df6d97ff42dd54646c9f14639b6","size":898,"mode":"0600"},
+    "account.plist":{"sha256":"d3f4984f94a86649933e884d1d36c6fcd5dd5e6530100c5555f82407dfbfffd3","size":898,"mode":"0600"},
+    "hall.plist":{"sha256":"bb5b4025c8cd80ec226b67dab8106ec9d47d0e17edb8d1e3ec5a5e2fe2c305ed","size":886,"mode":"0600"},
+    "gateway.plist":{"sha256":"5b209bb9ad09956139684874763a95454ec315c7d165e403906d7ebfe284c65a","size":898,"mode":"0600"},
+    "status.sh":{"sha256":"ad25d9e13e98259e75e0f9693122627d1b8bea19c1062806a9293e873eba3468","size":785,"mode":"0700"},
+    "health.sh":{"sha256":"86cfae33693593a41472f9666150d304b5056754897cf442cdebce1d953a2c58","size":1275,"mode":"0700"},
+    "stop.sh":{"sha256":"31bad7db1a25fe52fbdad06d397f5f425ad196231e842347d5c95ab1caa315ca","size":667,"mode":"0700"}
+  },
+  "classpath": {
+    "version":{"root":"/Users/aoo/Code/Game/aoo/Server/build-only/temporary/local-runtime-classpath/bootstrap-20261120051201-17450","entries":163,"digest":"dc63dd427156a4a1a4cb47dc67b022deeb4dc043a9b6be33356ab38c7290a040"},
+    "account":{"root":"/Users/aoo/Code/Game/aoo/Server/build-only/temporary/local-runtime-classpath/bootstrap-20261120050429-13488","entries":163,"digest":"004dd8abb379615b908fd59eb620dccdc4574e2db0567465e2c547ae733de43c"},
+    "hall":{"root":"/Users/aoo/Code/Game/aoo/Server/build-only/temporary/local-runtime-classpath/bootstrap-20261120050904-16034","entries":163,"digest":"bc45eb3215f44ae90573bada26f1996cb0698825a2e0539992409a7343d07775"},
+    "gateway":{"root":"/Users/aoo/Code/Game/aoo/Server/build-only/temporary/local-runtime-classpath/bootstrap-20261120050938-16429","entries":163,"digest":"021f391a52eac92b1a47d1dee181652bf984685039ab8fe9b6f3fd73658411f2"}
+  },
+  "services": {
+    "version":{"label":"com.aoo.bcg.local.backend-min-runtime-b1.version","port":8095,"health":"/health/version","required":{"status":"UP","persistence":"jdbc","signingKeyCustody":"external"}},
+    "account":{"label":"com.aoo.bcg.local.backend-min-runtime-b1.account","port":8096,"health":"/health/account","required":{"status":"UP","persistence":"jdbc"}},
+    "hall":{"label":"com.aoo.bcg.local.backend-min-runtime-b1.hall","port":8093,"health":"/health/hall","required":{"status":"UP","persistence":"jdbc","roomCreateSaga":"UP","recordReplay":"UP"}},
+    "gateway":{"label":"com.aoo.bcg.local.backend-min-runtime-b1.gateway","port":8080,"health":"/health/gateway","required":{"status":"ready","code":"GATEWAY_READY"},"authorityPort":18080,"authorityHealth":"/internal/v1/health/room-authority","authorityRequired":{"status":"ready","code":"ROOM_AUTHORITY_READY"}}
+  },
+  "mysql":{"id":"b8a4e11c1b607a913721524623f52c4c0e599787eedb0b7a880af8d6bef74a0c","name":"/aoo-local-lobby-r1-mysql","owner":"local-lobby-r1","mapping":"127.0.0.1:13306->3306/tcp","policy":"read-only dependency"},
+  "acceptedLauncherSha256":"ee93bccc3c69ae4d959ba592839237f22339097d367d97dc7beb83591bbe3ebf"
+}

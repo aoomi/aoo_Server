@@ -136,7 +136,7 @@ final class PdkGameProvider extends RegionalPokerProvider implements PokerGamePr
    }
    restoredState=Map.copyOf(corrected);
   }else restoredState=PdkPublishedRuleOptions.migrateVerifiedLegacySnapshotIdentity(
-    s,restoredFamily);
+    PdkPublishedRuleOptions.migrateExactWaitingRecordIdentity(s,restoredFamily),restoredFamily);
   return PokerAuthoritativeSession.restore(restoredState,restoredFamily);
  }
  private static int number(Map<String,Object>rules,String key,int fallback){

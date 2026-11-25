@@ -1,6 +1,7 @@
 package com.aoo.bcg.gateway;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.aoo.bcg.common.config.RuntimeConfigKey;
 import com.aoo.bcg.common.persistence.DriverManagerDataSource;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.channel.*;
@@ -41,6 +42,7 @@ public final class GatewayApplication {
     public static void main(String[] args)throws Exception{
         String url=required("gateway.database.url","GATEWAY_DATABASE_URL"),user=required("gateway.database.user","GATEWAY_DATABASE_USER"),password=value("gateway.database.password","GATEWAY_DATABASE_PASSWORD","");
         int port=Integer.parseInt(value("gateway.http.port","GATEWAY_HTTP_PORT","8080"));
+        var publicBind=publicBindAddress(System.getProperty(RuntimeConfigKey.PUBLIC_BIND_ADDRESS.canonicalName()),System.getenv(RuntimeConfigKey.PUBLIC_BIND_ADDRESS.environmentName()));
         Set<String> origins=Set.of(required("gateway.official.origins","GATEWAY_OFFICIAL_ORIGINS").split(","));
         boolean allowInsecureLanPreview=Boolean.parseBoolean(value("gateway.allow.insecure.lan.preview","GATEWAY_ALLOW_INSECURE_LAN_PREVIEW","false"));
         DataSource source=new DriverManagerDataSource(url,user,password);GatewayDatabaseBootstrap.verify(source);
@@ -65,7 +67,7 @@ public final class GatewayApplication {
                 Thread.ofPlatform().name("gateway-authority-",0).factory(),4096,
                 RejectedExecutionHandlers.reject());
         Runtime.getRuntime().addShutdownHook(new Thread(()->{internalAuthority.stop(0);production.authority().close();authorityWorkers.shutdownGracefully();boss.shutdownGracefully();workers.shutdownGracefully();},"gateway-shutdown"));
-        new ServerBootstrap().group(boss,workers).channel(NioServerSocketChannel.class).childHandler(new ChannelInitializer<SocketChannel>(){protected void initChannel(SocketChannel ch){ch.pipeline().addLast(new HttpServerCodec(),new HttpObjectAggregator(16*1024),new Ingress(tickets,json,origins,authorityWorkers,webSockets,http,version,account,hall,social,allowInsecureLanPreview,production.authority(),preview));}}).bind(port).sync().channel().closeFuture().sync();
+        bindPublic(new ServerBootstrap().group(boss,workers).channel(NioServerSocketChannel.class).childHandler(new ChannelInitializer<SocketChannel>(){protected void initChannel(SocketChannel ch){ch.pipeline().addLast(new HttpServerCodec(),new HttpObjectAggregator(16*1024),new Ingress(tickets,json,origins,authorityWorkers,webSockets,http,version,account,hall,social,allowInsecureLanPreview,production.authority(),preview));}}),publicBind,port).sync().channel().closeFuture().sync();
     }
 
     static final class Ingress extends SimpleChannelInboundHandler<FullHttpRequest>{
@@ -144,6 +146,20 @@ public final class GatewayApplication {
         private void cors(ChannelHandlerContext c,FullHttpResponse out){String origin=c.channel().attr(CORS_ORIGIN).get();if(origin!=null)out.headers().set(HttpHeaderNames.ACCESS_CONTROL_ALLOW_ORIGIN,origin).set(HttpHeaderNames.VARY,"Origin");}
         private void send(ChannelHandlerContext c,HttpResponseStatus status,Object body){try{byte[] bytes=json.writeValueAsBytes(body);FullHttpResponse out=new DefaultFullHttpResponse(HttpVersion.HTTP_1_1,status,io.netty.buffer.Unpooled.wrappedBuffer(bytes));out.headers().set(HttpHeaderNames.CONTENT_TYPE,"application/json; charset=utf-8").setInt(HttpHeaderNames.CONTENT_LENGTH,bytes.length).set(HttpHeaderNames.CACHE_CONTROL,"no-store");cors(c,out);c.writeAndFlush(out).addListener(ChannelFutureListener.CLOSE);}catch(Exception failure){c.close();}}
     }
+    static java.net.InetAddress publicBindAddress(String propertyValue,String environmentValue)throws java.net.UnknownHostException{
+        return publicBindAddress(propertyValue!=null?propertyValue:environmentValue);
+    }
+    static java.net.InetAddress publicBindAddress(String configured)throws java.net.UnknownHostException{
+        String literal=configured==null?"127.0.0.1":configured;
+        if(!"127.0.0.1".equals(literal))throw new IllegalArgumentException("public bind must be the literal IPv4 loopback address 127.0.0.1");
+        return java.net.InetAddress.getByAddress(new byte[]{127,0,0,1});
+    }
+    static io.netty.channel.ChannelFuture bindPublic(ServerBootstrap bootstrap,java.net.InetAddress bindAddress,int port){
+        try{bindAddress=publicBindAddress(Objects.requireNonNull(bindAddress,"public bind address").getHostAddress());}
+        catch(java.net.UnknownHostException impossible){throw new IllegalArgumentException("invalid public bind address",impossible);}
+        return bootstrap.bind(new java.net.InetSocketAddress(bindAddress,port));
+    }
+
     /** Internal listeners default to loopback; deployments may explicitly select a private IPv4 interface. */
     static java.net.InetAddress internalBindAddress(String propertyValue, String environmentValue) throws java.net.UnknownHostException {
         return internalBindAddress(propertyValue != null ? propertyValue : environmentValue);

@@ -31,7 +31,9 @@ MYSQL_PASSWORD="${AOO_LOCAL_MYSQL_PASSWORD:?local MySQL password required}"
 # commands intentionally use short JDBC scopes, so that handshake dominated the
 # Gateway CPU and delayed entry, leave and gameplay acknowledgements. Production
 # URLs are supplied by deployment and are not affected by this local-only policy.
-DB_URL="jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DATABASE}?useUnicode=true&characterEncoding=UTF-8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&sslMode=DISABLED"
+# Local loopback MySQL 8.4 only: Connector/J may retrieve the ephemeral RSA key
+# because TLS is disabled here. Production deployments must never inherit this.
+DB_URL="jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DATABASE}?useUnicode=true&characterEncoding=UTF-8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&sslMode=DISABLED&allowPublicKeyRetrieval=true"
 fi
 
 port_open(){ nc -z 127.0.0.1 "$1" >/dev/null 2>&1; }

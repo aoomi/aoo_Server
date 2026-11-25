@@ -15,7 +15,8 @@ final class PdkUnlimitedOperationTest {
                 Map.of("operationTimeoutSeconds", 0), PaoDeKuaiConfig.defaults());
         assertTrue(config.advancedRules().unlimitedOperationTime());
         assertEquals(0, PdkPublishedRuleOptions.snapshot(config).get("operationTimeoutSeconds"));
-        PaoDeKuaiFamily family = new PaoDeKuaiFamily(config);
+        PaoDeKuaiFamily family = new PaoDeKuaiFamily(config,
+                PdkRuleProfiles.flexibleTwoToFourPlayers("pdk-v1", null));
         PokerAuthoritativeSession room = new PokerAuthoritativeSession(2, 20, 2, 9, family);
         room.execute(request("join_req", "join", 1, "21", 1));
         room.execute(request("ready_req", "ready-owner", 2, "20", 0));

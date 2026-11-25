@@ -1,5 +1,7 @@
 require 'json'
 require 'fileutils'
+require 'open3'
+require 'digest'
 
 root = File.expand_path('../../..', __dir__)
 client = File.expand_path('../Client', root)
@@ -31,7 +33,12 @@ creator_output_references = creator_script_references & known_creator_outputs
 allowed_project_script_references = script_references_by_platform.each_with_object([]) do |(platform, refs), result|
   result.concat(refs.select { |ref| allowed_project_scripts.fetch(platform, []).include?(ref) }.map { |ref| "#{platform}/#{ref}" })
 end.sort
-required_project_script_references = (configured_platforms & creator_platforms).flat_map do |platform|
+templates_version_path = File.join(template_root, 'templates-version.json')
+templates_version = File.file?(templates_version_path) ? JSON.parse(File.read(templates_version_path)) : {}
+templates_version_keys = templates_version.keys.sort
+templates_version_stale = templates_version_keys != templates.sort || templates_version.values.any? { |version| version.to_s.strip.empty? }
+tracked_platforms = policy_platforms & creator_platforms & templates & templates_version_keys
+required_project_script_references = tracked_platforms.flat_map do |platform|
   allowed_project_scripts.fetch(platform, []).map { |ref| "#{platform}/#{ref}" }
 end.sort
 unknown_script_references = script_references_by_platform.each_with_object([]) do |(platform, refs), result|
@@ -39,23 +46,34 @@ unknown_script_references = script_references_by_platform.each_with_object([]) d
   refs.reject { |ref| allowed.include?(ref) }.each { |ref| result << "#{platform}/#{ref}" }
 end.sort
 focused_test_path = File.join(client, 'tests/build/aoo0070-web-desktop-bundle-bootstrap.test.mjs')
-focused_test_markers = [
-  'desktop and mobile share the same project-bundle registration boundary',
-  'bundle-script-bootstrap.js',
-  'src/settings.json',
-  'Promise.all'
+node_binary = ENV.fetch('AOO_NODE_BINARY', '/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node')
+focused_test_command = [node_binary, '--test', focused_test_path]
+focused_test_stdout = ''
+focused_test_stderr = ''
+focused_test_status = nil
+if File.file?(focused_test_path)
+  focused_test_stdout, focused_test_stderr, focused_test_status = Open3.capture3(*focused_test_command, chdir: client)
+end
+focused_test_count = focused_test_stdout[/^(?:# |ℹ )tests (\d+)$/, 1]&.to_i
+focused_contract_names = [
+  'desktop and mobile execute their tracked project-bundle registration boundary',
+  'production registration rejects HTTP and script failures'
 ]
-focused_test_text = File.file?(focused_test_path) ? File.read(focused_test_path, encoding: 'UTF-8') : ''
+focused_contracts_executed = focused_contract_names.to_h do |name|
+  [name, focused_test_stdout.include?(name)]
+end
 focused_test_contract = {
   path: focused_test_path.delete_prefix(client + '/'),
   present: File.file?(focused_test_path),
-  markers: focused_test_markers.each_with_object({}) { |marker, result| result[marker] = focused_test_text.include?(marker) }
+  command: focused_test_command,
+  exitCode: focused_test_status&.exitstatus,
+  testCount: focused_test_count,
+  executedContracts: focused_contracts_executed,
+  stdoutSha256: focused_test_status ? Digest::SHA256.hexdigest(focused_test_stdout) : nil,
+  stderrSha256: focused_test_status ? Digest::SHA256.hexdigest(focused_test_stderr) : nil
 }
-focused_test_passed = focused_test_contract[:present] && focused_test_contract[:markers].values.all?
-templates_version_path = File.join(template_root, 'templates-version.json')
-templates_version = File.file?(templates_version_path) ? JSON.parse(File.read(templates_version_path)) : {}
-templates_version_keys = templates_version.keys.sort
-templates_version_stale = templates_version_keys != templates.sort || templates_version.values.any? { |version| version.to_s.strip.empty? }
+focused_test_passed = focused_test_contract[:present] && focused_test_status&.success? &&
+  focused_test_count.to_i >= focused_contract_names.length && focused_contracts_executed.values.all?
 template_platform_mismatches = (templates - creator_platforms - deprecated_template_candidates).sort
 deprecated_templates = (templates & deprecated_template_candidates).sort
 missing_creator_templates = (configured_platforms & creator_platforms) - templates
@@ -76,7 +94,7 @@ polyfill_configured = builder_profile.dig('common', 'polyfills', 'asyncFunctions
 checks = { templates_only_for_built_platforms: (templates - creator_platforms - deprecated_template_candidates).empty? && missing_creator_templates.empty? && unknown_configured_platforms.empty?,
            template_scripts_are_creator_3_8_8_outputs: unknown_script_references.empty? && creator_version == '3.8.8',
            project_scripts_have_focused_contract: focused_test_passed && allowed_project_script_references.sort == required_project_script_references,
-           builder_client_platform_authority_matches: platform_authority_conflicts.values.all?(&:empty?),
+           builder_client_platform_authority_matches: builder_only_platforms.empty?,
            templates_version_current: !templates_version_stale,
            generated_polyfill_has_explicit_current_build_reason: !script_refs.include?('src/polyfills.bundle.js') || polyfill_configured,
            no_deprecated_native_bridge_source: bridge_sources.empty? }

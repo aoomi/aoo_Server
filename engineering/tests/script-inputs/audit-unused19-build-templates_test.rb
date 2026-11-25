@@ -10,17 +10,13 @@ require 'tmpdir'
 
 class Unused19BuildTemplatesTest < Minitest::Test
   SCRIPT = File.expand_path('../../audit/script-inputs/audit-unused19-build-templates.rb', __dir__)
+  CLIENT = File.expand_path('../../../../Client', __dir__)
+  FOCUSED_TEST = File.join(CLIENT, 'tests/build/aoo0070-web-desktop-bundle-bootstrap.test.mjs')
   OUTPUT = 'build-only/audit/unused19-creator-build-templates.json'
-  CREATOR_MARKERS = [
-    'desktop and mobile share the same project-bundle registration boundary',
-    'bundle-script-bootstrap.js',
-    'src/settings.json',
-    'Promise.all'
-  ].freeze
 
   def run_fixture(builder_platforms: %w[web-desktop web-mobile], policy_platforms: builder_platforms,
                   templates: %w[web-desktop web-mobile native oppo-mini-game vivo-mini-game],
-                  versions: nil, creator_version: '3.8.8', focused_test: CREATOR_MARKERS.join("\n"),
+                  versions: nil, creator_version: '3.8.8', focused_test: :real,
                   extra_web_desktop_script: nil)
     Dir.mktmpdir('unused19-') do |root|
       server = File.join(root, 'Server')
@@ -34,7 +30,12 @@ class Unused19BuildTemplatesTest < Minitest::Test
       File.write(File.join(client, 'profiles/v2/packages/builder.json'), JSON.generate('BuildTaskManager' => { 'taskMap' => task_map }, 'common' => { 'polyfills' => { 'asyncFunctions' => true } }))
       File.write(File.join(client, 'package.json'), JSON.generate('creator' => { 'version' => creator_version }))
       File.write(File.join(server, 'config/client-profile-allowlist.json'), JSON.generate('creatorVersion' => '3.8.8', 'allowedPlatforms' => policy_platforms))
-      File.write(File.join(client, 'tests/build/aoo0070-web-desktop-bundle-bootstrap.test.mjs'), focused_test)
+      focused_path = File.join(client, 'tests/build/aoo0070-web-desktop-bundle-bootstrap.test.mjs')
+      if focused_test == :real
+        FileUtils.cp(FOCUSED_TEST, focused_path)
+      elsif focused_test
+        File.write(focused_path, focused_test)
+      end
 
       templates.each do |template|
         template_dir = File.join(client, 'build-templates', template)
@@ -48,6 +49,8 @@ class Unused19BuildTemplatesTest < Minitest::Test
           HTML
           refs += "<script src=\"#{extra_web_desktop_script}\"></script>\n" if template == 'web-desktop' && extra_web_desktop_script
           File.write(File.join(template_dir, 'index.html'), refs)
+          FileUtils.cp(File.join(CLIENT, 'build-templates', template, 'bundle-script-bootstrap.js'),
+                       File.join(template_dir, 'bundle-script-bootstrap.js'))
         else
           File.write(File.join(template_dir, 'template.ejs'), "<%# #{template} deprecated fixture %>\n")
         end
@@ -73,6 +76,8 @@ class Unused19BuildTemplatesTest < Minitest::Test
       assert_equal %w[web-desktop/bundle-script-bootstrap.js web-mobile/bundle-script-bootstrap.js], result['allowedProjectScriptReferences']
       assert_equal %w[native oppo-mini-game vivo-mini-game], result['deprecatedTemplates'].map { |row| row['name'] }
       assert_equal true, result['checks']['project_scripts_have_focused_contract']
+      assert_operator result.dig('focusedTestContract', 'testCount'), :>, 0
+      assert_equal 0, result.dig('focusedTestContract', 'exitCode')
     end
   end
 
@@ -94,6 +99,33 @@ class Unused19BuildTemplatesTest < Minitest::Test
     end
   end
 
+  def test_policy_only_platforms_are_reported_without_overriding_tracked_authority
+    run_fixture(builder_platforms: [], policy_platforms: %w[web-desktop web-mobile]) do |result, _stdout, stderr, status|
+      assert status.success?, stderr
+      assert_equal [], result['platformAuthorityConflicts']['builderOnly']
+      assert_equal %w[web-desktop web-mobile], result['platformAuthorityConflicts']['policyOnly']
+      assert_equal true, result['checks']['builder_client_platform_authority_matches']
+    end
+  end
+
+  def test_missing_and_non_executing_focused_contracts_fail_closed
+    run_fixture(focused_test: nil) do |result, _stdout, _stderr, status|
+      refute status.success?
+      assert_equal false, result.dig('focusedTestContract', 'present')
+      assert_equal false, result['checks']['project_scripts_have_focused_contract']
+    end
+    run_fixture(focused_test: '') do |result, _stdout, _stderr, status|
+      refute status.success?
+      assert result.dig('focusedTestContract', 'executedContracts').values.none?
+      assert_equal false, result['checks']['project_scripts_have_focused_contract']
+    end
+    run_fixture(focused_test: "import test from 'node:test'; test('fails', () => { throw new Error('boom'); });\n") do |result, _stdout, _stderr, status|
+      refute status.success?
+      refute_equal 0, result.dig('focusedTestContract', 'exitCode')
+      assert_equal false, result['checks']['project_scripts_have_focused_contract']
+    end
+  end
+
   def test_stale_templates_version_remains_fail_closed
     run_fixture(versions: { 'native' => '1.0.0', 'oppo-mini-game' => '1.0.0', 'vivo-mini-game' => '1.0.0' }) do |result, _stdout, _stderr, status|
       refute status.success?
@@ -104,7 +136,7 @@ class Unused19BuildTemplatesTest < Minitest::Test
   end
 
   def test_unrecognized_template_platform_and_missing_focused_contract_fail_closed
-    run_fixture(templates: %w[web-desktop web-mobile native oppo-mini-game vivo-mini-game unknown-platform], focused_test: '') do |result, _stdout, _stderr, status|
+    run_fixture(templates: %w[web-desktop web-mobile native oppo-mini-game vivo-mini-game unknown-platform], focused_test: nil) do |result, _stdout, _stderr, status|
       refute status.success?
       assert_equal false, result['passed']
       assert_includes result['templatePlatformMismatches'], 'unknown-platform'

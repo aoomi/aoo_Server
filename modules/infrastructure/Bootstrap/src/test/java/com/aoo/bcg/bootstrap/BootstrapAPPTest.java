@@ -32,6 +32,26 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BootstrapAPPTest {
+    @Test void publicBindDefaultsToAndOnlyAcceptsLiteralIpv4Loopback() throws Exception {
+        assertEquals("127.0.0.1",BootstrapAPP.publicBindAddress(null,null).getHostAddress());
+        assertEquals("127.0.0.1",BootstrapAPP.publicBindAddress("127.0.0.1","invalid").getHostAddress());
+        assertEquals("127.0.0.1",BootstrapAPP.publicBindAddress(null,"127.0.0.1").getHostAddress());
+        for(String address:new String[]{""," ","127.0.0.1 ","127.0.0.1\n","0.0.0.0","127.0.0.2","10.0.0.1","192.168.1.1","8.8.8.8","localhost","gateway","::","::1"})
+            assertThrows(IllegalArgumentException.class,()->BootstrapAPP.publicBindAddress(address));
+    }
+
+    @Test void publicSocketFactoryCreatesThreeIndependentLoopbackListeners() throws Exception {
+        var listeners=new ArrayList<com.sun.net.httpserver.HttpServer>();
+        try{
+            for(int service=0;service<3;service++){
+                var listener=com.sun.net.httpserver.HttpServer.create(BootstrapAPP.publicSocketAddress(0),1);
+                listener.start();listeners.add(listener);
+                assertEquals("127.0.0.1",listener.getAddress().getAddress().getHostAddress());
+                assertTrue(listener.getAddress().getPort()>0);
+            }
+        }finally{listeners.forEach(listener->listener.stop(0));}
+    }
+
     @Test void discoversPackagedProvidersWithStableDescriptors() {
         GameRegistry registry = BootstrapAPP.loadRegistry();
         Map<Integer, GameDescriptor> games = registry.descriptors().stream()

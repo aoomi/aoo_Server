@@ -23,13 +23,16 @@ public final class ZjhSettlementService {
             @SuppressWarnings("unchecked") Map<String, Object> state = (Map<String, Object>) seat.getValue();
             long playerId = ((Number) state.get("playerId")).longValue();
             if (seat.getKey().equals(winner)) continue;
-            long loss = Math.negateExact(Math.addExact(table.committedBet(seat.getKey()), winnerBonus));
-            entries.add(new SettlementEntry(playerId, loss, Map.of("quanguo2997", loss, "xi", (long) -winnerBonus)));
+            long committedLoss = Math.negateExact(table.committedBet(seat.getKey()));
+            long loss = Math.subtractExact(committedLoss, winnerBonus);
+            entries.add(new SettlementEntry(playerId, loss,
+                    Map.of("quanguo2997", committedLoss, "xi", (long) -winnerBonus)));
             winnerDelta = Math.addExact(winnerDelta, winnerBonus);
         }
         @SuppressWarnings("unchecked") Map<String, Object> winnerState = (Map<String, Object>) seats.get(winner);
         entries.add(new SettlementEntry(((Number) winnerState.get("playerId")).longValue(), winnerDelta,
-                Map.of("quanguo2997", winnerDelta, "xi", (long) winnerBonus * (seats.size() - 1))));
+                Map.of("quanguo2997", table.pot() - table.committedBet(winner),
+                        "xi", (long) winnerBonus * (seats.size() - 1))));
         List<SettlementEntry> cumulativeEntries = table.cumulativeScoreDeltas().entrySet().stream()
                 .map(entry -> new SettlementEntry(entry.getKey(), entry.getValue(),
                         Map.of("quanguo2997", entry.getValue(), "xi", 0L)))

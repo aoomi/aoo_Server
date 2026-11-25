@@ -56,6 +56,14 @@ class CxRandomSeatTest {
         CxSession original = session(9102L, 44L, 355L);
         sit(original, 101L, 0L, 0, "reserve");
         Map<String, Object> legacy = new LinkedHashMap<>(original.authoritativeState());
+        Map<?, ?> legacyPlayers = (Map<?, ?>) legacy.get("players");
+        int legacySeat = legacyPlayers.entrySet().stream()
+                .filter(entry -> ((Number) entry.getValue()).longValue() == 101L)
+                .map(entry -> ((Number) entry.getKey()).intValue())
+                .findFirst()
+                .orElseThrow();
+        long legacyDeadline = ((Number) ((Map<?, ?>) legacy.get("seatRetentionDeadlineEpochMillis"))
+                .get(legacySeat)).longValue();
         legacy.put("schemaVersion", 8);
         legacy.remove("seatRandomSeed");
         legacy.remove("seatRandomSequence");
@@ -65,9 +73,40 @@ class CxRandomSeatTest {
         assertEquals(first.authoritativeState(), second.authoritativeState());
         assertEquals(10, first.authoritativeState().get("schemaVersion"));
         assertEquals(1L, first.authoritativeState().get("seatRandomSequence"));
+        long firstBefore = System.currentTimeMillis();
         first.sit(0, 102L, 0L, "next");
+        long firstAfter = System.currentTimeMillis();
+        long secondBefore = System.currentTimeMillis();
         second.sit(7, 102L, 0L, "next");
-        assertEquals(first.authoritativeState(), second.authoritativeState());
+        long secondAfter = System.currentTimeMillis();
+        Map<String, Object> firstState = first.authoritativeState();
+        Map<String, Object> secondState = second.authoritativeState();
+        int newSeat = ((Map<?, ?>) firstState.get("players")).entrySet().stream()
+                .filter(entry -> ((Number) entry.getValue()).longValue() == 102L)
+                .map(entry -> ((Number) entry.getKey()).intValue())
+                .findFirst()
+                .orElseThrow();
+        Map<?, ?> firstDeadlines = (Map<?, ?>) firstState.get("seatRetentionDeadlineEpochMillis");
+        Map<?, ?> secondDeadlines = (Map<?, ?>) secondState.get("seatRetentionDeadlineEpochMillis");
+        assertEquals(legacyDeadline, ((Number) firstDeadlines.get(legacySeat)).longValue());
+        assertEquals(legacyDeadline, ((Number) secondDeadlines.get(legacySeat)).longValue());
+        long firstNewDeadline = ((Number) firstDeadlines.get(newSeat)).longValue();
+        long secondNewDeadline = ((Number) secondDeadlines.get(newSeat)).longValue();
+        assertTrue(firstNewDeadline >= firstBefore + 120_000L
+                        && firstNewDeadline <= firstAfter + 120_000L,
+                "first deadline must use the first sit operation's wall-clock bounds");
+        assertTrue(secondNewDeadline >= secondBefore + 120_000L
+                        && secondNewDeadline <= secondAfter + 120_000L,
+                "second deadline must use the second sit operation's wall-clock bounds");
+        Map<String, Object> normalizedFirst = new LinkedHashMap<>(firstState);
+        Map<Object, Object> normalizedFirstDeadlines = new LinkedHashMap<>(firstDeadlines);
+        normalizedFirstDeadlines.remove(newSeat);
+        normalizedFirst.put("seatRetentionDeadlineEpochMillis", normalizedFirstDeadlines);
+        Map<String, Object> normalizedSecond = new LinkedHashMap<>(secondState);
+        Map<Object, Object> normalizedSecondDeadlines = new LinkedHashMap<>(secondDeadlines);
+        normalizedSecondDeadlines.remove(newSeat);
+        normalizedSecond.put("seatRetentionDeadlineEpochMillis", normalizedSecondDeadlines);
+        assertEquals(normalizedFirst, normalizedSecond);
         assertNotEquals(first.viewFor(101L).get("viewerSeat"), first.viewFor(102L).get("viewerSeat"));
     }
 

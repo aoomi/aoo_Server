@@ -44,6 +44,11 @@ public final class PaoDeKuaiRuleSet implements PokerRuleSet<PaoDeKuaiContext> {
             return new CardCombination("CONSECUTIVE_BOMB",
                     counts.keySet().stream().max(Integer::compareTo).orElseThrow(), cards);
         }
+        if (!config.allowConsecutiveBomb() && size >= 8 && size % 4 == 0
+                && counts.values().stream().allMatch(value -> value == 4)
+                && legalRun(counts.keySet(), 2)) {
+            throw new IllegalArgumentException("consecutive bomb is disabled");
+        }
         if (size == 5 && config.allowFourBombWithOne() && counts.containsValue(4L)) {
             int rank = counts.entrySet().stream().filter(entry -> entry.getValue() == 4)
                     .findFirst().orElseThrow().getKey();
