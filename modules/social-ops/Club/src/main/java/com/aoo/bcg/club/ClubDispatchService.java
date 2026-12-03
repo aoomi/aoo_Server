@@ -257,7 +257,12 @@ public final class ClubDispatchService {
 
     private Map<String, Object> promotionRow(JdbcClubService.State state, long pid) {
         JdbcClubService.MemberExtraState extra = extra(state, pid);
-        Map<String, Object> row = new LinkedHashMap<>(profile(pid));
+        Map<String, Object> profile = profile(pid);
+        Map<String, Object> row = new LinkedHashMap<>(profile);
+        row.put("playerName", profile.getOrDefault("name", ""));
+        row.put("remarkName", Objects.requireNonNullElse(extra.remarkName(), ""));
+        // Keep the historical list-display contract while exposing the two
+        // independent values to new clients.
         if (extra.remarkName() != null && !extra.remarkName().isBlank()) row.put("name", extra.remarkName());
         row.put("promotion", extra.promotionManager() || extra.upPlayerId() > 0);
         row.put("number", state.members().keySet().stream().filter(member -> extra(state, member).upPlayerId() == pid).count());
@@ -1453,6 +1458,9 @@ public final class ClubDispatchService {
         row.put("isBanGame", state.roomBans().containsKey(pid));
         row.put("isPromotionManage", extra.promotionManager());
         Map<String, Object> player = new LinkedHashMap<>(profile(pid));
+        player.put("playerName", player.getOrDefault("name", ""));
+        player.put("remarkName", Objects.requireNonNullElse(extra.remarkName(), ""));
+        // Preserve legacy member-list display semantics for existing clients.
         if (extra.remarkName() != null && !extra.remarkName().isBlank()) player.put("name", extra.remarkName());
         row.put("shortPlayer", player);
         row.put("upShortPlayer", extra.upPlayerId() > 0 ? profile(extra.upPlayerId()) : Map.of());

@@ -40,3 +40,20 @@
 - 排除：主实例 22 个 scratch/test/verify/shadow schema，以及 13306、13328 两个隔离环境；均无当前运行引用证据，未导出、未启动或修改。
 - 边界：未连接远程；未做 Git；未修改、删除或停止源库；未读取或修改 BCG/Aoo；未触碰既有旧交付目录。
 
+## CHANGE 2026-11-28 — 数据库交付目录 Git 发布授权
+
+- 用户授权证据：用户在当前会话明确授权“把 `/Users/aoo/Code/Game/aoo/Server/数据库` 文件夹内全部文件推送到 Git，且不夹带目录外改动”。本轮授权覆盖并仅覆盖下述 Git 发布动作；不追溯改变上一轮导出任务的只读边界。
+- 发布仓库：`/Users/aoo/Code/Game/aoo/Server`。
+- 目标远端/分支：`origin/main`；2026-11-28 只读预检为本地分支 `main` 跟踪 `origin/main`。
+- Git 权限：允许执行 Owner 仅针对精确载荷目录执行 `git add`、一次提交与 `git push origin main`；仍禁止 fetch、pull、merge、rebase、reset、改写历史以及任何目录外文件的暂存、提交或推送。
+- Git 载荷精确白名单：`/Users/aoo/Code/Game/aoo/Server/数据库/**`（按用户“全部文件”授权，包含该目录内现存隐藏文件；不得自行删除、改写或筛除）。
+- 治理写入白名单：本卡，以及 `/Users/aoo/Code/Game/aoo/Server/数据库.git-publication-a1.direct-lock/lock.json`；这两项只用于门禁，不属于 Git 发布载荷，禁止纳入本次提交。
+- 执行 Owner：`/root/db_export_plan_review`。
+- Attempt：`GIT-PUBLICATION-A1`。
+- 卡维护者/唯一卡 Writer：`/root/aoo_runtime_lead`；执行 Owner 不修改本卡。
+- 有效独占锁：`/Users/aoo/Code/Game/aoo/Server/数据库.git-publication-a1.direct-lock/lock.json`，Owner=`/root/db_export_plan_review`，Attempt=`GIT-PUBLICATION-A1`。
+- 敏感性：目标目录包含未脱敏完整业务备份；不得在聊天、日志或提交说明中展开数据内容或认证材料，远端访问权限必须沿现有私有仓库边界处理。
+- 暂存 fail-closed：提交前 `git diff --cached --name-only` 的每一行必须严格位于仓库相对路径 `数据库/` 下；发现任何其他路径即停止，不得提交或推送。
+- Ready：`true`。用户授权、目标仓库、远端/分支、精确载荷白名单、Owner、Attempt、独占锁及停止条件均已闭合；本轮卡维护动作本身未执行 `git add/commit/push`。
+- 当前状态：`GIT_PUBLICATION_READY`；只有执行 Owner 完成路径复核、提交和推送证据后才能更新为开发侧完成，用户最终完成确认仍由用户本人给出。
+

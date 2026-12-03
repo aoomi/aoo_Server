@@ -2,6 +2,7 @@ package com.aoo.bcg.profile;
 
 public interface PlayerProfileRepository {
     PlayerProfileModels.Profile own(long playerId);
+    String displayId(long playerId);
     PlayerProfileModels.PublicProfile visible(long viewerId,long playerId);
     PlayerProfileModels.Profile updateProfile(long playerId,PlayerProfileModels.ProfilePatch patch);
     PlayerProfileModels.Profile updatePreferences(long playerId,PlayerProfileModels.PreferencePatch patch);

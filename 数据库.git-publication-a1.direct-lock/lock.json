@@ -1,0 +1,31 @@
+{
+  "task": "DIRECT-20261126T202024Z-01d4f290",
+  "purpose": "publish-current-database-delivery-directory-to-origin-main",
+  "owner": "/root/db_export_plan_review",
+  "attempt": "GIT-PUBLICATION-A1",
+  "state": "ACTIVE",
+  "createdAt": "2026-11-28T06:22:28Z",
+  "expiresAt": "2026-11-28T07:07:28Z",
+  "repositoryRoot": "/Users/aoo/Code/Game/aoo/Server",
+  "remote": "origin",
+  "branch": "main",
+  "writePaths": [
+    "/Users/aoo/Code/Game/aoo/Server/数据库/**"
+  ],
+  "allowedGitOperations": [
+    "add-exact-allowlist",
+    "commit-once",
+    "push-origin-main"
+  ],
+  "excludedFromPayload": [
+    "/Users/aoo/Code/Game/aoo/Server/docs/05-当前状态/DIRECT-20261126T202024Z-01d4f290-local-database-export.md",
+    "/Users/aoo/Code/Game/aoo/Server/数据库.git-publication-a1.direct-lock/**",
+    "/Users/aoo/Code/Game/aoo/Server/** (except 数据库/**)"
+  ],
+  "failClosedChecks": [
+    "all staged paths start with 数据库/",
+    "no unmerged entries",
+    "branch is main and upstream is origin/main",
+    "do not fetch, pull, merge, rebase, reset, or rewrite history"
+  ]
+}

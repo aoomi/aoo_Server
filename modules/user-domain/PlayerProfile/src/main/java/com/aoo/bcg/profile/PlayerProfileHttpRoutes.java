@@ -8,6 +8,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import static com.aoo.bcg.profile.PlayerProfileModels.*;
+import com.aoo.bcg.common.net.TrustedClientIp;
 
 public final class PlayerProfileHttpRoutes {
     @FunctionalInterface public interface Authenticator { long authenticate(String bearer,String deviceId,String channel,String version,String ip); }
@@ -16,14 +17,17 @@ public final class PlayerProfileHttpRoutes {
     public void mount(HttpServer server){server.createContext("/health/player-profile",e->reply(e,200,"{\"status\":\"UP\",\"persistence\":\"jdbc\"}"));server.createContext("/v1/player-profile",this::handle);}
     private void handle(HttpExchange e)throws IOException{try{
         long caller=caller(e);String path=e.getRequestURI().getPath().substring("/v1/player-profile".length());Object out;
-        if("/me".equals(path)&&"GET".equals(e.getRequestMethod()))out=repository.own(caller);
+        if("/me".equals(path)&&"GET".equals(e.getRequestMethod()))out=own(repository.own(caller),repository.displayId(caller),clientIp(e));
         else if("/view".equals(path)&&"GET".equals(e.getRequestMethod()))out=repository.visible(caller,Long.parseLong(query(e).getOrDefault("playerId","")));
-        else if("/profile".equals(path)&&"PUT".equals(e.getRequestMethod())){JsonNode n=body(e);forbidIdentityRegion(n);out=repository.updateProfile(caller,new ProfilePatch(requiredLong(n,"expectedVersion"),text(n,"nickname"),longValue(n,"avatarAssetId"),gender(n)));}
-        else if("/preferences".equals(path)&&"PUT".equals(e.getRequestMethod())){JsonNode n=body(e);out=repository.updatePreferences(caller,new PreferencePatch(requiredLong(n,"expectedVersion"),text(n,"language"),bool(n,"soundEnabled"),bool(n,"musicEnabled"),bool(n,"vibrationEnabled")));}
-        else if("/privacy".equals(path)&&"PUT".equals(e.getRequestMethod())){JsonNode n=body(e);forbidIdentityRegion(n);out=repository.updatePrivacy(caller,new PrivacyPatch(requiredLong(n,"expectedVersion"),bool(n,"showGender")));}
+        else if("/profile".equals(path)&&"PUT".equals(e.getRequestMethod())){JsonNode n=body(e);forbidIdentityRegion(n);out=own(repository.updateProfile(caller,new ProfilePatch(requiredLong(n,"expectedVersion"),text(n,"nickname"),longValue(n,"avatarAssetId"),gender(n))),repository.displayId(caller),clientIp(e));}
+        else if("/preferences".equals(path)&&"PUT".equals(e.getRequestMethod())){JsonNode n=body(e);out=own(repository.updatePreferences(caller,new PreferencePatch(requiredLong(n,"expectedVersion"),text(n,"language"),bool(n,"soundEnabled"),bool(n,"musicEnabled"),bool(n,"vibrationEnabled"))),repository.displayId(caller),clientIp(e));}
+        else if("/privacy".equals(path)&&"PUT".equals(e.getRequestMethod())){JsonNode n=body(e);forbidIdentityRegion(n);out=own(repository.updatePrivacy(caller,new PrivacyPatch(requiredLong(n,"expectedVersion"),bool(n,"showGender"))),repository.displayId(caller),clientIp(e));}
         else {reply(e,404,"{\"error\":\"not found\"}");return;}reply(e,200,json.writeValueAsString(out));
     }catch(PlayerProfileRepository.NotFound x){reply(e,404,error(x));}catch(PlayerProfileRepository.Conflict x){reply(e,409,error(x));}catch(PlayerProfileRepository.TooFrequent x){e.getResponseHeaders().set("Retry-After",String.valueOf(x.retryAfterSeconds()));reply(e,429,error(x));}catch(SecurityException x){reply(e,401,error(x));}catch(IllegalArgumentException|JsonProcessingException x){reply(e,400,error(x));}catch(IllegalStateException x){reply(e,503,error(x));}}
-    private long caller(HttpExchange e){String h=e.getRequestHeaders().getFirst("Authorization");if(h==null||!h.startsWith("Bearer "))throw new SecurityException("bearer token required");String ip=e.getRemoteAddress()==null?"unknown":e.getRemoteAddress().getAddress().getHostAddress();return auth.authenticate(h.substring(7),header(e,"X-Device-Id"),header(e,"X-Client-Channel"),header(e,"X-Client-Version"),ip);}
+    private long caller(HttpExchange e){String h=e.getRequestHeaders().getFirst("Authorization");if(h==null||!h.startsWith("Bearer "))throw new SecurityException("bearer token required");String ip=clientIp(e);return auth.authenticate(h.substring(7),header(e,"X-Device-Id"),header(e,"X-Client-Channel"),header(e,"X-Client-Version"),ip);}
+    private static String clientIp(HttpExchange e){if(e.getRemoteAddress()==null)throw new IllegalArgumentException("remote address required");return clientIp(e.getRemoteAddress().getAddress(),e.getRequestHeaders().getFirst("X-Aoo-Client-IP"));}
+    static String clientIp(java.net.InetAddress remote,String internalClientIp){return TrustedClientIp.fromInternalHeader(remote,internalClientIp);}
+    private static Map<String,Object> own(Profile p,String displayId,String ip){Map<String,Object> out=new LinkedHashMap<>();out.put("playerId",p.playerId());out.put("displayId",displayId);out.put("ipAddress",ip);out.put("nickname",p.nickname());out.put("avatarAssetId",p.avatarAssetId());out.put("gender",p.gender());out.put("language",p.language());out.put("soundEnabled",p.soundEnabled());out.put("musicEnabled",p.musicEnabled());out.put("vibrationEnabled",p.vibrationEnabled());out.put("showGender",p.showGender());out.put("version",p.version());return out;}
     private static String header(HttpExchange e,String name){String value=e.getRequestHeaders().getFirst(name);if(value==null||value.isBlank())throw new IllegalArgumentException(name+" required");return value;}
     private JsonNode body(HttpExchange e)throws IOException{if(!"application/json".equalsIgnoreCase(Optional.ofNullable(e.getRequestHeaders().getFirst("Content-Type")).orElse("").split(";",2)[0].strip()))throw new IllegalArgumentException("application/json required");return json.readTree(e.getRequestBody());}
     private static void forbidIdentityRegion(JsonNode n){if(n!=null&&(n.has("region")||n.has("regionCode")||n.has("showRegion")))throw new IllegalArgumentException("region is a gameplay catalog filter and is forbidden in player identity profiles");}

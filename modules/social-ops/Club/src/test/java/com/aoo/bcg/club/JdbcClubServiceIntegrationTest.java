@@ -11,6 +11,38 @@ import java.util.Map;
 import java.math.BigDecimal;
 
 class JdbcClubServiceIntegrationTest {
+    @Test void memberAndPromotionRowsExposeOriginalNameSeparatelyFromRemark() throws Exception {
+        JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:club_remark_wire_contract;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        schema(source);var mapper=new ObjectMapper().findAndRegisterModules();var clock=Clock.systemUTC();
+        var service=new JdbcClubService(source,mapper,clock);service.create("create-68",68,680,"Remark Fields");
+        service.addInvitedMember("join-681",68,680,681);
+        var dispatch=new ClubDispatchService(source,mapper,clock,()->9019L);
+
+        var before=(java.util.List<?>)dispatch.dispatch(680,"members-before-681","club.CClubGetMemberManage",
+                Map.of("clubId",68,"pageType",0,"pageNum",1));
+        var beforeRow=(Map<?,?>)before.stream().map(Map.class::cast)
+                .filter(row->((Number)row.get("pid")).longValue()==681L).findFirst().orElseThrow();
+        var beforePlayer=(Map<?,?>)beforeRow.get("shortPlayer");
+        var originalName=String.valueOf(beforePlayer.get("playerName"));
+        assertEquals(originalName,beforePlayer.get("name"));
+        assertEquals("",beforePlayer.get("remarkName"));
+
+        var changed=(Map<?,?>)dispatch.dispatch(680,"remark-681","club.CClubChangePlayerRemarkName",
+                Map.of("clubId",68,"remarkID",681,"remarkName","牌友备注"));
+        var changedPlayer=(Map<?,?>)changed.get("shortPlayer");
+        assertEquals(originalName,changedPlayer.get("playerName"));
+        assertEquals("牌友备注",changedPlayer.get("remarkName"));
+        assertEquals("牌友备注",changedPlayer.get("name"),"legacy list display remains remark-aware");
+
+        var promotion=(Map<?,?>)dispatch.dispatch(680,"promotion-remark-681","club.CClubPromotionLevelList",
+                Map.of("clubId",68,"pid",0,"pageNum",1,"query",""));
+        var promotionRow=((java.util.List<?>)promotion.get("clubPromotionLevelItemList")).stream()
+                .map(Map.class::cast).filter(row->((Number)row.get("pid")).longValue()==681L).findFirst().orElseThrow();
+        assertEquals(originalName,promotionRow.get("playerName"));
+        assertEquals("牌友备注",promotionRow.get("remarkName"));
+        assertEquals("牌友备注",promotionRow.get("name"),"existing promotion labels keep their display value");
+    }
+
     @Test void ownerCanReadAllowanceAndGrantSportsPointFromCaptainPage() throws Exception {
         JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:captain_sports_point;MODE=MySQL;DB_CLOSE_DELAY=-1");
         schema(source);var mapper=new ObjectMapper().findAndRegisterModules();var clock=Clock.systemUTC();

@@ -2,6 +2,7 @@ package com.aoo.bcg.gateway;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.aoo.bcg.common.persistence.DriverManagerDataSource;
+import com.aoo.bcg.common.net.TrustedClientIp;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.channel.*;
 import io.netty.channel.nio.NioEventLoopGroup;
@@ -112,6 +113,7 @@ public final class GatewayApplication {
             try{
                 HttpRequest.Builder b=HttpRequest.newBuilder(target).timeout(java.time.Duration.ofSeconds(8)).method(req.method().name(),req.content().isReadable()?HttpRequest.BodyPublishers.ofByteArray(io.netty.buffer.ByteBufUtil.getBytes(req.content())):HttpRequest.BodyPublishers.noBody());
                 for(String name:PROXY_IDENTITY_HEADERS){String value=req.headers().get(name);if(value!=null)b.header(name,value);}
+                b.header("X-Aoo-Client-IP",resolveClientIp(c.channel().remoteAddress() instanceof java.net.InetSocketAddress peer?peer:null,req.headers().get("X-Forwarded-For")));
                 if(serverAuthorization!=null){if(!versionRequest)throw new IllegalStateException("preview only permits version service");b.setHeader("Authorization",serverAuthorization);}
                 if(versionRequest)b.header("X-API-Version",HttpRoutePolicy.API_VERSION);else b.header(HttpRoutePolicy.API_VERSION_HEADER,HttpRoutePolicy.API_VERSION);
                 // Upstream I/O must not occupy the bounded authority worker pool. A slow
@@ -124,6 +126,11 @@ public final class GatewayApplication {
                     cors(c,out);c.writeAndFlush(out).addListener(ChannelFutureListener.CLOSE);
                 }));
             }catch(Exception failure){upstreamFailure(c,service,target,requestTrace,failure);}
+        }
+
+        static String resolveClientIp(java.net.InetSocketAddress peer,String forwardedFor){
+            if(peer==null)return "unknown";
+            return TrustedClientIp.fromTrustedEdge(peer.getAddress(),forwardedFor);
         }
         private void upstreamFailure(ChannelHandlerContext c,String service,URI target,String requestTrace,Throwable failure){
             Throwable cause=failure instanceof CompletionException&&failure.getCause()!=null?failure.getCause():failure;

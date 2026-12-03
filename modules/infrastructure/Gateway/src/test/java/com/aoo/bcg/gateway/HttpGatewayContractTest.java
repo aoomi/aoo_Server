@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Map;
 import java.util.Set;
+import java.net.InetSocketAddress;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -84,6 +85,24 @@ class HttpGatewayContractTest {
         assertTrue(GatewayApplication.PROXY_IDENTITY_HEADERS.contains("Authorization"));
         assertTrue(GatewayApplication.PROXY_IDENTITY_HEADERS.contains("Idempotency-Key"));
     }
+
+    @Test void clientIpTrustsForwardingOnlyFromTheLocalEdgeAndSupportsIpv6() throws Exception {
+        assertEquals("198.51.100.9",GatewayApplication.Ingress.resolveClientIp(
+                new InetSocketAddress("198.51.100.9",443),"203.0.113.77"),
+                "a direct client cannot spoof X-Forwarded-For");
+        assertEquals("203.0.113.27",GatewayApplication.Ingress.resolveClientIp(
+                new InetSocketAddress("127.0.0.1",12345),"198.51.100.200, 203.0.113.27"),
+                "the trusted local edge contributes the right-most client hop");
+        assertEquals("2001:db8:0:0:0:0:0:42",GatewayApplication.Ingress.resolveClientIp(
+                new InetSocketAddress("127.0.0.1",12345),"[2001:db8::42]"));
+        assertThrows(IllegalArgumentException.class,()->GatewayApplication.Ingress.resolveClientIp(
+                new InetSocketAddress("127.0.0.1",12345),"not-an-ip"));
+        assertEquals("203.0.113.27",GatewayApplication.Ingress.resolveClientIp(
+                new InetSocketAddress(mapped(127,0,0,1),12345),"203.0.113.27"));
+        assertEquals("0:0:0:0:0:ffff:cb00:7109",GatewayApplication.Ingress.resolveClientIp(
+                new InetSocketAddress(mapped(203,0,113,9),12345),"198.51.100.77"));
+    }
+    private static java.net.Inet6Address mapped(int a,int b,int c,int d)throws Exception{byte[] raw=new byte[16];raw[10]=(byte)0xff;raw[11]=(byte)0xff;raw[12]=(byte)a;raw[13]=(byte)b;raw[14]=(byte)c;raw[15]=(byte)d;return java.net.Inet6Address.getByAddress(null,raw,-1);}
 
     @Test void versionCheckPreflightAllowsOnlyTheConfiguredFixedPreviewOrigins() {
         for (String origin : FIXED_PREVIEW_ORIGINS) {

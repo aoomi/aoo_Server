@@ -11,6 +11,7 @@ public final class JdbcPlayerProfileRepository implements PlayerProfileRepositor
     private final DataSource source; private final Clock clock;
     public JdbcPlayerProfileRepository(DataSource source,Clock clock){this.source=Objects.requireNonNull(source);this.clock=Objects.requireNonNull(clock);}
     @Override public Profile own(long id){try(var c=source.getConnection()){return load(c,id,false);}catch(SQLException e){throw db(e);}}
+    @Override public String displayId(long id){try(var c=source.getConnection();var p=c.prepareStatement("SELECT normalized_value FROM aoo_account_identity WHERE account_id=? AND identity_type='DISPLAY_ID' AND status='ACTIVE'")){p.setLong(1,id);try(var r=p.executeQuery()){if(!r.next()||r.getString(1)==null||r.getString(1).isBlank())throw new NotFound("player display ID not found");return r.getString(1);}}catch(SQLException e){throw db(e);}}
     @Override public PublicProfile visible(long viewer,long id){Profile p=own(id);return new PublicProfile(id,p.nickname(),p.avatarAssetId(),p.showGender()?p.gender():null);}
     @Override public Profile updateProfile(long id,ProfilePatch patch){Objects.requireNonNull(patch);return mutate(id,patch.expectedVersion(),(c,current,now)->{
         String nickname=patch.nickname()==null?current.nickname():normalizeNickname(patch.nickname());
