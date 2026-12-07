@@ -15,6 +15,12 @@ import java.util.*;
 
 /** Bridges historical club actions onto the authoritative JDBC club aggregate. */
 public final class ClubDispatchService {
+    private static final List<Integer> DEFAULT_PROMOTION_COLUMNS = List.of(0, 3, 4, 6, 7, 8, 9, 10);
+    private static final Set<Integer> ALLOWED_PROMOTION_COLUMNS = Set.copyOf(DEFAULT_PROMOTION_COLUMNS);
+    private static final List<Integer> DEFAULT_PROMOTION_SECOND_COLUMNS = List.of(0, 1, 2);
+    private static final Set<Integer> ALLOWED_PROMOTION_SECOND_COLUMNS = Set.copyOf(DEFAULT_PROMOTION_SECOND_COLUMNS);
+    private static final String PROMOTION_COLUMNS_SETTING = "promotion.showList";
+    private static final String PROMOTION_SECOND_COLUMNS_SETTING = "promotion.showListSecond";
     /** Public Club actions are canonically owned by the Lobby/Club boundary. */
     public static final String CANONICAL_OWNER = "Lobby/Club";
 
@@ -73,6 +79,7 @@ public final class ClubDispatchService {
             case "club.CClubChangePromotionBelong", "club.CClubPartnerChange" -> changePromotionParent(actor, requestId, payload);
             case "club.CClubSubordinateList" -> subordinateList(actor, payload);
             case "club.CClubGetAllRoomMin" -> roomList(actor, payload);
+            case "club.CClubFindRoom" -> findRoom(actor, payload);
             case "club.CClubRoomInfoDetails" -> roomDetail(actor, payload);
             case "club.CClubRoomConfigItemList" -> quickRoomConfigs(actor, payload);
             case "club.CClubGetCreateGameSet" -> managedRoomConfigs(actor, payload);
@@ -85,6 +92,13 @@ public final class ClubDispatchService {
             case "club.CClubGroupingPidFind" -> groupingFind(actor, payload);
             case "club.CClubGroupingPidAdd" -> groupingPid(actor, requestId, payload, true);
             case "club.CClubGroupingPidRemove" -> groupingPid(actor, requestId, payload, false);
+            case "union.CUnionGroupingList" -> groupingList(actor, payload);
+            case "union.CUnionGroupingAdd" -> addGrouping(actor, requestId, payload);
+            case "union.CUnionGroupingRemove" -> removeGrouping(actor, requestId, payload);
+            case "union.CUnionGroupingMemberList" -> groupingMembers(actor, payload);
+            case "union.CUnionGroupingPidFind" -> groupingFind(actor, payload);
+            case "union.CUnionGroupingPidAdd" -> groupingPid(actor, requestId, payload, true);
+            case "union.CUnionGroupingPidRemove" -> groupingPid(actor, requestId, payload, false);
             case "club.CClubBanRoomConigList" -> banRoomList(actor, payload);
             case "club.CClubBanRoomConigOp" -> banRoomSave(actor, requestId, payload);
             case "club.CClubMemberClubCentInfo" -> clubCentInfo(actor, payload);
@@ -93,16 +107,23 @@ public final class ClubDispatchService {
                     "club.CClubSubordinateLevelSportsPointUpdate", "union.CUnionClubCentUpdate" -> clubCentUpdate(actor, requestId, payload);
             case "club.CClubGetCaseSprotsChange" -> caseClubCentChange(actor, requestId, payload);
             case "club.CClubDynamic" -> dynamicRows(actor, payload);
+            case "club.CClubSportsPointDynamicByPid", "club.CClubSportsPointMemberDynamicByPid",
+                    "union.CUnionSportsPointMemberDynamicByPid" -> clubCentDynamic(actor, payload);
             case "club.CClubCentDynamicByPid", "club.CClubCentMemberDynamicByPid",
                     "club.CClubCentChangeRecordByPid" -> clubCentDynamic(actor, payload);
             case "union.CUnionCreate" -> createUnion(actor, requestId, payload);
             case "union.CUnionGetConfig" -> unionConfig(actor, payload);
             case "union.CUnionSetConfig" -> setUnionConfig(actor, requestId, payload);
+            case "union.CUnionChangeDimondsAttention" -> changeUnionDiamondsAttention(actor, requestId, payload);
+            case "union.CUnionMemberExamineList" -> unionMemberExamineList(actor, payload);
+            case "union.CUnionMemberExamineOperate" -> unionMemberExamineOperate(actor, requestId, payload);
+            case "union.CUnionChangeSkin" -> changeUnionSkin(actor, requestId, payload);
             case "union.CUnionJoin" -> joinUnion(actor, requestId, payload);
             case "union.CUnionDissolve" -> dissolveUnion(actor, requestId, payload);
             case "union.CUnionRoomCfgList" -> unionRoomConfigs(actor, payload);
             case "union.CUnionRoomCfgCount" -> unionRoomConfigCount(actor, payload);
             case "union.CUnionRoomCfgUpdate" -> updateUnionRoomConfig(actor, requestId, payload);
+            case "union.CUnionRoomCfgSave" -> saveUnionRoomPreference(actor, requestId, payload);
             case "union.CUnionRoomConfigItemList" -> unionQuickRoomConfigs(actor, payload);
             case "union.CUnionCreateRoom" -> saveUnionRoomConfig(actor, requestId, payload);
             case "union.CUnionGetAllRoomMin" -> roomList(actor, payload);
@@ -110,6 +131,11 @@ public final class ClubDispatchService {
             case "club.CClubRoomIdOperation" -> markRoomViewed(actor, requestId, payload);
             case "club.CClubPlayerRecord", "club.CClubMemberRoomRecordList" -> playerRecordRows(actor, payload);
             case "club.CClubPlayerRecordCount" -> playerRecordCount(actor, payload);
+            case "club.CGetClubRankCent" -> clubBoxBalance(actor, payload);
+            case "club.CGetClubRankRecords" -> clubBoxRecords(actor, payload);
+            case "club.CModifyClubRankCent" -> clubBoxTransfer(actor, requestId, payload);
+            case "club.CClubPersonalClubCentWarningChange", "club.CClubCentWarningChange",
+                    "union.CUnionClubCentWarningChange" -> changeWarning(actor, requestId, canonical, payload);
             case "club.CClubSChoolReport" -> schoolReport(actor, payload);
             case "club.CClubClose" -> clubDetail(clubs.dissolve(key(requestId, canonical), clubId(payload), actor), actor);
             case "club.CClubGetCompetitionTime" -> competitionTimes();
@@ -138,7 +164,7 @@ public final class ClubDispatchService {
         if (action.startsWith("union.")) return unionReadShape(action);
         if (!action.startsWith("club.")) throw new IllegalArgumentException("unsupported club action");
         if (action.contains("PromotionLevelIncludeAll")) return promotionList(actor, payload);
-        if (action.contains("PidInfo") || action.endsWith("Info")) return promotionInfo(actor, payload);
+        if (action.contains("PidInfo") || action.endsWith("Info")) return promotionInfo(actor, action, payload);
         if (action.contains("LevelList") || action.contains("TeamList")) return promotionList(actor, payload);
         if (action.contains("Ranked")) return Map.of("clubRankInfoList", List.of(), "clubCompetitionRankedItems", List.of(), "pageNumTotal", 1);
         if (action.contains("Dynamic")) return List.of();
@@ -167,29 +193,63 @@ public final class ClubDispatchService {
         long clubId = clubId(payload);
         JdbcClubService.State state = clubs.update(key(requestId, action), clubId, current -> {
             boolean directPromotionInvite = action.endsWith("CClubPromotionPidAdd");
+            boolean directLevelPromotion = action.endsWith("CClubPromotionLevelPidAdd");
             if (directPromotionInvite) requirePromotionInvitePermission(current, actor);
+            else if (action.contains("SubordinateLevelAppoint")) requireSubordinateAppointmentPermission(current, actor);
             else requireManager(current, actor);
             Map<String, Object> settings = new LinkedHashMap<>(current.settings());
             settings.put("legacyWrite." + action + "." + number(payload, "pid", number(payload, "opPid", actor)), new LinkedHashMap<>(payload));
+            if (action.endsWith("CClubSavePromotionShowLits")) {
+                settings.put(PROMOTION_COLUMNS_SETTING, promotionColumnsForWrite(
+                        payload.get("showList"), ALLOWED_PROMOTION_COLUMNS, "showList"));
+                settings.put(PROMOTION_SECOND_COLUMNS_SETTING, promotionColumnsForWrite(
+                        payload.get("showListSecond"), ALLOWED_PROMOTION_SECOND_COLUMNS, "showListSecond"));
+            }
             Map<Long, String> members = new LinkedHashMap<>(current.members());
             Map<Long, JdbcClubService.MemberExtraState> extras = new LinkedHashMap<>(current.memberExtras());
             long pid = number(payload, "pid", number(payload, "opPid", 0));
+            boolean subordinateAppointment = action.contains("SubordinateLevelAppoint");
+            int subordinateType = (int) number(payload, "type", 0);
+            if (subordinateAppointment) {
+                if (pid <= 0 || pid == actor || (subordinateType != 0 && subordinateType != 1)) {
+                    throw new IllegalArgumentException("invalid subordinate appointment");
+                }
+                if (!directMembers(current, actor).contains(pid)) {
+                    throw new SecurityException("direct subordinate required");
+                }
+                if (subordinateType == 1 && current.memberExtras().values().stream()
+                        .anyMatch(member -> member.upPlayerId() == pid)) {
+                    throw new IllegalArgumentException("captain has direct subordinates");
+                }
+            }
+            if (directLevelPromotion && (pid <= 0 || pid == actor)) throw new IllegalArgumentException("invalid promotion candidate");
+            JdbcClubService.MemberExtraState candidate = extras.get(pid);
+            if (directLevelPromotion && candidate != null
+                    && (candidate.promotionManager() || candidate.upPlayerId() > 0)) {
+                throw new IllegalArgumentException("promotion candidate already bound");
+            }
             if (action.endsWith("CClubPromotionShareChange") && pid > 0) {
                 settings.put("promotionShareType." + pid, number(payload, "type", 0));
                 settings.put("promotionShareValue." + pid, decimal(payload.get("value")));
             }
-            if (directPromotionInvite && pid > 0 && !members.containsKey(pid)) members.put(pid, "MEMBER");
+            if ((directPromotionInvite || directLevelPromotion) && pid > 0 && !members.containsKey(pid)) members.put(pid, "MEMBER");
             if (pid > 0 && members.containsKey(pid)) {
                 JdbcClubService.MemberExtraState old = extras.getOrDefault(pid,
                         new JdbcClubService.MemberExtraState("", false, 0, BigDecimal.ZERO,
                                 BigDecimal.ZERO, BigDecimal.ZERO, 0));
                 boolean promotion = old.promotionManager();
                 long up = old.upPlayerId();
-                if (directPromotionInvite) up = actor;
-                if (action.contains("SubordinateLevelAppoint") || action.contains("PromotionLevelPidAdd")) promotion = true;
+                if (directPromotionInvite || directLevelPromotion) up = actor;
+                if (subordinateAppointment) {
+                    promotion = subordinateType == 0;
+                    if (subordinateType == 0) up = actor;
+                }
+                else if (action.contains("PromotionLevelPidAdd")) promotion = true;
                 if (action.contains("SubordinateLevelDelete") || action.contains("CancleCaption")) promotion = false;
                 long newParent = number(payload, "upLevelId", number(payload, "partnerPid", up));
                 if (newParent > 0) up = newParent;
+                if (subordinateAppointment && subordinateType == 1
+                        && "OWNER".equals(current.members().get(actor))) up = 0;
                 int eliminatePoint = old.eliminatePoint();
                 if (action.contains("EliminatePoint")) eliminatePoint = (int) number(payload, "value", eliminatePoint);
                 extras.put(pid, new JdbcClubService.MemberExtraState(old.remarkName(), promotion, up,
@@ -204,6 +264,30 @@ public final class ClubDispatchService {
         return Map.of("saved", true, "clubId", state.id());
     }
 
+    private static List<Integer> promotionColumnsForWrite(Object value, Set<Integer> allowed, String field) {
+        if (!(value instanceof Collection<?> values)) throw new IllegalArgumentException(field + " is required");
+        List<Integer> result = new ArrayList<>();
+        for (Object item : values) {
+            if (!(item instanceof Number number)) throw new IllegalArgumentException(field + " contains a non-number");
+            double raw = number.doubleValue();
+            int column = number.intValue();
+            if (!Double.isFinite(raw) || raw != column || !allowed.contains(column)) {
+                throw new IllegalArgumentException(field + " contains an unsupported column");
+            }
+            if (result.contains(column)) throw new IllegalArgumentException(field + " contains a duplicate column");
+            result.add(column);
+        }
+        return List.copyOf(result);
+    }
+
+    private static List<Integer> promotionColumns(Object value, List<Integer> defaults, Set<Integer> allowed) {
+        try {
+            return promotionColumnsForWrite(value, allowed, "stored promotion columns");
+        } catch (IllegalArgumentException ignored) {
+            return defaults;
+        }
+    }
+
     private void requirePromotionInvitePermission(JdbcClubService.State state, long actor) {
         requireMember(state, actor);
         String role = state.members().get(actor);
@@ -214,10 +298,24 @@ public final class ClubDispatchService {
         }
     }
 
-    private Object promotionInfo(long actor, Map<String, Object> payload) {
+    private void requireSubordinateAppointmentPermission(JdbcClubService.State state, long actor) {
+        requireMember(state, actor);
+        String role = state.members().get(actor);
+        if (!"OWNER".equals(role) && !"ADMIN".equals(role) && !"MANAGER".equals(role)
+                && !extra(state, actor).promotionManager()) {
+            throw new SecurityException("subordinate appointment permission required");
+        }
+    }
+
+    private Object promotionInfo(long actor, String action, Map<String, Object> payload) {
         long pid = number(payload, "pid", number(payload, "opPid", actor));
         JdbcClubService.State state = requireMember(clubId(payload), actor);
         Map<String, Object> player = profile(pid);
+        if (action.endsWith("CClubPromotionLevelPidInfo")) {
+            requireManager(state, actor);
+            int type = state.members().containsKey(pid) && extra(state, pid).upPlayerId() > 0 ? 2 : 0;
+            return Map.of("player", player, "type", type);
+        }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("player", player);
         out.put("sign", true);
@@ -245,7 +343,11 @@ public final class ClubDispatchService {
                 .map(pid -> promotionRow(state, pid))
                 .toList();
         return Map.of("clubPromotionLevelItemList", rows, "clubTeamListInfoList", rows,
-                "showList", List.of(1, 2, 3), "showListSecond", List.of(), "dateType", List.of(0, 1, 2, 3));
+                "showList", promotionColumns(state.settings().get(PROMOTION_COLUMNS_SETTING),
+                        DEFAULT_PROMOTION_COLUMNS, ALLOWED_PROMOTION_COLUMNS),
+                "showListSecond", promotionColumns(state.settings().get(PROMOTION_SECOND_COLUMNS_SETTING),
+                        DEFAULT_PROMOTION_SECOND_COLUMNS, ALLOWED_PROMOTION_SECOND_COLUMNS),
+                "dateType", List.of(0, 1, 2, 3));
     }
 
     private boolean promotionMatches(long pid, String query) {
@@ -266,22 +368,28 @@ public final class ClubDispatchService {
         if (extra.remarkName() != null && !extra.remarkName().isBlank()) row.put("name", extra.remarkName());
         row.put("promotion", extra.promotionManager() || extra.upPlayerId() > 0);
         row.put("number", state.members().keySet().stream().filter(member -> extra(state, member).upPlayerId() == pid).count());
-        row.put("setCount", state.records().size());
-        row.put("entryFee", 0);
-        row.put("actualEntryFee", 0);
+        row.put("setCount", state.records().stream().filter(record -> record.scores().containsKey(pid)).count());
+        row.put("winner", state.records().stream().filter(record -> {
+            int score = record.scores().getOrDefault(pid, 0);
+            int roomMax = record.scores().values().stream().mapToInt(Integer::intValue).max().orElse(0);
+            // A room may have several positive players; only the room-high score is a big winner.
+            // Equal positive maxima are co-winners, matching the settled score record's only
+            // authoritative information instead of inventing a tie-break rule.
+            return score > 0 && score == roomMax;
+        }).count());
         long shareType = setting(state, "promotionShareType." + pid, 0);
         BigDecimal shareValue = decimal(state.settings().get("promotionShareValue." + pid));
         row.put("shareType", shareType);
         row.put("shareValue", shareValue);
         row.put("shareFixedValue", shareValue);
         BigDecimal balance = memberClubCent(state, pid);
-        row.put("scorePoint", balance);
         row.put("clubCent", balance);
-        row.put("sumClubCent", balance);
         row.put("level", extra.promotionManager() ? 1 : 0);
         row.put("myisminister", ministerCode(state.members().get(pid)));
-        row.put("clubCentWarning", decimal(extra.warningPoint()));
         row.put("personalClubCentWarning", decimal(extra.warningPoint()));
+        if (state.settings().containsKey("promotionWarning." + pid)) {
+            row.put("clubCentWarning", decimal(state.settings().get("promotionWarning." + pid)));
+        }
         row.put("warnStatus", decimal(extra.warningPoint()).signum() == 0 ? 0 : 1);
         row.put("alivePoint", extra.eliminatePoint());
         row.put("alivePointStatus", extra.eliminatePoint() == 0 ? 0 : 1);
@@ -435,6 +543,95 @@ public final class ClubDispatchService {
                     current.applications(), current.memberExtras(), current.groupings(), current.roomBans(), current.viewedRooms());
         });
         return unionInfo(state);
+    }
+
+    private Map<String, Object> changeUnionDiamondsAttention(long actor, String requestId, Map<String, Object> payload) {
+        long minister = nonNegativeLong(payload, "unionDiamondsAttentionMinister", 500);
+        long all = nonNegativeLong(payload, "unionDiamondsAttentionAll", 200);
+        JdbcClubService.State state = clubs.update(key(requestId, "union.CUnionChangeDimondsAttention"), clubId(payload), current -> {
+            requireManager(current, actor);
+            Map<String, Object> settings = new LinkedHashMap<>(current.settings());
+            settings.put("unionDiamondsAttentionMinister", minister);
+            settings.put("unionDiamondsAttentionAll", all);
+            return JdbcClubService.copy(current, current.name(), current.status(), current.members(), current.templates(),
+                    current.tables(), current.invites(), current.records(), current.ledger(), settings,
+                    current.applications(), current.memberExtras(), current.groupings(), current.roomBans(), current.viewedRooms());
+        });
+        return unionInfo(state);
+    }
+
+    private List<Map<String, Object>> unionMemberExamineList(long actor, Map<String, Object> payload) {
+        JdbcClubService.State state = requireMember(clubId(payload), actor);
+        requireManager(state, actor);
+        int type = (int) number(payload, "type", 0);
+        String applicationType = switch (type) { case 0 -> "JOIN"; case 1 -> "EXIT"; case 2 -> "QUIT"; case 3 -> "REMATCH"; default -> throw new IllegalArgumentException("unsupported examine type"); };
+        return state.applications().stream().filter(app -> applicationType.equals(app.type()) && "PENDING".equals(app.status()))
+                .map(app -> {
+                    Map<String, Object> row = new LinkedHashMap<>(profile(app.playerId()));
+                    row.put("createId", app.playerId()); row.put("clubId", state.id()); row.put("clubSign", state.id());
+                    row.put("clubName", state.name()); row.put("number", state.members().size());
+                    row.put("clubCent", decimal(extra(state, app.playerId()).clubCent())); return row;
+                }).toList();
+    }
+
+    private Map<String, Object> unionMemberExamineOperate(long actor, String requestId, Map<String, Object> payload) {
+        int type = (int) number(payload, "type", 0);
+        String applicationType = switch (type) { case 0 -> "JOIN"; case 1 -> "EXIT"; case 2 -> "QUIT"; case 3 -> "REMATCH"; default -> throw new IllegalArgumentException("unsupported examine type"); };
+        long pid = number(payload, "opPid", 0); boolean approved = number(payload, "operate", 1) == 0;
+        JdbcClubService.State state = clubs.update(key(requestId, "union.CUnionMemberExamineOperate"), clubId(payload), current -> {
+            requireManager(current, actor);
+            boolean found = current.applications().stream().anyMatch(app -> app.playerId() == pid && applicationType.equals(app.type()) && "PENDING".equals(app.status()));
+            if (!found) throw new IllegalArgumentException("pending union application missing");
+            List<JdbcClubService.ApplicationState> applications = current.applications().stream().map(app ->
+                    app.playerId() == pid && applicationType.equals(app.type()) && "PENDING".equals(app.status())
+                            ? new JdbcClubService.ApplicationState(app.playerId(), app.type(), approved ? "APPROVED" : "REJECTED", app.createdAt()) : app).toList();
+            Map<Long, String> members = new LinkedHashMap<>(current.members());
+            Map<Long, JdbcClubService.MemberExtraState> extras = new LinkedHashMap<>(current.memberExtras());
+            if (approved && "JOIN".equals(applicationType)) {
+                members.putIfAbsent(pid, "MEMBER");
+                extras.putIfAbsent(pid, new JdbcClubService.MemberExtraState("", false, 0, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 0));
+            } else if (approved && ("EXIT".equals(applicationType) || "QUIT".equals(applicationType))) {
+                if (pid == ownerId(current)) throw new IllegalArgumentException("owner cannot leave through member examine");
+                JdbcClubService.MemberExtraState balance = extra(current, pid);
+                if (decimal(balance.clubCent()).signum() != 0 || decimal(balance.caseClubCent()).signum() != 0) {
+                    throw new IllegalArgumentException("member club cent and club box cent must both be zero before exit approval");
+                }
+                members.remove(pid); extras.remove(pid);
+            }
+            return JdbcClubService.copy(current, current.name(), current.status(), Map.copyOf(members), current.templates(), current.tables(),
+                    current.invites(), current.records(), current.ledger(), current.settings(), applications,
+                    Map.copyOf(extras), current.groupings(), current.roomBans(), current.viewedRooms());
+        });
+        return Map.of("saved", true, "clubId", state.id(), "pid", pid, "approved", approved);
+    }
+
+    private Map<String, Object> changeUnionSkin(long actor, String requestId, Map<String, Object> payload) {
+        long clubId = clubId(payload);
+        long requestedUnionId = number(payload, "unionId", 0);
+        int skinTable = Math.toIntExact(number(payload, "skinTable", -1));
+        int skinBackColor = Math.toIntExact(number(payload, "skinBackColor", -1));
+        if (requestedUnionId <= 0) throw new IllegalArgumentException("unionId is required");
+        if (skinTable < 0 || skinTable > 3 || skinBackColor < 0 || skinBackColor > 3) {
+            throw new IllegalArgumentException("union skin preset must be between 0 and 3");
+        }
+        JdbcClubService.State state = clubs.update(key(requestId, "union.CUnionChangeSkin"), clubId, current -> {
+            requireMember(current, actor);
+            long unionId = setting(current, "unionId", 0);
+            long ownerClubId = setting(current, "unionOwnerClubId", current.id());
+            long unionOwnerId = setting(current, "unionOwnerId", ownerId(current));
+            if (unionId != requestedUnionId || ownerClubId != current.id() || unionOwnerId != actor) {
+                throw new SecurityException("union owner required");
+            }
+            Map<String, Object> settings = new LinkedHashMap<>(current.settings());
+            settings.put("skinTable", skinTable);
+            settings.put("skinBackColor", skinBackColor);
+            return JdbcClubService.copy(current, current.name(), current.status(), current.members(), current.templates(),
+                    current.tables(), current.invites(), current.records(), current.ledger(), settings,
+                    current.applications(), current.memberExtras(), current.groupings(), current.roomBans(), current.viewedRooms());
+        });
+        return Map.of("unionId", requestedUnionId, "clubId", clubId,
+                "skinTable", setting(state, "skinTable", skinTable),
+                "skinBackColor", setting(state, "skinBackColor", skinBackColor));
     }
 
     private Number joinUnion(long actor, String requestId, Map<String, Object> payload) {
@@ -801,14 +998,20 @@ public final class ClubDispatchService {
         Set<String> templateIds = new HashSet<>(templates.stream().map(JdbcClubService.TemplateState::id).toList());
         Set<Integer> templateIndexes = new HashSet<>(templates.stream().map(JdbcClubService.TemplateState::index).toList());
         if (projected.isEmpty()) {
-            return state.tables().stream().filter(table -> templateIds.contains(table.templateId()))
-                    .map(table -> tableRow(state, table)).toList();
+            return limitUnionRooms(state, state.tables().stream().filter(table -> templateIds.contains(table.templateId()))
+                    .map(table -> tableRow(state, table)).toList());
         }
-        return projected.stream().filter(room -> {
+        return limitUnionRooms(state, projected.stream().filter(room -> {
             String templateCode = text(room, "templateCode", text(room, "clubTemplateCode", ""));
             int templateIndex = (int) number(room, "tagId", number(room, "configId", number(room, "gameIndex", 0)));
             return templateIds.contains(templateCode) || templateIndexes.contains(templateIndex);
-        }).toList();
+        }).toList());
+    }
+
+    private List<Map<String, Object>> limitUnionRooms(JdbcClubService.State state, List<Map<String, Object>> rooms) {
+        long limit = setting(state, "unionTableNum", 0);
+        if (limit <= 0) return rooms;
+        return rooms.stream().limit(limit).toList();
     }
 
     private Map<String, Object> roomDetail(long actor, Map<String, Object> payload) {
@@ -848,6 +1051,39 @@ public final class ClubDispatchService {
         return detail;
     }
 
+    private Map<String, Object> findRoom(long actor, Map<String, Object> payload) {
+        String query = text(payload, "query", text(payload, "room", "")).strip();
+        if (query.isBlank()) throw new IllegalArgumentException("room id or remark is required");
+        String folded = query.toLowerCase(Locale.ROOT);
+        return roomList(actor, payload).stream()
+                .filter(this::joinableRoom)
+                .filter(room -> query.equals(String.valueOf(room.getOrDefault("roomId", "")))
+                        || query.equals(String.valueOf(room.getOrDefault("roomKey", "")))
+                        || List.of("roomName", "name", "remark", "remarkName").stream()
+                                .map(name -> Objects.toString(room.get(name), "").strip().toLowerCase(Locale.ROOT))
+                                .anyMatch(value -> !value.isBlank() && value.contains(folded)))
+                .findFirst().map(LinkedHashMap::new).orElseGet(LinkedHashMap::new);
+    }
+
+    private boolean joinableRoom(Map<String, Object> room) {
+        long roomId = number(room, "roomId", number(room, "roomID", 0));
+        if (roomId <= 0 || truthy(room.get("hidden")) || truthy(room.get("isHidden"))
+                || truthy(room.get("isHide")) || truthy(room.get("isClose"))) return false;
+        String state = text(room, "state", text(room, "status", "OPEN")).strip().toUpperCase(Locale.ROOT);
+        if (!state.isEmpty() && !"OPEN".equals(state) && !"WAITING".equals(state)) return false;
+        int max = (int) number(room, "maxPlayers", number(room, "playerNum", number(room, "size", 0)));
+        Object positions = room.get("posList");
+        int occupied = positions instanceof Collection<?> values ? values.size()
+                : (int) number(room, "playerCount", number(room, "playingCount", 0));
+        return max <= 0 || occupied < max;
+    }
+
+    private boolean truthy(Object value) {
+        if (value instanceof Boolean bool) return bool;
+        if (value instanceof Number number) return number.intValue() != 0;
+        return "true".equalsIgnoreCase(Objects.toString(value, "")) || "1".equals(Objects.toString(value, ""));
+    }
+
     private List<Map<String, Object>> quickRoomConfigs(long actor, Map<String, Object> payload) {
         JdbcClubService.State state = requireMember(clubId(payload), actor);
         return quickRoomConfigs(state);
@@ -862,7 +1098,75 @@ public final class ClubDispatchService {
         }
         JdbcClubService.State ownerClub = unionByIdentifier(requestedUnionId)
                 .orElseThrow(() -> new IllegalStateException("union not found"));
-        return quickRoomConfigs(ownerClub, enabledUnionTemplates(ownerClub));
+        Set<Integer> selected = preferredUnionTemplates(memberClub, actor, requestedUnionId);
+        return quickRoomConfigs(ownerClub, enabledUnionTemplates(ownerClub)).stream().map(source -> {
+            Map<String, Object> row = new LinkedHashMap<>(source);
+            int gameIndex = (int) number(row, "gameIndex", 0);
+            row.put("isSelect", selected == null || selected.contains(gameIndex));
+            JdbcClubService.TemplateState template = ownerClub.templates().stream()
+                    .filter(item -> item.index() == gameIndex).findFirst().orElse(null);
+            row.put("sort", template == null ? 3 : roomSort(ownerClub, template));
+            return Map.copyOf(row);
+        }).toList();
+    }
+
+    private Map<String, Object> saveUnionRoomPreference(long actor, String requestId, Map<String, Object> payload) {
+        JdbcClubService.State memberClub = requireMember(clubId(payload), actor);
+        long unionId = number(payload, "unionId", 0);
+        if (unionId <= 0 || setting(memberClub, "unionId", 0) != unionId) {
+            throw new SecurityException("active union membership required");
+        }
+        JdbcClubService.State ownerClub = unionByIdentifier(unionId)
+                .orElseThrow(() -> new IllegalStateException("union not found"));
+        Set<Integer> allowed = enabledUnionTemplates(ownerClub).stream()
+                .map(JdbcClubService.TemplateState::index).collect(java.util.stream.Collectors.toSet());
+        Object raw = payload.get("unionGameList");
+        if (!(raw instanceof Collection<?> values)) throw new IllegalArgumentException("unionGameList required");
+        LinkedHashSet<Integer> selected = new LinkedHashSet<>();
+        for (Object value : values) {
+            if (!(value instanceof Number number) || !Double.isFinite(number.doubleValue())
+                    || number.doubleValue() != Math.rint(number.doubleValue())
+                    || number.longValue() > Integer.MAX_VALUE) {
+                throw new IllegalArgumentException("invalid union room preference");
+            }
+            int gameIndex = number.intValue();
+            if (gameIndex <= 0 || !allowed.contains(gameIndex) || !selected.add(gameIndex)) {
+                throw new IllegalArgumentException("invalid union room preference");
+            }
+        }
+        JdbcClubService.State saved = clubs.update(key(requestId, "union.CUnionRoomCfgSave"), memberClub.id(), current -> {
+            requireMember(current, actor);
+            if (setting(current, "unionId", 0) != unionId) throw new SecurityException("active union membership required");
+            Map<String, Object> settings = new LinkedHashMap<>(current.settings());
+            settings.put(unionPreferenceKey(actor, unionId), List.copyOf(selected));
+            return JdbcClubService.copy(current, current.name(), current.status(), current.members(),
+                    current.templates(), current.tables(), current.invites(), current.records(), current.ledger(),
+                    settings, current.applications(), current.memberExtras(), current.groupings(),
+                    current.roomBans(), current.viewedRooms());
+        });
+        return Map.of("saved", true, "unionGameList", List.copyOf(preferredUnionTemplates(saved, actor, unionId)));
+    }
+
+    private Set<Integer> preferredUnionTemplates(JdbcClubService.State memberClub, long actor, long unionId) {
+        Object raw = memberClub.settings().get(unionPreferenceKey(actor, unionId));
+        if (raw == null) return null;
+        if (!(raw instanceof Collection<?> values)) return Set.of();
+        LinkedHashSet<Integer> selected = new LinkedHashSet<>();
+        for (Object value : values) if (value instanceof Number number && number.intValue() > 0) selected.add(number.intValue());
+        return Set.copyOf(selected);
+    }
+
+    private static String unionPreferenceKey(long actor, long unionId) {
+        return "unionPreferredTemplates." + unionId + "." + actor;
+    }
+
+    private int roomSort(JdbcClubService.State state, JdbcClubService.TemplateState template) {
+        List<JdbcClubService.TableState> tables = state.tables().stream()
+                .filter(table -> table.templateId().equals(template.id()) && !"DISSOLVED".equals(table.status()))
+                .toList();
+        if (tables.isEmpty()) return 3;
+        if (tables.stream().anyMatch(table -> "PLAYING".equals(table.status()))) return 0;
+        return 2;
     }
 
     private List<Map<String, Object>> quickRoomConfigs(JdbcClubService.State state) {
@@ -1022,8 +1326,13 @@ public final class ClubDispatchService {
         if (gameIndex <= 0 || status < 0 || status > 2) throw new IllegalArgumentException("invalid union room configuration update");
         JdbcClubService.State state = clubs.update(key(requestId, "union.CUnionRoomCfgUpdate"), ownerClub.id(), current -> {
             requireManager(current, actor);
-            boolean exists = unionTemplates(current).stream().anyMatch(template -> template.index() == gameIndex);
-            if (!exists) throw new IllegalStateException("union room configuration not found");
+            JdbcClubService.TemplateState target = unionTemplates(current).stream()
+                    .filter(template -> template.index() == gameIndex).findFirst()
+                    .orElseThrow(() -> new IllegalStateException("union room configuration not found"));
+            if (status == 2 && current.tables().stream().anyMatch(table -> table.templateId().equals(target.id())
+                    && "PLAYING".equals(table.status()))) {
+                throw new IllegalStateException("房间正在游戏中，不能删除该房间配置");
+            }
             List<JdbcClubService.TemplateState> templates = status == 2
                     ? current.templates().stream().filter(template -> template.index() != gameIndex).toList()
                     : current.templates();
@@ -1066,8 +1375,13 @@ public final class ClubDispatchService {
         int status = (int) number(payload, "status", 0);
         JdbcClubService.State state = clubs.update(key(requestId, "club.CClubCreateGameSetChangge"), clubId(payload), current -> {
             requireManager(current, actor);
-            boolean exists = clubTemplates(current).stream().anyMatch(template -> template.index() == gameIndex);
-            if (!exists) throw new IllegalStateException("club room configuration not found");
+            JdbcClubService.TemplateState target = clubTemplates(current).stream()
+                    .filter(template -> template.index() == gameIndex).findFirst()
+                    .orElseThrow(() -> new IllegalStateException("club room configuration not found"));
+            if (status == 2 && current.tables().stream().anyMatch(table -> table.templateId().equals(target.id())
+                    && "PLAYING".equals(table.status()))) {
+                throw new IllegalStateException("房间正在游戏中，不能删除该房间配置");
+            }
             List<JdbcClubService.TemplateState> templates = status == 2
                     ? current.templates().stream().filter(template -> template.index() != gameIndex).toList()
                     : current.templates();
@@ -1285,6 +1599,67 @@ public final class ClubDispatchService {
         return Map.of("clubCent", decimal(changed.clubCent()), "caseClubCent", decimal(changed.caseClubCent()));
     }
 
+    private Map<String, Object> clubBoxBalance(long actor, Map<String, Object> payload) {
+        JdbcClubService.State state = requireMember(clubId(payload), actor);
+        JdbcClubService.MemberExtraState value = extra(state, actor);
+        return Map.of("result", 0, "carryCent", decimal(value.clubCent()), "bankCent", decimal(value.caseClubCent()));
+    }
+
+    private Map<String, Object> clubBoxRecords(long actor, Map<String, Object> payload) {
+        JdbcClubService.State state = requireMember(clubId(payload), actor);
+        List<Map<String, Object>> records = state.ledger().stream().filter(row -> row.playerId() == actor && "CLUB_BOX".equals(row.reason()))
+                .sorted(Comparator.comparing(JdbcClubService.LedgerState::createdAt).reversed())
+                .map(row -> Map.<String, Object>of("operateCent", row.amount(), "time", row.createdAt().toEpochMilli())).toList();
+        return Map.of("result", 0, "records", records);
+    }
+
+    private Map<String, Object> clubBoxTransfer(long actor, String requestId, Map<String, Object> payload) {
+        BigDecimal signed = decimal(payload.get("cent"));
+        if (signed.signum() == 0 || signed.stripTrailingZeros().scale() > 0
+                || signed.abs().compareTo(BigDecimal.valueOf(9_007_199_254_740_991L)) > 0) {
+            throw new IllegalArgumentException("club box amount must be a non-zero safe integer");
+        }
+        long resolved = clubId(payload);
+        JdbcClubService.State state = clubs.update(key(requestId, "club.CModifyClubRankCent"), resolved, current -> {
+            requireMember(current, actor);
+            JdbcClubService.MemberExtraState old = extra(current, actor);
+            BigDecimal carry = decimal(old.clubCent()), bank = decimal(old.caseClubCent());
+            if (signed.signum() > 0 && carry.compareTo(signed) < 0) throw new IllegalArgumentException("club cent insufficient");
+            if (signed.signum() < 0 && bank.compareTo(signed.abs()) < 0) throw new IllegalArgumentException("club box cent insufficient");
+            Map<Long, JdbcClubService.MemberExtraState> extras = new LinkedHashMap<>(current.memberExtras());
+            extras.put(actor, new JdbcClubService.MemberExtraState(old.remarkName(), old.promotionManager(), old.upPlayerId(),
+                    carry.subtract(signed), bank.add(signed), decimal(old.warningPoint()), old.eliminatePoint()));
+            List<JdbcClubService.LedgerState> ledger = new ArrayList<>(current.ledger());
+            ledger.add(new JdbcClubService.LedgerState(key(requestId, "club-box"), actor, signed, "CLUB_BOX", clock.instant()));
+            return JdbcClubService.copy(current, current.name(), current.status(), current.members(), current.templates(), current.tables(),
+                    current.invites(), current.records(), List.copyOf(ledger), current.settings(), current.applications(), extras,
+                    current.groupings(), current.roomBans(), current.viewedRooms());
+        });
+        JdbcClubService.MemberExtraState value = extra(state, actor);
+        return Map.of("result", 0, "carryCent", decimal(value.clubCent()), "bankCent", decimal(value.caseClubCent()));
+    }
+
+    private Map<String, Object> changeWarning(long actor, String requestId, String action, Map<String, Object> payload) {
+        long targetClubId = clubId(payload), pid = number(payload, "pid", number(payload, "opPid", 0));
+        BigDecimal value = decimal(payload.get("value"));
+        JdbcClubService.State state = clubs.update(key(requestId, action), targetClubId, current -> {
+            requireManager(current, actor);
+            Map<String, Object> settings = new LinkedHashMap<>(current.settings());
+            Map<Long, JdbcClubService.MemberExtraState> extras = new LinkedHashMap<>(current.memberExtras());
+            if (action.endsWith("PersonalClubCentWarningChange")) {
+                if (!current.members().containsKey(pid)) throw new IllegalArgumentException("club member missing");
+                JdbcClubService.MemberExtraState old = extra(current, pid);
+                extras.put(pid, new JdbcClubService.MemberExtraState(old.remarkName(), old.promotionManager(), old.upPlayerId(),
+                        decimal(old.clubCent()), decimal(old.caseClubCent()), value, old.eliminatePoint()));
+            } else settings.put("promotionWarning." + pid, value);
+            settings.put("promotionWarningStatus." + pid, number(payload, "warnStatus", value.signum() == 0 ? 0 : 1));
+            return JdbcClubService.copy(current, current.name(), current.status(), current.members(), current.templates(), current.tables(),
+                    current.invites(), current.records(), current.ledger(), settings, current.applications(), extras,
+                    current.groupings(), current.roomBans(), current.viewedRooms());
+        });
+        return Map.of("saved", true, "clubId", state.id(), "pid", pid, "value", value);
+    }
+
     private List<Map<String, Object>> dynamicRows(long actor, Map<String, Object> payload) {
         JdbcClubService.State state = requireMember(clubId(payload), actor);
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -1443,6 +1818,8 @@ public final class ClubDispatchService {
         out.put("minister", ministerCode(state.members().get(actor)));
         out.put("isPromotionManage", extra(state, actor).promotionManager());
         out.put("skinType", setting(state, "skinType", 0));
+        out.put("skinTable", setting(state, "skinTable", -1));
+        out.put("skinBackColor", setting(state, "skinBackColor", -1));
         out.put("unionId", setting(state, "unionId", 0));
         out.put("unionSign", setting(state, "unionSign", 0));
         return out;
@@ -1673,12 +2050,16 @@ public final class ClubDispatchService {
         out.put("state", setting(state, "unionState", 0));
         out.put("joinClubSameUnion", setting(state, "unionJoinClubSameUnion", 0));
         out.put("tableNum", setting(state, "unionTableNum", 0));
+        out.put("unionDiamondsAttentionMinister", setting(state, "unionDiamondsAttentionMinister", 500));
+        out.put("unionDiamondsAttentionAll", setting(state, "unionDiamondsAttentionAll", 200));
         out.put("unionTotalScore", setting(state, "unionTotalScore", 2000));
         out.put("matchRate", setting(state, "unionMatchRate", 0));
         out.put("outSports", setting(state, "unionOutSports", 0));
         out.put("prizeType", setting(state, "unionPrizeType", 2));
         out.put("ranking", setting(state, "unionRanking", 0));
         out.put("value", setting(state, "unionValue", 0));
+        out.put("skinTable", setting(state, "skinTable", -1));
+        out.put("skinBackColor", setting(state, "skinBackColor", -1));
         return out;
     }
 
@@ -1827,6 +2208,12 @@ public final class ClubDispatchService {
 
     private JdbcClubService.State requireMember(long clubId, long actor) {
         return requireMember(clubs.get(clubId), actor);
+    }
+
+    private long nonNegativeLong(Map<String, Object> payload, String field, long fallback) {
+        long value = number(payload, field, fallback);
+        if (value < 0) throw new IllegalArgumentException(field + " must be non-negative");
+        return value;
     }
 
     private JdbcClubService.State requireMember(JdbcClubService.State state, long actor) {

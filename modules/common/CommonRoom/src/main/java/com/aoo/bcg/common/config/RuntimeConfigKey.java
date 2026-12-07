@@ -7,6 +7,7 @@ import java.util.Set;
 /** Canonical ownership catalog for cross-module runtime settings. */
 public enum RuntimeConfigKey {
     ENVIRONMENT("aoo.environment", Kind.TEXT, false),
+    RUNTIME_METADATA_MODE("aoo.runtime.metadata.mode", Kind.TEXT, false),
     ADMIN_DB_URL("admin.db.url", Kind.ADDRESS, false),
     ADMIN_DB_USER("admin.db.user", Kind.TEXT, false),
     ADMIN_DB_PASSWORD("admin.db.password", Kind.SECRET, false),

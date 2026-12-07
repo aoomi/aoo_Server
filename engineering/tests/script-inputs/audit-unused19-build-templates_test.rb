@@ -12,8 +12,9 @@ class Unused19BuildTemplatesTest < Minitest::Test
   SCRIPT = File.expand_path('../../audit/script-inputs/audit-unused19-build-templates.rb', __dir__)
   OUTPUT = 'build-only/audit/unused19-creator-build-templates.json'
   CREATOR_MARKERS = [
-    'desktop and mobile share the same project-bundle registration boundary',
-    'bundle-script-bootstrap.js',
+    'aooRegisterProjectBundleScripts',
+    "harness('web-desktop'",
+    "harness('web-mobile'",
     'src/settings.json',
     'Promise.all'
   ].freeze
@@ -91,6 +92,15 @@ class Unused19BuildTemplatesTest < Minitest::Test
       assert_equal false, result['passed']
       assert_equal ['web-mobile'], result['platformAuthorityConflicts']['builderOnly']
       assert_equal false, result['checks']['builder_client_platform_authority_matches']
+    end
+  end
+
+  def test_empty_editor_task_map_uses_controlled_policy_platforms
+    run_fixture(builder_platforms: [], policy_platforms: %w[web-desktop web-mobile]) do |result, _stdout, stderr, status|
+      assert status.success?, stderr
+      assert_equal [], result['configuredPlatforms']
+      assert_equal %w[web-desktop web-mobile], result['effectivePlatforms']
+      assert_equal true, result['checks']['builder_client_platform_authority_matches']
     end
   end
 

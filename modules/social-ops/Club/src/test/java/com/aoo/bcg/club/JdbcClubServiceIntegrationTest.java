@@ -11,6 +11,97 @@ import java.util.Map;
 import java.math.BigDecimal;
 
 class JdbcClubServiceIntegrationTest {
+    @Test void promotionColumnsPersistWithWhitelistAndRowsNeverInventUnavailableStatistics() throws Exception {
+        JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:promotion_columns;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        schema(source);var mapper=new ObjectMapper().findAndRegisterModules();var clock=Clock.systemUTC();
+        var service=new JdbcClubService(source,mapper,clock);service.create("create-columns-75",75,750,"Columns");
+        service.addInvitedMember("join-columns-751",75,750,751);
+        service.addInvitedMember("join-columns-752",75,750,752);
+        service.addInvitedMember("join-columns-753",75,750,753);
+        service.update("records-columns-75",75,state->{
+            var records=java.util.List.of(
+                    new JdbcClubService.MatchState("one",Map.of(750L,10,751L,-10),clock.instant()),
+                    new JdbcClubService.MatchState("two",Map.of(750L,-5,751L,5),clock.instant()),
+                    new JdbcClubService.MatchState("two-positive",Map.of(750L,20,751L,10,752L,-10,753L,-20),clock.instant()),
+                    new JdbcClubService.MatchState("tied-max",Map.of(750L,10,751L,10,752L,-10,753L,-10),clock.instant()));
+            return JdbcClubService.copy(state,state.name(),state.status(),state.members(),state.templates(),state.tables(),state.invites(),records,
+                    state.ledger(),state.settings(),state.applications(),state.memberExtras(),state.groupings(),state.roomBans(),state.viewedRooms());
+        });
+        var dispatch=new ClubDispatchService(source,mapper,clock,()->9030L);
+
+        var defaults=(Map<?,?>)dispatch.dispatch(750,"read-default-columns","club.CClubPromotionLevelList",Map.of("clubId",75));
+        assertEquals(java.util.List.of(0,3,4,6,7,8,9,10),defaults.get("showList"));
+        assertEquals(java.util.List.of(0,1,2),defaults.get("showListSecond"));
+        var ownerRow=((java.util.List<?>)defaults.get("clubPromotionLevelItemList")).stream().map(Map.class::cast)
+                .filter(row->((Number)row.get("pid")).longValue()==750L).findFirst().orElseThrow();
+        assertEquals(4L,ownerRow.get("setCount"));
+        assertEquals(3L,ownerRow.get("winner"),"positive non-max scores are not big wins; tied positive maxima are");
+        var subordinateRow=((java.util.List<?>)defaults.get("clubPromotionLevelItemList")).stream().map(Map.class::cast)
+                .filter(row->((Number)row.get("pid")).longValue()==751L).findFirst().orElseThrow();
+        assertEquals(2L,subordinateRow.get("winner"),"one sole maximum plus one tied maximum");
+        assertTrue(ownerRow.containsKey("clubCent"));
+        assertTrue(ownerRow.containsKey("personalClubCentWarning"));
+        for(String unavailable:java.util.List.of("scorePoint","sportsPointConsume","sumClubCent","sumSportsPoint","clubCentWarning","sportsPointWarning")) {
+            assertFalse(ownerRow.containsKey(unavailable),unavailable+" must not be fabricated from another metric");
+        }
+
+        dispatch.dispatch(750,"save-columns","club.CClubSavePromotionShowLits",Map.of(
+                "clubId",75,"showList",java.util.List.of(0,7,10),"showListSecond",java.util.List.of(0,2)));
+        var reread=(Map<?,?>)dispatch.dispatch(750,"reread-columns","club.CClubPromotionLevelList",Map.of("clubId",75));
+        assertEquals(java.util.List.of(0,7,10),reread.get("showList"));
+        assertEquals(java.util.List.of(0,2),reread.get("showListSecond"));
+        assertThrows(SecurityException.class,()->dispatch.dispatch(751,"member-save-columns","club.CClubSavePromotionShowLits",Map.of(
+                "clubId",75,"showList",java.util.List.of(0),"showListSecond",java.util.List.of())));
+        assertThrows(IllegalArgumentException.class,()->dispatch.dispatch(750,"unknown-column","club.CClubSavePromotionShowLits",Map.of(
+                "clubId",75,"showList",java.util.List.of(0,5),"showListSecond",java.util.List.of())));
+        assertThrows(IllegalArgumentException.class,()->dispatch.dispatch(750,"duplicate-column","club.CClubSavePromotionShowLits",Map.of(
+                "clubId",75,"showList",java.util.List.of(0,0),"showListSecond",java.util.List.of())));
+    }
+
+    @Test void unionOwnerCanPersistFourSkinPresetsAndOtherMembersCannot() throws Exception {
+        JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:union_skin;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        schema(source);var mapper=new ObjectMapper().findAndRegisterModules();var clock=Clock.systemUTC();
+        var service=new JdbcClubService(source,mapper,clock);service.create("create-skin-69",69,690,"Skin Union");
+        service.addInvitedMember("join-skin-691",69,690,691);
+        var dispatch=new ClubDispatchService(source,mapper,clock,()->9020L);
+        var created=(Map<?,?>)dispatch.dispatch(690,"create-union-skin","union.CUnionCreate",Map.of(
+                "clubId",69,"unionName","Skin Union","unionTotalScore",1000,"outSports",0));
+        long unionId=((Number)created.get("unionId")).longValue();
+        var changed=(Map<?,?>)dispatch.dispatch(690,"change-union-skin","union.CUnionChangeSkin",Map.of(
+                "clubId",69,"unionId",unionId,"skinTable",3,"skinBackColor",3));
+        assertEquals(3,((Number)changed.get("skinTable")).intValue());
+        assertEquals(3,((Number)changed.get("skinBackColor")).intValue());
+        assertEquals(3,((Number)service.get(69).settings().get("skinTable")).intValue());
+        assertEquals(3,((Number)service.get(69).settings().get("skinBackColor")).intValue());
+        var reread=(Map<?,?>)dispatch.dispatch(690,"read-union-skin","union.CUnionGetConfig",Map.of("clubId",69,"unionId",unionId));
+        assertEquals(3,((Number)reread.get("skinTable")).intValue());
+        assertEquals(3,((Number)reread.get("skinBackColor")).intValue());
+        var memberRead=(Map<?,?>)dispatch.dispatch(691,"member-read-skin","club.CGetClubListById",Map.of("clubId",69));
+        assertEquals(3,((Number)memberRead.get("skinTable")).intValue());
+        assertEquals(3,((Number)memberRead.get("skinBackColor")).intValue());
+        assertThrows(SecurityException.class,()->dispatch.dispatch(691,"member-change-union-skin","union.CUnionChangeSkin",Map.of(
+                "clubId",69,"unionId",unionId,"skinTable",1,"skinBackColor",1)));
+        assertThrows(IllegalArgumentException.class,()->dispatch.dispatch(690,"invalid-union-skin","union.CUnionChangeSkin",Map.of(
+                "clubId",69,"unionId",unionId,"skinTable",4,"skinBackColor",4)));
+    }
+
+    @Test void authoritativeRoomFindSupportsIdAndNameWithinTheAuthenticatedScope() throws Exception {
+        JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:club_find_room;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        schema(source);var mapper=new ObjectMapper().findAndRegisterModules();var clock=Clock.systemUTC();
+        var service=new JdbcClubService(source,mapper,clock);service.create("create-find-70",70,700,"Find Room");
+        service.saveTemplate("template-find-70",70,700,"pdk-template","测试备注桌","chengdu2001","{\"playerNum\":4}");
+        service.createTable("table-find-70",70,700,"9911","pdk-template");
+        var dispatch=new ClubDispatchService(source,mapper,clock,()->9021L);
+        var byId=(Map<?,?>)dispatch.dispatch(700,"find-room-id","club.CClubFindRoom",Map.of("clubId",70,"query","9911"));
+        assertEquals(9911,((Number)byId.get("roomId")).intValue());
+        var byName=(Map<?,?>)dispatch.dispatch(700,"find-room-name","club.CClubFindRoom",Map.of("clubId",70,"query","备注"));
+        assertEquals(9911,((Number)byName.get("roomId")).intValue());
+        assertTrue(((Map<?,?>)dispatch.dispatch(700,"find-room-none","club.CClubFindRoom",Map.of("clubId",70,"query","不存在"))).isEmpty());
+        service.transition("playing-find-70",70,700,"9911","PLAYING");
+        assertTrue(((Map<?,?>)dispatch.dispatch(700,"find-room-playing","club.CClubFindRoom",Map.of("clubId",70,"query","9911"))).isEmpty());
+        var other=new JdbcClubService(source,mapper,clock);other.create("create-find-71",71,710,"Other");
+        assertThrows(SecurityException.class,()->dispatch.dispatch(710,"cross-scope-find","club.CClubFindRoom",Map.of("clubId",70,"query","9911")));
+    }
     @Test void memberAndPromotionRowsExposeOriginalNameSeparatelyFromRemark() throws Exception {
         JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:club_remark_wire_contract;MODE=MySQL;DB_CLOSE_DELAY=-1");
         schema(source);var mapper=new ObjectMapper().findAndRegisterModules();var clock=Clock.systemUTC();
@@ -144,6 +235,109 @@ class JdbcClubServiceIntegrationTest {
         assertEquals(631L,state.memberExtras().get(632L).upPlayerId());
         assertFalse(state.memberExtras().get(632L).promotionManager());
         assertThrows(SecurityException.class,()->dispatch.dispatch(632,"member-invite-633","club.CClubPromotionPidAdd",Map.of("clubId",63,"pid",633)));
+    }
+
+    @Test void ownerCanPromoteANonMemberThroughTheLegacyLevelWireInOneTransaction() throws Exception {
+        JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:promotion_level_direct_add;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        schema(source);var mapper=new ObjectMapper().findAndRegisterModules();var clock=Clock.systemUTC();
+        var service=new JdbcClubService(source,mapper,clock);service.create("create-level-72",72,720,"Level Promotion");
+        service.addInvitedMember("join-level-721",72,720,721);
+        try(var connection=source.getConnection();var statement=connection.createStatement()) {
+            statement.execute("INSERT INTO aoo_account_identity VALUES(722,'DISPLAY_ID','900722','ACTIVE')");
+            statement.execute("INSERT INTO player_profile VALUES(722,'待添加队长','',NULL)");
+        }
+        var dispatch=new ClubDispatchService(source,mapper,clock,()->9022L);
+
+        var info=(Map<?,?>)dispatch.dispatch(720,"level-info-722","club.CClubPromotionLevelPidInfo",
+                Map.of("clubId",72,"pid",722));
+        assertEquals(java.util.Set.of("player","type"),info.keySet());
+        assertEquals(0,((Number)info.get("type")).intValue());
+        assertEquals(722L,((Number)((Map<?,?>)info.get("player")).get("pid")).longValue());
+        assertThrows(SecurityException.class,()->dispatch.dispatch(721,"level-info-denied-722",
+                "club.CClubPromotionLevelPidInfo",Map.of("clubId",72,"pid",722)));
+
+        var saved=(Map<?,?>)dispatch.dispatch(720,"level-add-722","club.CClubPromotionLevelPidAdd",
+                Map.of("clubId",72,"pid",722));
+        assertEquals(true,saved.get("saved"));
+        var state=service.get(72);
+        assertEquals("MEMBER",state.members().get(722L));
+        assertTrue(state.memberExtras().get(722L).promotionManager());
+        assertEquals(720L,state.memberExtras().get(722L).upPlayerId());
+        assertThrows(SecurityException.class,()->dispatch.dispatch(721,"level-add-denied-723",
+                "club.CClubPromotionLevelPidAdd",Map.of("clubId",72,"pid",723)));
+        assertFalse(service.get(72).members().containsKey(723L));
+    }
+
+    @Test void legacyLevelInfoReturnsTypeTwoForAnAlreadyBoundMember() throws Exception {
+        JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:promotion_level_type_two;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        schema(source);var mapper=new ObjectMapper().findAndRegisterModules();var clock=Clock.systemUTC();
+        var service=new JdbcClubService(source,mapper,clock);service.create("create-level-73",73,730,"Level Type");
+        service.addInvitedMember("join-level-731",73,730,731);
+        service.update("bind-level-731",73,state->{var extras=new LinkedHashMap<>(state.memberExtras());
+            var old=extras.get(731L);extras.put(731L,new JdbcClubService.MemberExtraState(old.remarkName(),false,730,
+                    old.clubCent(),old.caseClubCent(),old.warningPoint(),old.eliminatePoint()));
+            return JdbcClubService.copy(state,state.name(),state.status(),state.members(),state.templates(),state.tables(),state.invites(),state.records(),state.ledger(),state.settings(),state.applications(),extras,state.groupings(),state.roomBans(),state.viewedRooms());});
+        var dispatch=new ClubDispatchService(source,mapper,clock,()->9023L);
+        var info=(Map<?,?>)dispatch.dispatch(730,"level-info-731","club.CClubPromotionLevelPidInfo",
+                Map.of("clubId",73,"pid",731));
+        assertEquals(2,((Number)info.get("type")).intValue());
+        assertFalse(info.containsKey("sign"));
+        assertThrows(IllegalArgumentException.class,()->dispatch.dispatch(730,"level-add-bound-731",
+                "club.CClubPromotionLevelPidAdd",Map.of("clubId",73,"pid",731)));
+        assertFalse(service.get(73).memberExtras().get(731L).promotionManager());
+    }
+
+    @Test void ownerAppointsOnlyADirectSubordinateAndTheChangePersists() throws Exception {
+        JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:subordinate_appoint;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        schema(source);var mapper=new ObjectMapper().findAndRegisterModules();var clock=Clock.systemUTC();
+        var service=new JdbcClubService(source,mapper,clock);service.create("create-appoint-74",74,740,"Appointments");
+        service.addInvitedMember("join-appoint-741",74,740,741);
+        service.addInvitedMember("join-appoint-742",74,740,742);
+        service.addInvitedMember("join-appoint-744",74,740,744);
+        service.addInvitedMember("join-appoint-745",74,740,745);
+        service.addInvitedMember("join-appoint-746",74,740,746);
+        service.update("bind-appoint-742",74,state->{var extras=new LinkedHashMap<>(state.memberExtras());
+            var old=extras.get(742L);extras.put(742L,new JdbcClubService.MemberExtraState(old.remarkName(),false,741,
+                    old.clubCent(),old.caseClubCent(),old.warningPoint(),old.eliminatePoint()));
+            var ordinaryChild=extras.get(745L);extras.put(745L,new JdbcClubService.MemberExtraState(ordinaryChild.remarkName(),false,744,
+                    ordinaryChild.clubCent(),ordinaryChild.caseClubCent(),ordinaryChild.warningPoint(),ordinaryChild.eliminatePoint()));
+            return JdbcClubService.copy(state,state.name(),state.status(),state.members(),state.templates(),state.tables(),state.invites(),state.records(),state.ledger(),state.settings(),state.applications(),extras,state.groupings(),state.roomBans(),state.viewedRooms());});
+        var dispatch=new ClubDispatchService(source,mapper,clock,()->9024L);
+
+        var saved=(Map<?,?>)dispatch.dispatch(740,"appoint-741","club.CClubSubordinateLevelAppoint",
+                Map.of("clubId",74,"pid",741,"type",0));
+        assertEquals(true,saved.get("saved"));
+        assertTrue(service.get(74).memberExtras().get(741L).promotionManager());
+        assertEquals(740L,service.get(74).memberExtras().get(741L).upPlayerId());
+        assertThrows(SecurityException.class,()->dispatch.dispatch(740,"appoint-nondirect-742",
+                "club.CClubSubordinateLevelAppoint",Map.of("clubId",74,"pid",742,"type",0)));
+        assertFalse(service.get(74).memberExtras().get(742L).promotionManager());
+        var captainSaved=(Map<?,?>)dispatch.dispatch(741,"captain-appoint-742","club.CClubSubordinateLevelAppoint",
+                Map.of("clubId",74,"pid",742,"type",0));
+        assertEquals(true,captainSaved.get("saved"));
+        assertTrue(service.get(74).memberExtras().get(742L).promotionManager());
+        assertEquals(741L,service.get(74).memberExtras().get(742L).upPlayerId());
+        dispatch.dispatch(741,"captain-cancel-742","club.CClubSubordinateLevelAppoint",
+                Map.of("clubId",74,"pid",742,"type",1));
+        assertFalse(service.get(74).memberExtras().get(742L).promotionManager());
+        assertEquals(741L,service.get(74).memberExtras().get(742L).upPlayerId());
+        var captainRows=(Map<?,?>)dispatch.dispatch(741,"captain-list-after-cancel-742",
+                "club.CClubPromotionLevelList",Map.of("clubId",74,"type",0));
+        assertTrue(((java.util.List<?>)captainRows.get("clubPromotionLevelItemList")).stream()
+                .map(row->((Number)((Map<?,?>)row).get("pid")).longValue()).toList().contains(742L));
+        assertThrows(SecurityException.class,()->dispatch.dispatch(744,"member-appoint-745",
+                "club.CClubSubordinateLevelAppoint",Map.of("clubId",74,"pid",745,"type",0)));
+        assertFalse(service.get(74).memberExtras().get(745L).promotionManager());
+        dispatch.dispatch(740,"appoint-then-cancel-746","club.CClubSubordinateLevelAppoint",
+                Map.of("clubId",74,"pid",746,"type",0));
+        assertTrue(service.get(74).memberExtras().get(746L).promotionManager());
+        dispatch.dispatch(740,"cancel-746","club.CClubSubordinateLevelAppoint",
+                Map.of("clubId",74,"pid",746,"type",1));
+        assertFalse(service.get(74).memberExtras().get(746L).promotionManager());
+        assertEquals(0L,service.get(74).memberExtras().get(746L).upPlayerId());
+        assertThrows(IllegalArgumentException.class,()->dispatch.dispatch(740,"cancel-with-lower-741",
+                "club.CClubSubordinateLevelAppoint",Map.of("clubId",74,"pid",741,"type",1)));
+        assertTrue(service.get(74).memberExtras().get(741L).promotionManager());
     }
 
     @Test void subordinateListKeepsLegacyArrayShapeAndDirectHierarchy() throws Exception {
@@ -359,10 +553,35 @@ class JdbcClubServiceIntegrationTest {
         assertEquals("chengdu2001",((Map<?,?>)((Map<?,?>)quickRows.get(0)).get("bRoomConfigure")).get("gameCode"));
         var memberQuickRows=(java.util.List<?>)dispatch.dispatch(430,"quick-template-member-43","union.CUnionRoomConfigItemList",Map.of("clubId",43,"unionId",84));
         assertEquals(1,memberQuickRows.size());assertEquals("验收模板",((Map<?,?>)memberQuickRows.get(0)).get("roomName"));
+        assertEquals(true,((Map<?,?>)memberQuickRows.get(0)).get("isSelect"),"没有个人设置时兼容为全部优选");
+        dispatch.dispatch(430,"save-member-preference-43","union.CUnionRoomCfgSave",
+                Map.of("clubId",43,"unionId",84,"unionGameList",java.util.List.of()));
+        var memberPreference=(java.util.List<?>)dispatch.dispatch(430,"reload-member-preference-43",
+                "union.CUnionRoomConfigItemList",Map.of("clubId",43,"unionId",84));
+        assertEquals(false,((Map<?,?>)memberPreference.get(0)).get("isSelect"));
+        var ownerPreference=(java.util.List<?>)dispatch.dispatch(420,"owner-preference-remains-default",
+                "union.CUnionRoomConfigItemList",Map.of("clubId",42,"unionId",84));
+        assertEquals(true,((Map<?,?>)ownerPreference.get(0)).get("isSelect"),"成员优选不得污染其他成员");
+        assertThrows(IllegalArgumentException.class,()->dispatch.dispatch(430,"invalid-member-preference-43",
+                "union.CUnionRoomCfgSave",Map.of("clubId",43,"unionId",84,"unionGameList",java.util.List.of(999999))));
+        assertThrows(IllegalArgumentException.class,()->dispatch.dispatch(430,"fractional-member-preference-43",
+                "union.CUnionRoomCfgSave",Map.of("clubId",43,"unionId",84,"unionGameList",java.util.List.of(unionGameIndex+0.5))));
+        assertThrows(IllegalArgumentException.class,()->dispatch.dispatch(430,"duplicate-member-preference-43",
+                "union.CUnionRoomCfgSave",Map.of("clubId",43,"unionId",84,
+                        "unionGameList",java.util.List.of(unionGameIndex,unionGameIndex))));
+        assertThrows(SecurityException.class,()->dispatch.dispatch(430,"cross-union-preference-43",
+                "union.CUnionRoomCfgSave",Map.of("clubId",43,"unionId",85,"unionGameList",java.util.List.of())));
         var count=(Map<?,?>)dispatch.dispatch(420,"count-template-42","union.CUnionRoomCfgCount",Map.of("clubId",42,"unionId",84,"classType",2));
         assertEquals(0L,((Number)count.get("roomCount")).longValue());
         var lobby=(java.util.List<?>)dispatch.dispatch(420,"lobby-template-42","union.CUnionGetAllRoomMin",Map.of("clubId",42,"unionId",84));
         assertNotNull(lobby);
+        var unionTemplate=service.get(42).templates().stream().filter(template->template.index()==unionGameIndex).findFirst().orElseThrow();
+        service.createTable("create-playing-union-room",42,420,"union-playing-room",unionTemplate.id());
+        service.transition("start-playing-union-room",42,420,"union-playing-room","PLAYING");
+        var unionPlayingDelete=assertThrows(IllegalStateException.class,()->dispatch.dispatch(420,"delete-playing-template-42","union.CUnionRoomCfgUpdate",Map.of("clubId",999,"unionId",84,"unionRoomCfgId",unionGameIndex,"status",2)));
+        assertEquals("房间正在游戏中，不能删除该房间配置",unionPlayingDelete.getMessage());
+        assertTrue(service.get(42).templates().stream().anyMatch(template->template.index()==unionGameIndex));
+        service.transition("dissolve-playing-union-room",42,420,"union-playing-room","DISSOLVED");
         var deleted=(java.util.List<?>)dispatch.dispatch(420,"delete-template-42","union.CUnionRoomCfgUpdate",Map.of("clubId",999,"unionId",84,"unionRoomCfgId",unionGameIndex,"status",2));
         assertTrue(deleted.isEmpty());
         assertTrue(service.get(42).templates().stream().anyMatch(template -> template.id().equals("club-template-1")),
@@ -388,6 +607,16 @@ class JdbcClubServiceIntegrationTest {
         var entry=dispatch.roomTemplateForEntry(520,52,((Number)desk.get("gameIndex")).longValue());
         assertEquals("chengdu2001",entry.get("gameCode"),
                 "模板主字段即使保存数字 gameId，点击空桌时也必须恢复稳定业务编码");
+        var template=service.get(52).templates().get(0);int gameIndex=template.index();
+        service.createTable("create-playing-club-room",52,520,"club-playing-room",template.id());
+        service.transition("start-playing-club-room",52,520,"club-playing-room","PLAYING");
+        var playingDelete=assertThrows(IllegalStateException.class,()->dispatch.dispatch(520,"delete-playing-club-template","club.CClubCreateGameSetChangge",Map.of("clubId",52,"gameIndex",gameIndex,"status",2)));
+        assertEquals("房间正在游戏中，不能删除该房间配置",playingDelete.getMessage());
+        assertEquals(1,service.get(52).templates().size());
+        service.transition("dissolve-playing-club-room",52,520,"club-playing-room","DISSOLVED");
+        var deleted=(Map<?,?>)dispatch.dispatch(520,"delete-club-template","club.CClubCreateGameSetChangge",Map.of("clubId",52,"gameIndex",gameIndex,"status",2));
+        assertTrue(((java.util.List<?>)deleted.get("clubCreateGameSets")).isEmpty());
+        assertTrue(service.get(52).templates().isEmpty());
     }
     @Test void joinUnionAcceptsDisplayedUnionIdAndOwnerClubId() throws Exception {
         JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:union_join_identifiers;MODE=MySQL;DB_CLOSE_DELAY=-1");

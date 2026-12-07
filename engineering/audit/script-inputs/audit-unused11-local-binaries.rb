@@ -18,10 +18,17 @@ binaries = Dir.glob(File.join(root, '**/*')).select do |path|
   File.file?(path) && binary_extensions.include?(File.extname(path).downcase) &&
     !path.include?('/target/') && !path.include?('/work/')
 end.sort
-allowed_roots = %w[reference/legacy-2.22/ reference/upstream/ modules/gameServer/build/ modules/gameplay/games/mahjong/CDXZMJ/build/ modules/gameplay/games/poker/PDK/build/ third-party/]
+current32_provider_evidence = 'release-input/current32/r32-test-20261127-v2/provider-artifacts/'
+allowed_roots = %W[reference/legacy-2.22/ reference/upstream/ modules/gameServer/build/ modules/gameplay/games/mahjong/CDXZMJ/build/ modules/gameplay/games/poker/PDK/build/ third-party/ #{current32_provider_evidence}]
 inventory = binaries.map do |path|
   relative = path.delete_prefix(root + '/')
-  classification = relative.start_with?('third-party/') ? 'quarantined-third-party-repository' : '2.22-read-only-reference'
+  classification = if relative.start_with?('third-party/')
+                     'quarantined-third-party-repository'
+                   elsif relative.start_with?(current32_provider_evidence)
+                     'immutable-current32-provider-evidence'
+                   else
+                     '2.22-read-only-reference'
+                   end
   { path: relative, bytes: File.size(path), sha256: Digest::SHA256.file(path).hexdigest,
     classification: classification, productionReachable: false }
 end

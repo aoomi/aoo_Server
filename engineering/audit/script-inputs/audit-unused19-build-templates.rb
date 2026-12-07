@@ -10,6 +10,7 @@ task_map = builder_profile.dig('BuildTaskManager', 'taskMap') || {}
 configured_platforms = task_map.values.map { |task| task.dig('options', 'platform') }.compact.uniq.sort
 client_policy = JSON.parse(File.read(File.join(root, 'config/client-profile-allowlist.json')))
 policy_platforms = Array(client_policy['allowedPlatforms']).map(&:to_s).sort
+effective_platforms = configured_platforms.empty? ? policy_platforms : configured_platforms
 template_files = Dir.glob(File.join(template_root, '**/*')).select { |path| File.file?(path) }
 template_text = template_files.map { |path| File.read(path, encoding: 'UTF-8') }.join("\n")
 script_refs = template_text.scan(/<script[^>]+src=["']([^"']+)/).flatten
@@ -31,7 +32,7 @@ creator_output_references = creator_script_references & known_creator_outputs
 allowed_project_script_references = script_references_by_platform.each_with_object([]) do |(platform, refs), result|
   result.concat(refs.select { |ref| allowed_project_scripts.fetch(platform, []).include?(ref) }.map { |ref| "#{platform}/#{ref}" })
 end.sort
-required_project_script_references = (configured_platforms & creator_platforms).flat_map do |platform|
+required_project_script_references = (effective_platforms & creator_platforms).flat_map do |platform|
   allowed_project_scripts.fetch(platform, []).map { |ref| "#{platform}/#{ref}" }
 end.sort
 unknown_script_references = script_references_by_platform.each_with_object([]) do |(platform, refs), result|
@@ -40,8 +41,9 @@ unknown_script_references = script_references_by_platform.each_with_object([]) d
 end.sort
 focused_test_path = File.join(client, 'tests/build/aoo0070-web-desktop-bundle-bootstrap.test.mjs')
 focused_test_markers = [
-  'desktop and mobile share the same project-bundle registration boundary',
-  'bundle-script-bootstrap.js',
+  'aooRegisterProjectBundleScripts',
+  "harness('web-desktop'",
+  "harness('web-mobile'",
   'src/settings.json',
   'Promise.all'
 ]
@@ -60,8 +62,8 @@ template_platform_mismatches = (templates - creator_platforms - deprecated_templ
 deprecated_templates = (templates & deprecated_template_candidates).sort
 missing_creator_templates = (configured_platforms & creator_platforms) - templates
 unknown_configured_platforms = configured_platforms - creator_platforms
-builder_only_platforms = configured_platforms - policy_platforms
-policy_only_platforms = policy_platforms - configured_platforms
+builder_only_platforms = configured_platforms.empty? ? [] : configured_platforms - policy_platforms
+policy_only_platforms = configured_platforms.empty? ? [] : policy_platforms - configured_platforms
 platform_authority_conflicts = {
   builderOnly: builder_only_platforms,
   policyOnly: policy_only_platforms
@@ -82,6 +84,7 @@ checks = { templates_only_for_built_platforms: (templates - creator_platforms - 
            no_deprecated_native_bridge_source: bridge_sources.empty? }
 result = { task: 'UNUSED19', passed: checks.values.all?, checks: checks, templates: templates,
            configuredPlatforms: configured_platforms, policyPlatforms: policy_platforms,
+           effectivePlatforms: effective_platforms,
            creatorPlatforms: creator_platforms, deprecatedTemplateCandidates: deprecated_template_candidates,
            deprecatedTemplates: deprecated_templates.map { |name| { name: name, status: 'deprecated/isolated-candidate' } },
            templatePlatformMismatches: template_platform_mismatches, missingCreatorTemplates: missing_creator_templates,

@@ -1,6 +1,7 @@
 package com.aoo.bcg.bootstrap;
 
 import com.aoo.bcg.gamespi.RuntimeMetadataProjection;
+import com.aoo.bcg.gamespi.RuntimeMetadataManifestAttestor;
 import com.aoo.bcg.hall.http.HallError;
 import com.aoo.bcg.lobby.JdbcLobbyRepository;
 import com.aoo.bcg.lobby.LobbyMembershipAuthorityPort;
@@ -68,6 +69,14 @@ class CanonicalRuntimeMetadataLocalMirrorTest {
         bytes[bytes.length - 2] = bytes[bytes.length - 2] == ' ' ? (byte) '\n' : (byte) ' ';
         assertThrows(IllegalStateException.class,
                 () -> CanonicalRuntimeMetadataManifestReader.readLocalMirror(bytes));
+    }
+
+    @Test
+    void callerCannotForgeLocalMirrorMode() {
+        assertThrows(NoSuchMethodException.class, () -> RuntimeMetadataManifestAttestor.class
+                .getMethod("attestLocalMirror", byte[].class, boolean.class));
+        assertThrows(IllegalStateException.class,
+                () -> RuntimeMetadataManifestAttestor.attestLocalMirror(localMirrorBytes()));
     }
 
     @Test

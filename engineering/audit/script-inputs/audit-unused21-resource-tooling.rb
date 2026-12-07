@@ -29,19 +29,33 @@ unreferenced_duplicate_fonts = font_rows.group_by { |row| row[:sha256] }.values.
 end
 
 builder = JSON.parse(client.join('profiles/v2/packages/builder.json').read)
-options = builder.dig('BuildTaskManager', 'taskMap')&.values&.first&.dig('options') || {}
+task_map = builder.dig('BuildTaskManager', 'taskMap') || {}
+policy = JSON.parse(root.join('config/client-profile-allowlist.json').read)
+pipeline = policy.fetch('resourcePipeline')
+pipeline_keys = %w[packAutoAtlas skipCompressTexture genMipmaps]
+editor_pipelines = task_map.map do |task_id, task|
+  options = task['options'] || {}
+  values = options.slice(*pipeline_keys)
+  { 'taskId' => task_id, 'platform' => options['platform'], 'pipeline' => values,
+    'complete' => pipeline_keys.all? { |key| options.key?(key) } }
+end
 errors = []
 errors << "resource processing packages remain: #{packages.map { |x| x[:name] }.join(', ')}" unless packages.empty?
 errors << "unowned stylesheet pipeline inputs remain: #{style_sources.join(', ')}" unless style_sources.empty?
 errors << "unreferenced duplicate fonts remain: #{unreferenced_duplicate_fonts.map { |x| x[:path] }.join(', ')}" unless unreferenced_duplicate_fonts.empty?
-errors << 'Creator auto-atlas owner is not enabled' unless options['packAutoAtlas'] == true
-errors << 'Creator texture compression was bypassed' unless options['skipCompressTexture'] == false
+errors << 'controlled Creator auto-atlas owner is not enabled' unless pipeline['packAutoAtlas'] == true
+errors << 'controlled Creator texture compression policy is invalid' unless pipeline['skipCompressTexture'] == false
+errors << 'controlled Creator mipmap policy is invalid' unless pipeline['genMipmaps'] == false
+unless editor_pipelines.empty? || editor_pipelines.all? { |task| task['complete'] && task['pipeline'] == pipeline }
+  errors << 'Creator editor resource pipeline conflicts with controlled policy'
+end
 
 report = {
   task: 'UNUSED21', status: errors.empty? ? 'passed' : 'failed',
   externalResourcePackages: packages, stylesheetSources: style_sources.map { |p| p.delete_prefix(client.to_s + '/') },
   fonts: font_rows, unreferencedDuplicateFonts: unreferenced_duplicate_fonts,
-  creatorPipeline: { version: '3.8.8', packAutoAtlas: options['packAutoAtlas'], skipCompressTexture: options['skipCompressTexture'], genMipmaps: false },
+  creatorPipeline: pipeline.merge('version' => '3.8.8', 'authority' => 'config/client-profile-allowlist.json'),
+  editorPipelines: editor_pipelines,
   legacyAtlasPolicy: 'PAC/PLIST/Spine atlas files are migration inputs or runtime data, not executable plugins; keep while 2.22 capability references remain.',
   errors: errors
 }

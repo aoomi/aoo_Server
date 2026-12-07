@@ -3,6 +3,7 @@ package com.aoo.bcg.bootstrap;
 import com.aoo.bcg.gamespi.RuntimeMetadataProjection;
 import com.aoo.bcg.gamespi.RuntimeMetadataManifestAttestor;
 import com.aoo.bcg.gamespi.RuntimeMetadataProjectionSource;
+import com.aoo.bcg.common.config.RuntimeConfigKey;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -16,7 +17,7 @@ import java.util.Objects;
 public final class CanonicalRuntimeMetadataManifestReader {
     public static final String DEFAULT_RESOURCE = "/runtime-metadata-canonical-manifest.json";
     public static final String LOCAL_MIRROR_RESOURCE = "/runtime-metadata-local-mirror-manifest.json";
-    public static final String MODE_PROPERTY = "aoo.runtime.metadata.mode";
+    public static final String MODE_PROPERTY = RuntimeConfigKey.RUNTIME_METADATA_MODE.canonicalName();
     public static final String LOCAL_MIRROR_SHA256 = RuntimeMetadataManifestAttestor.LOCAL_MIRROR_SHA256;
     private static final String SIGNED_STATUS = "SIGNED_CANONICAL_INPUT";
 

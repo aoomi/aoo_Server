@@ -28,10 +28,11 @@ abort('规则监听器没有从正式目录和稳定身份注册表发现地区�
 abort('房间规则工具仍引用已废弃的成都规则表旧路径') if [publisher, watcher].any? { |content| content.include?(stale_workbook) }
 client_gitignore = File.read(File.join(project_root, 'Client/.gitignore'), encoding: 'UTF-8')
 abort('Creator 预览缓存 Client/temp 未从源码交付范围排除') unless client_gitignore.lines.map(&:strip).include?('/temp/')
-builder = File.read(File.join(project_root, 'work/spreadsheet-authoring/build_create_room_rules_workbook.mjs'), encoding: 'UTF-8')
+builder = File.read(File.join(server_root, 'engineering/audit/tool-inputs/build_create_room_rules_workbook.mjs'), encoding: 'UTF-8')
 authority_path = '/Client/docs/开房规则表/跑得快/跑得快创建房间规则表.xlsx'
 abort('创建房间规则表示例生成器仍会覆盖用户文字权威源') if builder.include?(authority_path)
-abort('创建房间规则表示例必须写入Server/work生成目录') unless builder.include?('/Server/work/generated/room-rules/跑得快创建房间规则表.template.xlsx')
+abort('创建房间规则表示例必须写入Server/work生成目录') unless
+  builder.include?("path.join(serverRoot, 'work/generated/room-rules/跑得快创建房间规则表.template.xlsx')")
 old_generated_path = ['跑得快玩法规则', '.generated.json'].join
 abort('规则发布器仍向人工文档目录写入 generated JSON') if publisher.match?(/RULES_DIR[^\n]*#{Regexp.escape(old_generated_path)}/)
 abort('规则发布器生成物未迁入 server/release-input/room-rules') unless publisher.include?('release-input/room-rules')
