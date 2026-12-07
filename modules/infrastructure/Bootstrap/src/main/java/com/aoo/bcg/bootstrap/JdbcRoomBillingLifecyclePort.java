@@ -21,6 +21,7 @@ final class JdbcRoomBillingLifecyclePort implements LobbyRoomCreateSaga.BillingP
     private final DataSource source;
     private final Clock clock;
     private final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
+    private final XmlGameConfigurationRepository xmlConfiguration=XmlGameConfigurationRepository.configured(json);
     private final JdbcRoomBillingSourceBindingRepository bindings=new JdbcRoomBillingSourceBindingRepository(new JdbcRoomBillingIntentJournal());
     private final JdbcRoomBillingBusinessOutcomeRepository outcomes=new JdbcRoomBillingBusinessOutcomeRepository(bindings);
     private final JdbcRoomBillingPayerResolver payer=new JdbcRoomBillingPayerResolver(json);
@@ -70,6 +71,14 @@ final class JdbcRoomBillingLifecyclePort implements LobbyRoomCreateSaga.BillingP
         return Base64.getUrlEncoder().withoutPadding().encodeToString(hash.digest());
     }catch(Exception e){throw new IllegalStateException(e);}}
     private Map<String,Object> publishedSchema(Connection c,LobbyRoomCreateSaga.Command command,AuthorityReference a)throws Exception{
+        if(xmlConfiguration!=null&&XmlGameConfigurationRepository.migratedGame(command.gameId())){
+            var game=xmlConfiguration.require(command.gameId(),a.classificationRegionCode(),command.playVersion(),command.clientVersion());
+            var config=game.configuration();
+            if(((Number)config.get("releaseId")).longValue()!=a.releaseId()||((Number)config.get("indexGeneration")).longValue()!=a.indexGeneration()
+                    ||!game.sourceHash().equals(a.runtimeSourceHash()))throw new IllegalArgumentException("XML billing configuration revision mismatch");
+            return (Map<String,Object>)config.get("rules");
+        }
+
         String sql="SELECT i.rule_validator FROM aoo_compiled_index_active p JOIN aoo_compiled_room_create_index i ON i.game_id=p.game_id AND i.play_version=p.play_version AND i.region_code=p.region_code AND i.release_id=p.release_id AND i.index_generation=p.index_generation JOIN aoo_game_release r ON r.release_id=p.release_id AND r.game_id=p.game_id AND r.play_version=p.play_version WHERE p.game_id=? AND p.play_version=? AND p.region_code=? AND p.release_id=? AND p.index_generation=? AND r.source_hash=? AND r.status='ACTIVE' AND i.lifecycle_state='ACTIVE'";
         try(var q=c.prepareStatement(sql)){q.setInt(1,command.gameId());q.setString(2,command.playVersion());q.setString(3,a.classificationRegionCode());q.setLong(4,a.releaseId());q.setLong(5,a.indexGeneration());q.setString(6,a.runtimeSourceHash());try(var rows=q.executeQuery()){
             if(!rows.next())throw new IllegalArgumentException("current published rule authority missing");

@@ -1,0 +1,54 @@
+<?xml version='1.0' encoding='utf-8'?>
+<objects>
+  <sample sid="1500001" key="1500001" rule="500001|500002|500003" isCheckBox="0" defaultIndex="0" text="局数选择  8 局、12 局、16 局二选一" support="SUPPORTED_SUBSET">
+    <field key="roundCount" label="局数" control="radio">
+      <option ruleId="500001" arrayIndex="0" label="8局" expectedType="8" expectedArray="8" default="true" />
+      <option ruleId="500002" arrayIndex="0" label="12局" expectedType="8" expectedArray="12" default="false" />
+      <option ruleId="500003" arrayIndex="0" label="16局" expectedType="8" expectedArray="16" default="false" />
+    </field>
+  </sample>
+  <sample sid="1500002" key="1500002" rule="500093|500094|500115" isCheckBox="0" defaultIndex="0" text="N人N房" support="SUPPORTED_SUBSET">
+    <field key="playerCount" label="人数（48张牌库）" control="radio">
+      <option ruleId="500093" arrayIndex="0" label="2人16张" expectedType="10" expectedArray="2|16|500092|500102|500096" default="true" />
+      <option ruleId="500094" arrayIndex="0" label="3人16张" expectedType="10" expectedArray="3|16|500092|500102|500096" default="false" />
+    </field>
+    <unavailable ruleId="500115" reason="复合参数或当前实现未验证" />
+  </sample>
+  <sample sid="1500003" key="1500003" rule="500010" isCheckBox="0" defaultIndex="0" text="底注" support="SUPPORTED_SUBSET">
+    <field key="baseScore" label="底分" control="radio">
+      <option ruleId="500010" arrayIndex="0" label="1分" expectedType="28" expectedArray="1" default="true" />
+    </field>
+  </sample>
+  <sample sid="1500004" key="1500004" rule="500012|500011" isCheckBox="0" defaultIndex="0" text="房主支付|平摊支付" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500005" key="1500005" rule="500057|500058|500059|500060|500061" isCheckBox="0" defaultIndex="0" text="离线解散时间" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500006" key="1500006" rule="500062|500063" isCheckBox="0" defaultIndex="0" text="每局最大时间" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500007" key="1500007" rule="500070|500071|500072" isCheckBox="0" defaultIndex="0" text="最大操作时间(10秒、15秒、20秒)" support="SUPPORTED_SUBSET">
+    <field key="operationTimeoutSeconds" label="操作时间" control="radio">
+      <option ruleId="500070" arrayIndex="0" label="10秒" expectedType="52" expectedArray="10" default="true" />
+      <option ruleId="500071" arrayIndex="0" label="15秒" expectedType="52" expectedArray="15" default="false" />
+      <option ruleId="500072" arrayIndex="0" label="20秒" expectedType="52" expectedArray="20" default="false" />
+    </field>
+  </sample>
+  <sample sid="1500008" key="1500008" rule="500067|500068|500069|500118|500131" isCheckBox="1" defaultIndex="-1" text="GPS限制|平IP限制|禁言|距离提示|禁止互动" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500009" key="1500009" rule="500075|500076" isCheckBox="0" defaultIndex="1" text="小结算方式(飘分、弹窗)" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500010" key="1500010" rule="500077|500078" isCheckBox="0" defaultIndex="0" text="参与者方式进入|观战者方式进入" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500011" key="1500011" rule="500079|500080" isCheckBox="0" defaultIndex="0" text="手动准备|自动准备" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500012" key="1500012" rule="500095" isCheckBox="1" defaultIndex="-1" text="黑桃3优先出" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500013" key="1500013" rule="500098|500099|500100|500101" isCheckBox="0" defaultIndex="1" text="炸弹(5倍、10倍、20倍、30倍)" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500014" key="1500014" rule="500103|500104|500106|500097" isCheckBox="1" defaultIndex="-1" text="3A算炸弹|首张必出(黑桃3)|四带二(只能带两张)|4个3直接赢" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500015" key="1500015" rule="500013" isCheckBox="0" defaultIndex="0" text="春天(2番)" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500016" key="1500016" rule="500014" isCheckBox="0" defaultIndex="0" text="反春(2番)" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500017" key="1500017" rule="500039" isCheckBox="0" defaultIndex="0" text="单" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500018" key="1500018" rule="500040" isCheckBox="0" defaultIndex="0" text="对子" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500019" key="1500019" rule="500089|500105" isCheckBox="0" defaultIndex="0" text="三不带(最后一手可出)|三不带(任何时候都可以出)" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500020" key="1500020" rule="500043" isCheckBox="0" defaultIndex="0" text="三带一(只能带一张)" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500021" key="1500021" rule="500045|500110" isCheckBox="1" defaultIndex="-1" text="三带二(只能带两张 接牌的时候不比较带牌牌型|接牌的时候比较带牌牌型)" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500022" key="1500022" rule="500107" isCheckBox="0" defaultIndex="0" text="顺子(最小5张)" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500023" key="1500023" rule="500047" isCheckBox="0" defaultIndex="0" text="连对(最小2对" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500024" key="1500024" rule="500090|500108" isCheckBox="0" defaultIndex="0" text="飞机不带(最后一手可出)|飞机不带(任何时候都可以出)" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500025" key="1500025" rule="500050" isCheckBox="0" defaultIndex="0" text="飞机带一(只能带一张)" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500026" key="1500026" rule="500109|500111" isCheckBox="1" defaultIndex="-1" text="飞机带二(只能带两张 接牌的时候不比较带牌牌型|接牌的时候比较带牌牌型)" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500027" key="1500027" rule="500112" isCheckBox="0" defaultIndex="0" text="飞出牌后显示方式  保留最后一次出牌" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500028" key="1500028" rule="500116" isCheckBox="1" defaultIndex="-1" text="自动化流程" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+  <sample sid="1500029" key="1500029" rule="500134" isCheckBox="0" defaultIndex="0" text="下家报单时上家只能出最大牌   无论多少玩家都生效" support="UNAVAILABLE" reason="旧规则组合尚未完成当前版本等价验证，禁止提交" />
+</objects>

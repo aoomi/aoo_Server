@@ -69,8 +69,9 @@ final class PdkGameProvider extends RegionalPokerProvider implements PokerGamePr
  }
  public PokerRuleFamily pokerFamily(){return family;}
  AuthoritativeGameSession create(RoomCreationContext c){
-  Map<String,Object>publishedRules=PdkPublishedRuleOptions.normalizePublishedRoomFields(
-    c.immutableRules(),id,playVersion);
+  boolean reference=chengdu&&ChengduReferencePdkRules.selected(c.immutableRules());
+  Map<String,Object>publishedRules=reference?ChengduReferencePdkRules.compile(c.immutableRules()):
+    PdkPublishedRuleOptions.normalizePublishedRoomFields(c.immutableRules(),id,playVersion);
   int seats=number(publishedRules,"playerCount",chengdu?2:regionalRules==null?3:regionalRules.defaultPlayers());
   int rounds=number(publishedRules,"roundCount",8);
   // Randomness is server-owned. Room ids and immutable room rules are public and
@@ -100,6 +101,7 @@ final class PdkGameProvider extends RegionalPokerProvider implements PokerGamePr
    options.put("tripleAttachmentMode",PaoDeKuaiConfig.AttachmentMode.SINGLE_OR_PAIR.name());
   boolean repairLegacyRequiredFirstCardRounds=
     (PdkBusinessCodes.CHENGDU.equals(code)||PdkBusinessCodes.NEIJIANG.equals(code))
+      &&!"CHENGDU_REFERENCE_EFFECTIVE_BOMBS".equals(options.get("bombScoreMode"))
       &&number(options,"requiredFirstCard",0)==103
       &&number(options,"requiredFirstCardRounds",0)>1;
   if(repairLegacyRequiredFirstCardRounds)

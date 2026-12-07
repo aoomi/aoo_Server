@@ -116,6 +116,21 @@ public interface PdkScoringPolicy {
     private static void applyBombTransfers(PdkSettlementContext context,
             PdkAdvancedRules rules, Map<Integer,Long> seats) {
         PdkAdvancedRules.BombMode mode = rules.bombScore().mode();
+        if(mode==PdkAdvancedRules.BombMode.CHENGDU_REFERENCE_EFFECTIVE_BOMBS){
+            // NewServer PDKRoom.java: remaining-score branch. Each loser receives
+            // points * base * (its effective bombs - everyone else's) * (players - 1).
+            // The round winner takes the negative sum, rather than pairwise transfers.
+            int winner=context.winnerSeat();
+            long total=context.bombs().values().stream().mapToLong(Integer::longValue).sum();
+            long unit=Math.multiplyExact((long)rules.bombScore().points(),rules.baseScore());
+            long winnerDelta=0;
+            for(int seat:context.players().keySet())if(seat!=winner){
+                long own=context.bombs().getOrDefault(seat,0);
+                long delta=Math.multiplyExact(Math.multiplyExact(own-(total-own),unit),context.players().size()-1L);
+                seats.merge(seat,delta,Long::sum);winnerDelta=Math.subtractExact(winnerDelta,delta);
+            }
+            seats.merge(winner,winnerDelta,Long::sum);return;
+        }
         if (mode == PdkAdvancedRules.BombMode.WINNER_ONLY) {
             int winner = context.winnerSeat();
             int winnerBombs = context.bombs().getOrDefault(winner, 0);

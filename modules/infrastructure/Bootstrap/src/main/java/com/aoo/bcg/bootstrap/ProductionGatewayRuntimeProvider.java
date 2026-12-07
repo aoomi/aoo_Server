@@ -33,6 +33,7 @@ import java.net.URI;
 public final class ProductionGatewayRuntimeProvider implements GatewayRuntimeProvider {
     @Override
     public Runtime create(DataSource source, ObjectMapper json, Clock clock) {
+        if(com.aoo.bcg.lobby.XmlGameConfigurationRepository.enabled())com.aoo.bcg.lobby.XmlRoomConfigurationSnapshot.requireCompleteForActiveRooms(source);
         GameRegistry games = loadGames(new JdbcParticipantProfileSource(source));
         var runtimeMetadataProjection=games.requireRuntimeMetadataProjection();
 
@@ -207,7 +208,7 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
             }
         }
         var directAuthority=new DirectHallAuthority();
-        var hallRepository=new com.aoo.bcg.lobby.JdbcLobbyRepository(source,json,clock,directAuthority,runtimeMetadataProjection);
+        var hallRepository=new com.aoo.bcg.lobby.JdbcLobbyRepository(source,json,clock,directAuthority,runtimeMetadataProjection,com.aoo.bcg.lobby.XmlGameConfigurationRepository.configured(json));
         var sagaStore=new com.aoo.bcg.lobby.LobbyRoomCreateSagaStore(source,json);
         var sagaBilling=BootstrapAPP.roomBillingLifecycle(source,new DistributedIdGenerator(39,clock),clock);
         var roomCreate=new com.aoo.bcg.lobby.LobbyRoomCreateSaga(sagaStore,sagaBilling,

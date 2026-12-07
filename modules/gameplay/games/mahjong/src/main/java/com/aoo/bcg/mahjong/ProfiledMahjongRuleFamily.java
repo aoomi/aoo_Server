@@ -4,9 +4,14 @@ package com.aoo.bcg.mahjong;
 final class ProfiledMahjongRuleFamily implements MahjongRuleFamily {
     private final MahjongRegionRuntimeProfile profile;
     private final MahjongRuleSet<MahjongState> rules;
+    private final ChengduReferenceMahjongRules reference;
     ProfiledMahjongRuleFamily(MahjongRegionRuntimeProfile profile) {
+        this(profile,java.util.Map.of());
+    }
+    ProfiledMahjongRuleFamily(MahjongRegionRuntimeProfile profile,java.util.Map<String,Object> roomRules) {
         this.profile=profile;
-        this.rules=switch(profile.family()) {
+        this.reference=profile.gameId()==1001?ChengduReferenceMahjongRules.from(roomRules):null;
+        this.rules=reference!=null?new ChengduReferenceMahjongRuleSet(reference):switch(profile.family()) {
             case "mahjong:lai-zi" -> new LaiZiMahjongRuleSet(new LaiZiMahjongConfig(45,StandardMahjongConfig.defaults()));
             case "mahjong:tui-dao-hu" -> new StandardMahjongRuleSet(new StandardMahjongConfig(false,true,true));
             case "mahjong:xue-zhan", "mahjong:xue-liu" -> new StandardMahjongRuleSet(new StandardMahjongConfig(false,true,true,true,true));
@@ -17,6 +22,7 @@ final class ProfiledMahjongRuleFamily implements MahjongRuleFamily {
     public String familyCode(){return profile.family().replace(':','-');}
     public MahjongRuleSet<MahjongState> ruleSet(){return rules;}
     public MahjongTileSet tileSet(String version){
+        if(reference!=null)return reference.inventory(version);
         if(profile.reducedSuits())return MahjongTileSet.sichuan(version);
         if(profile.flowerExtended())return MahjongTileSet.standardWithFlowers(version);
         return MahjongTileSet.standard(version);

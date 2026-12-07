@@ -2010,6 +2010,13 @@ public Map<String, Object> join(Map<String, Object> command) {
         if(!(rawPlayers instanceof Map<?,?> players)||players.isEmpty())return;
         String sql="SELECT g.game_code,CAST(JSON_UNQUOTE(JSON_EXTRACT(r.rules_json,'$.playerCount')) AS UNSIGNED) player_count "
                 + "FROM aoo_hall_room r JOIN aoo_game_catalog g ON g.game_id=r.game_id WHERE r.room_id=?";
+        if(usesXmlRoom(dataSource,route.roomId())){
+            try(var c=dataSource.getConnection()){
+                var pinned=com.aoo.bcg.lobby.XmlRoomConfigurationSnapshot.read(c,json,route.roomId());
+                if(!"liangshan2003".equals(pinned.get("gameCode")))return;
+            }catch(Exception failure){throw new IllegalStateException("cannot verify waiting-room identity",failure);}
+            sql="SELECT 'liangshan2003' game_code,CAST(JSON_UNQUOTE(JSON_EXTRACT(r.rules_json,'$.playerCount')) AS UNSIGNED) player_count FROM aoo_hall_room r WHERE r.room_id=?";
+        }
         try(Connection connection=dataSource.getConnection();PreparedStatement query=connection.prepareStatement(sql)){
             query.setLong(1,route.roomId());
             try(ResultSet row=query.executeQuery()){
@@ -2480,7 +2487,7 @@ public Map<String, Object> join(Map<String, Object> command) {
                 new RoomCreationContext(route.roomId(), ownerId, hallRules.rules(), null, canonical.source()));
         var session = created.requireAuthoritativeSession();
         admit(session,ownerId,0,command.get("admission"));
-        // Catalog Mahjong sessions do not implement RoomAdmissionAuthority. Seed
+        // Catalog Mahjong sessions begin without a seated creator. Seed
         // the creator through the same authoritative join command used for guests
         // before persisting the first snapshot, so Hall and game seats agree.
         if (session.authoritativeState().containsKey("mahjongAuthority")) {
@@ -2646,6 +2653,14 @@ public Map<String, Object> join(Map<String, Object> command) {
 
     private void requireCanonicalSourceHash(long roomId,
             RoomConfigurationSnapshotMetadataProvider.CanonicalProjection canonical) {
+        if(usesXmlRoom(dataSource,roomId)){
+            try(var c=dataSource.getConnection()){
+                var pinned=com.aoo.bcg.lobby.XmlRoomConfigurationSnapshot.read(c,json,roomId);
+                if(!canonical.source().sourceHash().equals(pinned.get("sourceHash")))throw new IllegalStateException("XML source hash mismatch");
+                return;
+            }catch(Exception failure){throw new IllegalStateException("cannot verify XML room source",failure);}
+        }
+
         String sql = "SELECT i.ui_schema FROM aoo_hall_room h "
                 + "JOIN aoo_compiled_room_create_index i "
                 + "ON i.game_id=h.game_id AND i.region_code=h.classification_region_code "
@@ -2698,6 +2713,7 @@ public Map<String, Object> join(Map<String, Object> command) {
             long roomId, int expectedGameId, String expectedPlayVersion, String providerGameCode) {
         Objects.requireNonNull(dataSource, "dataSource");
         Objects.requireNonNull(json, "json");
+        if(com.aoo.bcg.lobby.XmlGameConfigurationRepository.enabled()&&com.aoo.bcg.lobby.XmlGameConfigurationRepository.migratedGame(expectedGameId))return loadXmlHallRuleProjection(dataSource,json,roomId,expectedGameId,expectedPlayVersion,providerGameCode);
         String sql = """
                 SELECT h.game_id,h.play_version,h.release_id,h.index_generation,
                        h.classification_region_code,h.rules_json,g.game_code,
@@ -2841,6 +2857,46 @@ public Map<String, Object> join(Map<String, Object> command) {
         }
     }
 
+    private static String startupConfigurationSql(String sql){
+        if(!com.aoo.bcg.lobby.XmlGameConfigurationRepository.enabled())return sql;
+        return sql.replace("g.game_code","CASE WHEN a.game_id IN (1001,2001) THEN JSON_UNQUOTE(JSON_EXTRACT(x.configuration_payload,'$.catalog.gameCode')) ELSE g.game_code END game_code")
+                .replace("JOIN aoo_game_catalog g ON g.game_id=a.game_id","LEFT JOIN aoo_game_catalog g ON g.game_id=a.game_id LEFT JOIN aoo_hall_room_configuration_snapshot x ON x.room_id=a.room_id");
+    }
+    private static boolean usesXmlRoom(DataSource source,long room){
+        if(!com.aoo.bcg.lobby.XmlGameConfigurationRepository.enabled())return false;
+        try(var c=source.getConnection()){return com.aoo.bcg.lobby.XmlRoomConfigurationSnapshot.migratedRoom(c,room);}
+        catch(Exception failure){throw new IllegalStateException("cannot resolve room configuration source",failure);}
+    }
+
+    private static HallRuleProjection loadXmlHallRuleProjection(DataSource source,ObjectMapper json,long room,
+            int game,String play,String code){
+        String sql="SELECT h.game_id,h.play_version,h.release_id,h.index_generation,h.classification_region_code,h.rules_json,"
+                +"l.component_chain,l.immutable_rules,l.rule_hash,l.component_hash,l.bundle_hash,l.source_hash "
+                +"FROM aoo_hall_room h JOIN aoo_room_rule_lock l ON l.room_id=h.room_id AND l.game_id=h.game_id "
+                +"AND l.play_version=h.play_version AND l.release_id=h.release_id AND l.index_generation=h.index_generation "
+                +"AND l.region_code=h.classification_region_code WHERE h.room_id=?";
+        try(var c=source.getConnection();var q=c.prepareStatement(sql)){
+            q.setLong(1,room);try(var row=q.executeQuery()){
+                if(!row.next())throw new IllegalStateException("XML room rule lock missing");
+                var pinned=com.aoo.bcg.lobby.XmlRoomConfigurationSnapshot.read(c,json,room);
+                if(row.getInt("game_id")!=game||!play.equals(row.getString("play_version"))
+                        ||((Number)pinned.get("gameId")).intValue()!=game||!play.equals(pinned.get("playVersion"))
+                        ||!code.equals(pinned.get("gameCode"))
+                        ||((Number)pinned.get("releaseId")).longValue()!=row.getLong("release_id")
+                        ||((Number)pinned.get("indexGeneration")).longValue()!=row.getLong("index_generation")
+                        ||!Objects.equals(pinned.get("classificationRegionCode"),row.getString("classification_region_code"))
+                        ||!Objects.equals(pinned.get("sourceHash"),row.getString("source_hash")))throw new SecurityException("XML room snapshot identity mismatch");
+                Map<String,Object> rules=json.readValue(row.getString("rules_json"),new TypeReference<>(){});
+                String validator=json.writeValueAsString(pinned.get("rules")),components=json.writeValueAsString(pinned.get("components"));
+                if(!sha256(validator).equals(row.getString("rule_hash"))||!sha256(components).equals(row.getString("component_hash"))
+                        ||!Objects.equals(pinned.get("bundleHash"),row.getString("bundle_hash"))
+                        ||!sameJson(json,components,row.getString("component_chain"))||!sameJson(json,rules,row.getString("immutable_rules")))
+                    throw new SecurityException("XML room snapshot and rule lock mismatch");
+                return new HallRuleProjection(row.getLong("release_id"),row.getLong("index_generation"),row.getString("classification_region_code"),code,Map.copyOf(rules));
+            }
+        }catch(Exception failure){throw new IllegalStateException("cannot load XML room rule projection",failure);}
+    }
+
     private record HallRuleProjection(long releaseId, long indexGeneration, String regionCode,
                                       String gameCode, Map<String, Object> rules) {
         private HallRuleProjection {
@@ -2864,7 +2920,7 @@ public Map<String, Object> join(Map<String, Object> command) {
     private void recoverDurableRooms() {
         List<StartupRoom> candidates = new ArrayList<>();
         try (Connection connection = dataSource.getConnection();
-             PreparedStatement statement = connection.prepareStatement("""
+             PreparedStatement statement = connection.prepareStatement(startupConfigurationSql("""
                      SELECT a.room_id,a.game_id,g.game_code,a.play_version,a.last_request_id,a.trace_id,
                             h.owner_account_id,h.rules_json
                      FROM aoo_room_authority_route a
@@ -2874,7 +2930,7 @@ public Map<String, Object> join(Map<String, Object> command) {
                        AND a.lifecycle_state IN ('CREATING','ACTIVE','RECOVERING','FAILED')
                        AND (a.node_id=? OR a.lease_expires_at<=CURRENT_TIMESTAMP(3))
                      ORDER BY a.room_id LIMIT 10000
-                     """)) {
+                     """))) {
             statement.setString(1, nodeId);
             try (ResultSet result = statement.executeQuery()) {
                 while (result.next()) {

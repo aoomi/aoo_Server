@@ -67,6 +67,7 @@ import java.util.*;
       competeCursor = -1,
       roundNo;
   private boolean roundScored, competeDealerPhase, automaticNextRoundCancelled;
+  private boolean referenceAutomaticOperation;
   private PokerTurnState state;
   private final AuthoritativeTimeSource time = AuthoritativeTimeSource.systemUtc();
   private OperationDeadline deadline = OperationDeadline.none();
@@ -421,6 +422,8 @@ import java.util.*;
         own(player, r.seatId());
         requirePlaying();
         boolean enabled = bool(commandBody(r).getOrDefault("trusteeship", true));
+        if(enabled&&family.rules().config().advancedRules().bombScore().mode()==PdkAdvancedRules.BombMode.CHENGDU_REFERENCE_EFFECTIVE_BOMBS
+            &&family.rules().config().advancedRules().hostingMissThreshold()<0)throw new IllegalStateException("automatic flow disabled");
         if (enabled) hostingSeats.add(r.seatId());
         else resetHosting(r.seatId());
         body = viewFor(player);
@@ -508,8 +511,10 @@ import java.util.*;
         playedCardCounts.merge(r.seatId(), cards.size(), Integer::sum);
         if (family.rules().isBomb(combination)) {
           bombs.merge(r.seatId(), 1, Integer::sum);
-          if (family.rules().config().advancedRules().bombScore().mode()
+          if ((family.rules().config().advancedRules().bombScore().mode()
                   == PdkAdvancedRules.BombMode.FIXED_POINTS
+                  || family.rules().config().advancedRules().bombScore().mode()
+                  == PdkAdvancedRules.BombMode.CHENGDU_REFERENCE_EFFECTIVE_BOMBS)
               && previous != null
               && family.rules().isBomb(previous))
             bombs.computeIfPresent(previousSeat, (seat, count) -> Math.max(0, count - 1));
@@ -989,6 +994,8 @@ import java.util.*;
     boolean matchFinished = roundFinished() && roundNo >= roundLimit;
     Map<String, Object> o = new LinkedHashMap<>();
     o.put("roomId", roomId);
+    if (family.rules().config().advancedRules().bombScore().mode()
+        == PdkAdvancedRules.BombMode.CHENGDU_REFERENCE_EFFECTIVE_BOMBS) o.put("scoreScale", 100);
     o.put("ownerId", ownerId);
     o.put("family", family.familyCode());
     o.put("playerCount", seatLimit);
@@ -1352,6 +1359,7 @@ import java.util.*;
   }
 
   private void resetHosting(int seat) {
+    if (referenceAutomaticOperation) return;
     missedOperations.put(seat, 0);
     hostingSeats.remove(seat);
   }
@@ -1517,6 +1525,59 @@ import java.util.*;
     return List.copyOf(e);
   }
 
+  private boolean tickReferenceOperation(java.time.Instant now) {
+    int threshold=family.rules().config().advancedRules().hostingMissThreshold();
+    if(threshold<0)return false;
+    int seat=state.currentSeat();
+    GameCommandRequest probe=referenceAutomaticRequest(seat,"play",List.of());
+    PaoDeKuaiContext context=context(probe);
+    List<Integer> hand=new ArrayList<>(state.hands().get(seat));
+    hand.sort(Comparator.comparingInt(PokerCardCodec::rank).thenComparingInt(Integer::intValue));
+    List<Integer> selected=referenceLegalPlay(hand,probe,context)?List.copyOf(hand):null;
+    if(selected==null&&state.previous()==null){
+      for(int card:hand)if(referenceLegalPlay(List.of(card),probe,context)){selected=List.of(card);break;}
+    }
+    if(selected==null&&state.previous()!=null){
+      CardCombination best=null;
+      for(int mask=1;mask<(1<<hand.size());mask++){
+        int count=Integer.bitCount(mask);
+        if(count!=state.previous().cards().size()&&count!=3&&count!=4&&!family.rules().config().allowConsecutiveBomb())continue;
+        List<Integer> candidate=new ArrayList<>();for(int i=0;i<hand.size();i++)if((mask&(1<<i))!=0)candidate.add(hand.get(i));
+        if(!referenceLegalPlay(candidate,probe,context))continue;
+        CardCombination combination=family.rules().recognize(candidate,context);
+        if(best==null||Boolean.compare(family.rules().isBomb(combination),family.rules().isBomb(best))<0
+            ||family.rules().isBomb(combination)==family.rules().isBomb(best)&&combination.primaryRank()<best.primaryRank()){
+          best=combination;selected=List.copyOf(candidate);
+        }
+      }
+    }
+    if(selected==null&&state.previous()==null)throw new IllegalStateException("reference lead has no legal automatic play");
+    List<Integer> cards=selected==null?List.of():selected;
+    String action=cards.isEmpty()?"pass":"play";
+    OperationDeadline expired=deadline;boolean[] committed={false};
+    AuthoritativeTimeSource fixed=new AuthoritativeTimeSource(java.time.Clock.fixed(now,java.time.ZoneOffset.UTC));
+    arbiter.resolveTimeout(expired,fixed,()->{
+      int misses=missedOperations.merge(seat,1,Integer::sum);if(misses>=threshold)hostingSeats.add(seat);
+      referenceAutomaticOperation=true;
+      try {execute(referenceAutomaticRequest(seat,action,cards));committed[0]=true;}
+      finally {referenceAutomaticOperation=false;}
+    });
+    return committed[0];
+  }
+
+  private boolean referenceLegalPlay(List<Integer> cards,GameCommandRequest request,PaoDeKuaiContext context){
+    try {
+      family.rules().validatePlay(cards,context);CardCombination combination=family.rules().recognize(cards,context);
+      policy.validatePattern(request,combination,context);
+      return family.rules().canBeat(combination,state.previous(),context);
+    }catch(IllegalArgumentException|IllegalStateException rejected){return false;}
+  }
+
+  private GameCommandRequest referenceAutomaticRequest(int seat,String action,List<Integer> cards){
+    return new GameCommandRequest("poker.reference."+action+"_req","reference-timeout-"+roomId+"-"+roundNo+"-"+stateVersion,
+        Math.addExact(stateVersion,1),roomId,roundNo,family.profile().version(),Long.toString(players.get(seat)),seat,Map.of("cards",cards));
+  }
+
   @Override
   public synchronized boolean tickLifecycle(java.time.Instant now) {
     if (dissolved) return false;
@@ -1548,6 +1609,9 @@ import java.util.*;
       return false;
     }
     if (!deadline.open() || deadline.unlimited() || now.isBefore(deadline.deadline()) || roundFinished()) return false;
+    if (family.rules().config().advancedRules().bombScore().mode()
+        == PdkAdvancedRules.BombMode.CHENGDU_REFERENCE_EFFECTIVE_BOMBS && !competeDealerPhase)
+      return tickReferenceOperation(now);
     OperationDeadline expired = deadline;
     AuthoritativeTimeSource fixed =
         new AuthoritativeTimeSource(java.time.Clock.fixed(now, java.time.ZoneOffset.UTC));

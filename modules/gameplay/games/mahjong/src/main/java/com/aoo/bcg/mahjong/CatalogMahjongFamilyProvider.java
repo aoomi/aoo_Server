@@ -31,7 +31,8 @@ public final class CatalogMahjongFamilyProvider implements MahjongGameProvider {
     }
     public List<RuleComponent<GameCommandRequest>> ruleComponents(){
         List<RuleComponent<GameCommandRequest>> out=new ArrayList<>();
-        out.add(component("catalog-route",RuleStage.PLAY,10,request->("mahjong."+profile.code()+".dispatch").equals(request.msgId())));
+        out.add(component("catalog-route",RuleStage.PLAY,10,request->("mahjong."+profile.code()+".dispatch").equals(request.msgId())
+            ||descriptor.gameId()==1001&&request.msgId().startsWith("common.room.")));
         for(String id:profile.orderedRuleComponents())out.add(component("rule."+id,RuleStage.PLAY,20,request->true));
         for(String id:profile.orderedLifecycleComponents())out.add(component("lifecycle."+id,RuleStage.SETTLEMENT,30,request->true));
         return List.copyOf(out);

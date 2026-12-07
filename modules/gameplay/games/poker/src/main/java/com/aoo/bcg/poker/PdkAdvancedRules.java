@@ -28,7 +28,9 @@ public record PdkAdvancedRules(int baseScore, int requiredFirstCardRounds,
     public static final int HOSTING_MISS_THRESHOLD_DISABLED = -1;
 
     public enum ScoreMode { DISABLED, FIXED, HAND_TABLE }
-    public enum BombMode { PAIRWISE, WINNER_ONLY, DISABLED, MULTIPLIER, FIXED_POINTS }
+    public enum BombMode { PAIRWISE, WINNER_ONLY, DISABLED, MULTIPLIER, FIXED_POINTS,
+        /** NewServer PDKRoom.over type=160/array[0]=2; only selected by the Chengdu reference adapter. */
+        CHENGDU_REFERENCE_EFFECTIVE_BOMBS }
     public enum PayerMode { SPLIT, OWNER, WINNER_PAYS, PROPORTIONAL }
     public enum SettlementPresentation { FLOATING, POPUP }
     public enum EntryMode { PARTICIPANT, OBSERVER }
@@ -66,7 +68,7 @@ public record PdkAdvancedRules(int baseScore, int requiredFirstCardRounds,
                 throw new IllegalArgumentException("invalid bomb score rule");
             if (mode == BombMode.MULTIPLIER && cap == 0)
                 throw new IllegalArgumentException("bomb multiplier cap must be positive");
-            if (mode == BombMode.FIXED_POINTS && points == 0)
+            if ((mode == BombMode.FIXED_POINTS || mode == BombMode.CHENGDU_REFERENCE_EFFECTIVE_BOMBS) && points == 0)
                 throw new IllegalArgumentException("fixed bomb points must be positive");
         }
     }

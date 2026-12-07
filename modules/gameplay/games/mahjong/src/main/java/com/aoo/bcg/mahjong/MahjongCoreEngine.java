@@ -16,7 +16,12 @@ public final class MahjongCoreEngine {
             case DRAW -> draw(state, command);
             case DISCARD -> discard(state, command, rules);
             case PASS -> pass(state, command);
-            case CHI, PENG, GANG, WEI, PAO, TI -> claim(state, command);
+            case CHI, PENG, GANG, WEI, PAO, TI -> {
+                if(rules instanceof ChengduReferenceMahjongRuleSet && !state.window().isEmpty()
+                    &&state.window().candidates().entrySet().stream().anyMatch(e->e.getKey()!=command.seatId()&&e.getValue().contains(MahjongOperation.HU)))
+                    throw new IllegalStateException("pending hu has priority over a meld claim");
+                yield claim(state, command);
+            }
             case HU -> win(state, command, rules);
         };
     }
@@ -147,8 +152,18 @@ public final class MahjongCoreEngine {
         java.util.LinkedHashSet<Integer>winners=new java.util.LinkedHashSet<>(state.winners());winners.add(command.seatId());
         boolean finished=!rules.continueAfterWin()||winners.size()>=state.hands().size()-1;
         int next=finished?state.currentSeat():nextActiveSeat(state,command.seatId(),winners);
+        MahjongOperationWindow remaining=MahjongOperationWindow.empty();
+        if(rules instanceof ChengduReferenceMahjongRuleSet&&!selfDraw){
+            Map<Integer,Set<MahjongOperation>> pending=new LinkedHashMap<>();
+            state.window().candidates().forEach((seat,ops)->{
+                if(!winners.contains(seat)&&ops.contains(MahjongOperation.HU))pending.put(seat,Set.of(MahjongOperation.HU,MahjongOperation.PASS));
+            });
+            remaining=new MahjongOperationWindow(pending);
+            if(!remaining.isEmpty()){finished=false;next=state.currentSeat();}
+            else if(!finished)next=nextActiveSeat(state,state.lastDiscardSeat(),winners);
+        }
         return state.replaceAll(state.wall(),state.hands(),next,finished&&state.currentSeatHasDrawn(),state.lastDiscard(),
-                state.lastDiscardSeat(),MahjongOperationWindow.empty(),finished,command.seatId(),state.melds(),winners,0,state.openingSelections());
+                state.lastDiscardSeat(),remaining,finished,command.seatId(),state.melds(),winners,0,state.openingSelections());
     }
 
     private static void requireTurn(MahjongState state, int seat) { if (state.currentSeat() != seat) throw new IllegalStateException("not current seat"); }

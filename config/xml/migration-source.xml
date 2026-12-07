@@ -1,0 +1,8 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<migration source="D:\CocosCreator\ez\dd\NewServer\GameServer\DD_Game\sample" status="RELEASE_BINDING_REQUIRED" format="chengdu-reference-v2" validation="SERVER_VALIDATION_PENDING">
+  <file name="chessGame_5.xml" originalSha256="3b03417d890c33b001d6aa74a7acb8134afdf88f5b11eebb200b89156e855ff9" migratedSha256="a777160a3bc17575fda370d37e49b2a204f1ec7a32994893a8db543b1f738c25" />
+  <file name="chessRule_50.xml" originalSha256="2316a0fe167168cc0b31c8e53c0906cb592e6aee1df323a613888cdd0a133d25" migratedSha256="2316a0fe167168cc0b31c8e53c0906cb592e6aee1df323a613888cdd0a133d25" />
+  <file name="chessRule_52.xml" originalSha256="f395aaef2919923d264a02261f540f2f70518ddcaba6e978b8202d1a5cbf57e2" migratedSha256="f395aaef2919923d264a02261f540f2f70518ddcaba6e978b8202d1a5cbf57e2" />
+  <file name="chessAreaRule_150.xml" originalSha256="4c09f35a923b67543d730983b572436a1ae7e34036254b8328b1db8b3abd7505" migratedSha256="4c09f35a923b67543d730983b572436a1ae7e34036254b8328b1db8b3abd7505" />
+  <file name="chessAreaRule_110.xml" originalSha256="9f6cfbb5dec9cce9891cc7fc9942b445b7550d0ac2435922cf2631ef96604aa6" migratedSha256="f0cfc3847b815412e77f6b9172e2c4ee3497bec0d343f11d8eb151776b4751ef" />
+</migration>

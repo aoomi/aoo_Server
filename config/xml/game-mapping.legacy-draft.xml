@@ -1,0 +1,321 @@
+<?xml version='1.0' encoding='utf-8'?>
+<games status="REVIEW_REQUIRED">
+  <!--Disabled review drafts. Complete EVERY runtime assignment and deployment field before XML cutover.-->
+  <game enabled="false" legacyKey="10005" gameId="2001" code="chengdu2001" displayName="成都跑得快" category="POKER" family="poker:pao-de-kuai" playVersion="chengdu2001-v1.0.0" regionCode="CN-51-01" regionName="成都" regionType="CITY" sourceModule="" releaseId="" indexGeneration="" compatibilityFloor="3.8.8" endpoint="" bundle="" scene="" componentsJson="[]" bundleHash="" snapshotSchemaVersion="room-snapshot-v1" cardCodecVersion="card-v3" eventInterpreterVersion="events-v4" protocolVersion="protocol-v2">
+    <group id="1500001" key="xmlGroup1500001" label="局数选择  8 局、12 局、16 局二选一">
+      <option ruleId="500001" label="一场局数" expectedType="8" expectedArray="8">
+        <set key="roundCount" arrayIndex="0" />
+      </option>
+      <option ruleId="500002" label="一场局数" expectedType="8" expectedArray="12">
+        <set key="roundCount" arrayIndex="0" />
+      </option>
+      <option ruleId="500003" label="一场局数" expectedType="8" expectedArray="16">
+        <set key="roundCount" arrayIndex="0" />
+      </option>
+    </group>
+    <group id="1500002" key="xmlGroup1500002" label="N人N房">
+      <option ruleId="500093" label="2人16张" expectedType="10" expectedArray="2|16|500092|500102|500096">
+        <set key="playerCount" arrayIndex="0" />
+      </option>
+      <option ruleId="500094" label="3人16张" expectedType="10" expectedArray="3|16|500092|500102|500096">
+        <set key="playerCount" arrayIndex="0" />
+      </option>
+      <option ruleId="500115" label="2人16张" expectedType="10" expectedArray="2|16|500114|500102|500096">
+        <set key="playerCount" arrayIndex="0" />
+      </option>
+    </group>
+    <group id="1500003" key="xmlGroup1500003" label="底注">
+      <option ruleId="500010" label="1倍底注" expectedType="28" expectedArray="1">
+        <set key="baseScore" arrayIndex="0" />
+      </option>
+    </group>
+    <group id="1500004" key="xmlGroup1500004" label="房主支付|平摊支付">
+      <option ruleId="500012" label="房主支付" expectedType="50" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="500011" label="平摊支付" expectedType="50" expectedArray="0" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500005" key="xmlGroup1500005" label="离线解散时间">
+      <option ruleId="500057" label="离线解散时间(60秒)" expectedType="51" expectedArray="60" runtimeStatus="UNMAPPED" />
+      <option ruleId="500058" label="离线解散时间(90秒)" expectedType="51" expectedArray="90" runtimeStatus="UNMAPPED" />
+      <option ruleId="500059" label="离线解散时间(120秒)" expectedType="51" expectedArray="120" runtimeStatus="UNMAPPED" />
+      <option ruleId="500060" label="离线解散时间(180秒)" expectedType="51" expectedArray="180" runtimeStatus="UNMAPPED" />
+      <option ruleId="500061" label="离线解散时间(360秒)" expectedType="51" expectedArray="360" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500006" key="xmlGroup1500006" label="每局最大时间">
+      <option ruleId="500062" label="每局最大时间(1800秒)" expectedType="60" expectedArray="1800" runtimeStatus="UNMAPPED" />
+      <option ruleId="500063" label="每局最大时间(86400秒)" expectedType="60" expectedArray="86400" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500007" key="xmlGroup1500007" label="最大操作时间(10秒、15秒、20秒)">
+      <option ruleId="500070" label="最大操作时间(10秒)" expectedType="52" expectedArray="10" runtimeStatus="UNMAPPED" />
+      <option ruleId="500071" label="最大操作时间(15秒)" expectedType="52" expectedArray="15" runtimeStatus="UNMAPPED" />
+      <option ruleId="500072" label="最大操作时间(20秒)" expectedType="52" expectedArray="20" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500008" key="xmlGroup1500008" label="GPS限制|平IP限制|禁言|距离提示|禁止互动">
+      <option ruleId="500067" label="GPS限制" expectedType="61" expectedArray="0" runtimeStatus="UNMAPPED" />
+      <option ruleId="500068" label="IP限制" expectedType="62" expectedArray="0" runtimeStatus="UNMAPPED" />
+      <option ruleId="500069" label="禁言" expectedType="63" expectedArray="0" runtimeStatus="UNMAPPED" />
+      <option ruleId="500118" label="距离提示" expectedType="74" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="500131" label="禁止互动" expectedType="75" expectedArray="0" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500009" key="xmlGroup1500009" label="小结算方式(飘分、弹窗)">
+      <option ruleId="500075" label="小结算方式(飘分)" expectedType="64" expectedArray="0" runtimeStatus="UNMAPPED" />
+      <option ruleId="500076" label="小结算方式(弹窗)" expectedType="64" expectedArray="1" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500010" key="xmlGroup1500010" label="参与者方式进入|观战者方式进入">
+      <option ruleId="500077" label="参与者方式进入" expectedType="65" expectedArray="0" runtimeStatus="UNMAPPED" />
+      <option ruleId="500078" label="观战者方式进入" expectedType="65" expectedArray="1" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500011" key="xmlGroup1500011" label="手动准备|自动准备">
+      <option ruleId="500079" label="手动动准备" expectedType="54" expectedArray="0" runtimeStatus="UNMAPPED" />
+      <option ruleId="500080" label="自动动准备" expectedType="54" expectedArray="1" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500012" key="xmlGroup1500012" label="黑桃3优先出">
+      <option ruleId="500095" label="黑桃3优先出" expectedType="119" expectedArray="103|0" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500013" key="xmlGroup1500013" label="炸弹(5倍、10倍、20倍、30倍)">
+      <option ruleId="500098" label="炸弹(5倍 个人炸弹数单独算分)" expectedType="160" expectedArray="2|5" runtimeStatus="UNMAPPED" />
+      <option ruleId="500099" label="炸弹(10倍 个人炸弹数单独算分)" expectedType="160" expectedArray="2|10" runtimeStatus="UNMAPPED" />
+      <option ruleId="500100" label="炸弹(20倍 个人炸弹数单独算分)" expectedType="160" expectedArray="2|20" runtimeStatus="UNMAPPED" />
+      <option ruleId="500101" label="炸弹(30倍 个人炸弹数单独算分)" expectedType="160" expectedArray="2|30" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500014" key="xmlGroup1500014" label="3A算炸弹|首张必出(黑桃3)|四带二(只能带两张)|4个3直接赢">
+      <option ruleId="500103" label="3A算炸弹" expectedType="171" expectedArray="14|3" runtimeStatus="UNMAPPED" />
+      <option ruleId="500104" label="首张必出(黑桃3) 每局都必出" expectedType="181" expectedArray="103|99999" runtimeStatus="UNMAPPED" />
+      <option ruleId="500106" label="四带二(只能带两张)" expectedType="159" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="500097" label="4个3直接赢" expectedType="161" expectedArray="103|203|303|403" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500015" key="xmlGroup1500015" label="春天(2番)">
+      <option ruleId="500013" label="春天(2倍 按手牌数计算分数)" expectedType="100" expectedArray="2|2" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500016" key="xmlGroup1500016" label="反春(2番)">
+      <option ruleId="500014" label="反春(2倍 按手牌数计算分数  只出一手就算反春(无论出多少牌) 只有庄家才有反春)" expectedType="101" expectedArray="2|2|999|0" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500017" key="xmlGroup1500017" label="单">
+      <option ruleId="500039" label="单" expectedType="150" expectedArray="0" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500018" key="xmlGroup1500018" label="对子">
+      <option ruleId="500040" label="对子" expectedType="151" expectedArray="0" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500019" key="xmlGroup1500019" label="三不带(最后一手可出)|三不带(任何时候都可以出)">
+      <option ruleId="500089" label="三不带(最后一手可出)" expectedType="152" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="500105" label="三不带(任何时候都可以出)" expectedType="152" expectedArray="2" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500020" key="xmlGroup1500020" label="三带一(只能带一张)">
+      <option ruleId="500043" label="三带一(只能带一张)" expectedType="153" expectedArray="1" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500021" key="xmlGroup1500021" label="三带二(只能带两张 接牌的时候不比较带牌牌型|接牌的时候比较带牌牌型)">
+      <option ruleId="500045" label="三带二(只能带两张  接牌的时候不比较带牌牌型)" expectedType="154" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="500110" label="三带二(只能带两张  接牌的时候比较带牌牌型)" expectedType="154" expectedArray="2" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500022" key="xmlGroup1500022" label="顺子(最小5张)">
+      <option ruleId="500107" label="顺子(最小5张)" expectedType="155" expectedArray="5" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500023" key="xmlGroup1500023" label="连对(最小2对">
+      <option ruleId="500047" label="连对(最小2对)" expectedType="156" expectedArray="2" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500024" key="xmlGroup1500024" label="飞机不带(最后一手可出)|飞机不带(任何时候都可以出)">
+      <option ruleId="500090" label="飞机不带(最后一手可出)" expectedType="157" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="500108" label="飞机不带(任何时候都可以出)" expectedType="157" expectedArray="2" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500025" key="xmlGroup1500025" label="飞机带一(只能带一张)">
+      <option ruleId="500050" label="飞机带一(只能带一张)" expectedType="158" expectedArray="1" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500026" key="xmlGroup1500026" label="飞机带二(只能带两张 接牌的时候不比较带牌牌型|接牌的时候比较带牌牌型)">
+      <option ruleId="500109" label="飞机带二(只能带两张  接牌的时候不比较带牌牌型)" expectedType="182" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="500111" label="飞机带二(只能带两张  接牌的时候比较带牌牌型)" expectedType="182" expectedArray="2" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500027" key="xmlGroup1500027" label="飞出牌后显示方式  保留最后一次出牌">
+      <option ruleId="500112" label="出牌后显示方式  保留最后一次出牌" expectedType="183" expectedArray="1" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500028" key="xmlGroup1500028" label="自动化流程">
+      <option ruleId="500116" label="自动化流程" expectedType="71" expectedArray="5" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1500029" key="xmlGroup1500029" label="下家报单时上家只能出最大牌   无论多少玩家都生效">
+      <option ruleId="500134" label="下家报单时上家只能出最大牌   无论多少玩家都生效" expectedType="122" expectedArray="0" runtimeStatus="UNMAPPED" />
+    </group>
+  </game>
+  <game enabled="false" legacyKey="10001" gameId="1001" code="chengdu1001" displayName="成都麻将" category="MAHJONG" family="mahjong:xue-zhan" playVersion="chengdu1001-v1.0.0" regionCode="CN-51-01" regionName="成都" regionType="CITY" sourceModule="" releaseId="" indexGeneration="" compatibilityFloor="3.8.8" endpoint="" bundle="" scene="" componentsJson="[]" bundleHash="" snapshotSchemaVersion="room-snapshot-v1" cardCodecVersion="card-v3" eventInterpreterVersion="events-v4" protocolVersion="protocol-v2">
+    <group id="1100001" key="xmlGroup1100001" label="局数选择  2局、4局、8局 、12局、16局二选一">
+      <option ruleId="520112" label="一场局数" expectedType="8" expectedArray="2|1">
+        <set key="setCount" arrayIndex="0" />
+      </option>
+      <option ruleId="520015" label="一场局数" expectedType="8" expectedArray="4|2">
+        <set key="setCount" arrayIndex="0" />
+      </option>
+      <option ruleId="520016" label="一场局数" expectedType="8" expectedArray="8|3">
+        <set key="setCount" arrayIndex="0" />
+      </option>
+      <option ruleId="520017" label="一场局数" expectedType="8" expectedArray="12|4">
+        <set key="setCount" arrayIndex="0" />
+      </option>
+      <option ruleId="520073" label="一场局数" expectedType="8" expectedArray="16|5">
+        <set key="setCount" arrayIndex="0" />
+      </option>
+    </group>
+    <group id="1100002" key="xmlGroup1100002" label="2人2房、3人2房、4人2房">
+      <option ruleId="520069" label="2人2房7张" expectedType="10" expectedArray="2|7|520045|2">
+        <set key="playerNum" arrayIndex="0" />
+      </option>
+      <option ruleId="520083" label="2人2房13张" expectedType="10" expectedArray="2|13|520045|2">
+        <set key="playerNum" arrayIndex="0" />
+      </option>
+      <option ruleId="520137" label="2人3房7张" expectedType="10" expectedArray="2|7|520028|3">
+        <set key="playerNum" arrayIndex="0" />
+      </option>
+      <option ruleId="520138" label="2人3房13张" expectedType="10" expectedArray="2|13|520028|3">
+        <set key="playerNum" arrayIndex="0" />
+      </option>
+      <option ruleId="520068" label="3人2房7张" expectedType="10" expectedArray="3|7|520045|2">
+        <set key="playerNum" arrayIndex="0" />
+      </option>
+      <option ruleId="520044" label="3人2房" expectedType="10" expectedArray="3|13|520045|2">
+        <set key="playerNum" arrayIndex="0" />
+      </option>
+      <option ruleId="520136" label="3人3房7张" expectedType="10" expectedArray="3|7|520028|3">
+        <set key="playerNum" arrayIndex="0" />
+      </option>
+      <option ruleId="520049" label="3人3房13张" expectedType="10" expectedArray="3|13|520028|3">
+        <set key="playerNum" arrayIndex="0" />
+      </option>
+      <option ruleId="520067" label="4人2房7张" expectedType="10" expectedArray="4|7|520045|2">
+        <set key="playerNum" arrayIndex="0" />
+      </option>
+      <option ruleId="520072" label="4人2房" expectedType="10" expectedArray="4|13|520045|2">
+        <set key="playerNum" arrayIndex="0" />
+      </option>
+      <option ruleId="520135" label="4人3房7张" expectedType="10" expectedArray="4|7|520028|3">
+        <set key="playerNum" arrayIndex="0" />
+      </option>
+      <option ruleId="520019" label="4人3房13张" expectedType="10" expectedArray="4|13|520028|3">
+        <set key="playerNum" arrayIndex="0" />
+      </option>
+      <option ruleId="520142" label="2人1房7张" expectedType="10" expectedArray="2|7|520141|1">
+        <set key="playerNum" arrayIndex="0" />
+      </option>
+      <option ruleId="520143" label="2人1房13张" expectedType="10" expectedArray="2|13|520141|1">
+        <set key="playerNum" arrayIndex="0" />
+      </option>
+      <option ruleId="520144" label="3人1房7张" expectedType="10" expectedArray="3|7|520141|1">
+        <set key="playerNum" arrayIndex="0" />
+      </option>
+      <option ruleId="520145" label="4人1房7张" expectedType="10" expectedArray="4|7|520141|1">
+        <set key="playerNum" arrayIndex="0" />
+      </option>
+    </group>
+    <group id="1100003" key="xmlGroup1100003" label="3番、4番、5番、不封顶">
+      <option ruleId="520050" label="3番封顶" expectedType="7" expectedArray="3" runtimeStatus="UNMAPPED" />
+      <option ruleId="520011" label="4番封顶" expectedType="7" expectedArray="4" runtimeStatus="UNMAPPED" />
+      <option ruleId="520012" label="5番封顶" expectedType="7" expectedArray="5" runtimeStatus="UNMAPPED" />
+      <option ruleId="520014" label="不封顶" expectedType="7" expectedArray="-1" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100004" key="xmlGroup1100004" label="操作时间(秒)：10、15、30、60">
+      <option ruleId="520089" label="操作时间(10秒)" expectedType="52" expectedArray="10" runtimeStatus="UNMAPPED" />
+      <option ruleId="520090" label="操作时间(15秒)" expectedType="52" expectedArray="15" runtimeStatus="UNMAPPED" />
+      <option ruleId="520092" label="操作时间(30秒)" expectedType="52" expectedArray="30" runtimeStatus="UNMAPPED" />
+      <option ruleId="520093" label="操作时间(60秒)" expectedType="52" expectedArray="60" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100005" key="xmlGroup1100005" label="离线时间(秒)：60、90、120、180">
+      <option ruleId="520084" label="离线解散时间(60秒)" expectedType="51" expectedArray="60" runtimeStatus="UNMAPPED" />
+      <option ruleId="520085" label="离线解散时间(90秒)" expectedType="51" expectedArray="90" runtimeStatus="UNMAPPED" />
+      <option ruleId="520086" label="离线解散时间(120秒)" expectedType="51" expectedArray="120" runtimeStatus="UNMAPPED" />
+      <option ruleId="520087" label="离线解散时间(180秒)" expectedType="51" expectedArray="180" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100006" key="xmlGroup1100006" label="自摸加底、自摸加番">
+      <option ruleId="520005" label="自摸加底" expectedType="2" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="520006" label="自摸加番" expectedType="2" expectedArray="2" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100007" key="xmlGroup1100007" label="点杠花--自摸、点杠花--放炮">
+      <option ruleId="520027" label="点杠花--自摸" expectedType="18" expectedArray="0" runtimeStatus="UNMAPPED" />
+      <option ruleId="520046" label="点杠花--放炮" expectedType="18" expectedArray="1" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100008" key="xmlGroup1100008" label="查小叫、查大叫">
+      <option ruleId="520033" label="查小叫" expectedType="24" expectedArray="0" runtimeStatus="UNMAPPED" />
+      <option ruleId="520034" label="查大叫" expectedType="24" expectedArray="1" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100009" key="xmlGroup1100009" label="手动准备|自动准备">
+      <option ruleId="520129" label="手动动准备" expectedType="54" expectedArray="0" runtimeStatus="UNMAPPED" />
+      <option ruleId="520130" label="自动动准备" expectedType="54" expectedArray="1" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100010" key="xmlGroup1100010" label="底注">
+      <option ruleId="520038" label="底注" expectedType="28" expectedArray="1">
+        <set key="baseScore" arrayIndex="0" />
+      </option>
+    </group>
+    <group id="1100011" key="xmlGroup1100011" label="卡心五、报叫、杠上炮转雨、大小雨、1番起胡、幺九、将对、金钩钓、过手胡(加番也不能胡、幺九除外)、门清、中张、换三张、退雨、卡二条、一条龙">
+      <option ruleId="520054" label="卡心五(可以多个叫)" expectedType="34" expectedArray="1|0" runtimeStatus="UNMAPPED" />
+      <option ruleId="520113" label="报叫(番数、手动胡牌、头家能报)" expectedType="39" expectedArray="1|0|1" runtimeStatus="UNMAPPED" />
+      <option ruleId="520026" label="杠上炮转雨" expectedType="17" expectedArray="0" runtimeStatus="UNMAPPED" />
+      <option ruleId="520025" label="大小雨" expectedType="16" expectedArray="0" runtimeStatus="UNMAPPED" />
+      <option ruleId="520106" label="1番起胡" expectedType="55" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="520100" label="幺九" expectedType="5" expectedArray="4" runtimeStatus="UNMAPPED" />
+      <option ruleId="520101" label="2、5、8将对" expectedType="9" expectedArray="4" runtimeStatus="UNMAPPED" />
+      <option ruleId="520029" label="金钩钓" expectedType="20" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="520107" label="过手胡(加番也不能胡、幺九除外)" expectedType="56" expectedArray="2" runtimeStatus="UNMAPPED" />
+      <option ruleId="520037" label="门清" expectedType="27" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="520010" label="中张" expectedType="6" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="520007" label="换三张(同种牌型)" expectedType="3" expectedArray="3|0" runtimeStatus="UNMAPPED" />
+      <option ruleId="520043" label="牌局结束 所人有胡完牌不管自己有无叫不退雨" expectedType="30" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="520078" label="卡二条(可以多个叫)" expectedType="42" expectedArray="1|0" runtimeStatus="UNMAPPED" />
+      <option ruleId="520051" label="一条龙" expectedType="31" expectedArray="1" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100012" key="xmlGroup1100012" label="天胡">
+      <option ruleId="520035" label="天胡" expectedType="25" expectedArray="4" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100013" key="xmlGroup1100013" label="地胡">
+      <option ruleId="520110" label="地胡" expectedType="26" expectedArray="0|4" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100014" key="xmlGroup1100014" label="点杠、明杠、暗杠算番">
+      <option ruleId="520031" label="点杠、明杠、暗杠算番" expectedType="22" expectedArray="0" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100015" key="xmlGroup1100015" label="对子胡1番|对子胡2番">
+      <option ruleId="520059" label="对子胡1番" expectedType="36" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="520060" label="对子胡2番" expectedType="36" expectedArray="2" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100016" key="xmlGroup1100016" label="清一色番数">
+      <option ruleId="520063" label="清一色两番" expectedType="37" expectedArray="2" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100017" key="xmlGroup1100017" label="海底捞/炮">
+      <option ruleId="520030" label="海底捞/炮" expectedType="21" expectedArray="1|1" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100018" key="xmlGroup1100018" label="牌局结束 无叫赔雨">
+      <option ruleId="520111" label="牌局结束 无叫赔雨" expectedType="30" expectedArray="3" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100019" key="xmlGroup1100019" label="报叫查叫(未胡查叫时赔付有叫|自身会被没叫玩家赔付)">
+      <option ruleId="520118" label="报叫查叫(未胡查叫时如有放弃过胡则赔付有叫,无需加翻赔付|自身会被没叫玩家赔付)" expectedType="57" expectedArray="2|0" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100020" key="xmlGroup1100020" label="飘雨系数">
+      <option ruleId="520119" label="飘雨系数" expectedType="58" expectedArray="1" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100021" key="xmlGroup1100021" label="缺门规则:不缺|必缺|定缺">
+      <option ruleId="520001" label="不缺" expectedType="1" expectedArray="0" runtimeStatus="UNMAPPED" />
+      <option ruleId="520002" label="必缺" expectedType="1" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="520003" label="定缺" expectedType="1" expectedArray="2" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100022" key="xmlGroup1100022" label="GPS限制|平IP限制|禁言|距离提示|禁止互动">
+      <option ruleId="520122" label="GPS限制" expectedType="61" expectedArray="0" runtimeStatus="UNMAPPED" />
+      <option ruleId="520123" label="IP限制" expectedType="62" expectedArray="0" runtimeStatus="UNMAPPED" />
+      <option ruleId="520124" label="禁言" expectedType="63" expectedArray="0" runtimeStatus="UNMAPPED" />
+      <option ruleId="520146" label="距离提示" expectedType="74" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="520150" label="禁止互动" expectedType="75" expectedArray="0" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100023" key="xmlGroup1100023" label="小结算方式(飘分、弹窗)">
+      <option ruleId="520125" label="小结算方式(飘分)" expectedType="64" expectedArray="0" runtimeStatus="UNMAPPED" />
+      <option ruleId="520126" label="小结算方式(弹窗)" expectedType="64" expectedArray="1" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100024" key="xmlGroup1100024" label="参与者方式进入|观战者方式进入">
+      <option ruleId="520127" label="参与者方式进入" expectedType="65" expectedArray="0" runtimeStatus="UNMAPPED" />
+      <option ruleId="520128" label="观战者方式进入" expectedType="65" expectedArray="1" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100025" key="xmlGroup1100025" label="房主支付|平摊支付">
+      <option ruleId="520081" label="房主支付" expectedType="50" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="520080" label="平摊支付" expectedType="50" expectedArray="0" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100026" key="xmlGroup1100026" label="自动化流程">
+      <option ruleId="520140" label="自动化流程" expectedType="71" expectedArray="3" runtimeStatus="UNMAPPED" />
+      <option ruleId="520147" label="自动化流程" expectedType="71" expectedArray="1" runtimeStatus="UNMAPPED" />
+    </group>
+    <group id="1100027" key="xmlGroup1100027" label="房主支付|平摊支付">
+      <option ruleId="520081" label="房主支付" expectedType="50" expectedArray="1" runtimeStatus="UNMAPPED" />
+      <option ruleId="520080" label="平摊支付" expectedType="50" expectedArray="0" runtimeStatus="UNMAPPED" />
+    </group>
+  </game>
+</games>
