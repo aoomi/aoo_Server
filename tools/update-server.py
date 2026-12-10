@@ -233,6 +233,8 @@ def stage_runtime(target, previous, release):
             shutil.copytree(libraries, release / 'app/lib')
             if (previous / 'database').is_dir():
                 shutil.copytree(previous / 'database', release / 'database')
+    # Table.loadTable runs before services bind; ship its config/xml alongside app.
+    shutil.copytree(SOURCE / 'config/xml', release / 'config/xml', dirs_exist_ok=True)
     for path in list((release / 'app/lib').glob('*.jar')) + [release / 'app/app.jar']:
         with zipfile.ZipFile(path) as archive:
             if archive.testzip():
@@ -249,28 +251,37 @@ def stage_runtime(target, previous, release):
             raise RuntimeError('Runtime must contain exactly one GatewayRuntimeProvider.')
 
 
-def catalog_check(release):
+def catalog_check(release, configuration_env=None):
     """Call deployed repository against MySQL using Hall's existing environment."""
     pid = output(['systemctl', 'show', 'aoo@hall.service', '-p', 'MainPID', '--value'])
     env = dict(os.environ)
     env.update(item.split('=', 1) for item in Path('/proc/' + pid + '/environ').read_bytes().decode().split('\0') if '=' in item)
+    env.update(configuration_env or {})
     code = '''import com.aoo.bcg.common.persistence.DriverManagerDataSource;
-import com.aoo.bcg.hall.room.*;
+import com.aoo.bcg.lobby.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock; import java.lang.reflect.Proxy; import java.util.*;
 public class HallCatalogCheck {
  public static void main(String[] args) throws Exception {
   var e=System.getenv();
   var ds=new DriverManagerDataSource(e.get("HALL_DATABASE_URL"),e.get("HALL_DATABASE_USER"),e.get("HALL_DATABASE_PASSWORD"));
-  var port=(RoomMembershipAuthorityPort)Proxy.newProxyInstance(RoomMembershipAuthorityPort.class.getClassLoader(),new Class[]{RoomMembershipAuthorityPort.class},(p,m,a)->{throw new UnsupportedOperationException("Read-only check");});
+  var port=(LobbyMembershipAuthorityPort)Proxy.newProxyInstance(LobbyMembershipAuthorityPort.class.getClassLoader(),new Class[]{LobbyMembershipAuthorityPort.class},(p,m,a)->{throw new UnsupportedOperationException("Read-only check");});
   var projection=com.aoo.bcg.bootstrap.ProviderCatalogAssembler.production().requireRuntimeMetadataProjection();
-  var repo=new JdbcHallRepository(ds,new ObjectMapper().findAndRegisterModules(),Clock.systemUTC(),port,projection);
+  var json=new ObjectMapper().findAndRegisterModules();
+  var xml=com.aoo.bcg.lobby.XmlGameConfigurationRepository.configured(json);
+  var repo=new JdbcLobbyRepository(ds,json,Clock.systemUTC(),port,projection,xml);
   var filters=repo.playFilters("3.8.8");
   for(String region:List.of("ALL","GLOBAL")) {
    var games=repo.catalog(region,"3.8.8"); var ids=new HashSet<Object>();
    for(var game:games) if(!ids.add(game.get("gameId"))) throw new AssertionError("Duplicate game");
    if(region.equals("ALL") && games.isEmpty()) throw new AssertionError("No published games");
    System.out.println("CATALOG_OK region="+region+" count="+games.size());
+  }
+  if(xml!=null) for(long id:List.of(1001L,2001L)) {
+   String play=id==1001?"chengdu1001-v1.0.0":"chengdu2001-v1.0.0";
+   var configuration=repo.configuration(id,play,"3.8.8");
+   if(!"NEWSERVER_XML".equals(configuration.get("configurationSource"))) throw new AssertionError("XML source not selected");
+   System.out.println("XML_CONFIGURATION_OK game="+id);
   }
   System.out.println("FILTERS_OK count="+filters.size());
  }
@@ -352,7 +363,22 @@ def main():
                         help='Skip development dependency audits for an operational build; runtime checks still run')
     parser.add_argument('--no-sync', action='store_true',
                         help='Build current source including intentional local fixes; do not fetch or reset')
+    parser.add_argument('--runtime-manifest', type=Path,
+                        help='Explicit release-owned canonical metadata input; default preserves the existing release')
+    parser.add_argument('--stage-only', action='store_true',
+                        help='Build and verify a candidate release without activation or service restarts')
+    parser.add_argument('--verification-env', type=Path,
+                        help='Explicit KEY=VALUE overrides for candidate catalog checks')
     args = parser.parse_args()
+    configuration_env = {}
+    if args.verification_env:
+        for line in args.verification_env.read_text().splitlines():
+            if not line.strip() or line.lstrip().startswith('#'):
+                continue
+            key, separator, value = line.partition('=')
+            if not separator or not key.isidentifier():
+                parser.error('Invalid verification environment entry')
+            configuration_env[key] = value
     if args.no_sync and args.sync_only:
         parser.error('--no-sync and --sync-only cannot be combined.')
     branch = preflight()
@@ -429,7 +455,11 @@ def main():
         if args.target == 'hall' or args.skip_tests:
             build.append('-Dmaven.test.skip=true')
         command(build + ['clean'], env=env)
-        manifest = SOURCE / 'release-input/runtime-metadata-canonical-manifest-cd2999-current-20261012.json'
+        manifest = args.runtime_manifest or SOURCE / 'release-input/runtime-metadata-canonical-manifest-cd2999-current-20261012.json'
+        if not manifest.is_absolute():
+            manifest = SOURCE / manifest
+        if args.runtime_manifest and not manifest.is_file():
+            raise RuntimeError('Explicit runtime manifest is missing: ' + str(manifest))
         projector = SOURCE / 'engineering/release/project-runtime-metadata-classpath-resource.rb'
         if module == 'Bootstrap' and projector.is_file() and manifest.is_file():
             manifest_document = json.loads(manifest.read_text())
@@ -441,7 +471,7 @@ def main():
         if args.target == 'hall' and not args.skip_tests:
             record['baselineTestFailures'] = hall_tests(one_artifact('Hall'), previous, logs / (stamp + '-tests'))
         stage_runtime(args.target, previous, release)
-        catalog_check(release)
+        catalog_check(release, configuration_env)
         (release / 'RELEASE_ID').write_text(release.name + '\n')
         record.update(release=str(release), status='staged', databaseMigrations='not applied')
         (release / 'DEPLOYMENT.json').write_text(json.dumps(record, indent=2) + '\n')
@@ -450,12 +480,15 @@ def main():
                 if path.is_file() and path.name != 'MANIFEST.sha256':
                     manifest.write(sha(path) + '  ' + str(path.relative_to(release)) + '\n')
         # No database writes are performed; schema changes require a separate migration procedure.
+        if args.stage_only:
+            print('STAGED RELEASE: ' + str(release) + '; current services unchanged.', flush=True)
+            return
         print('Build passed; activating ' + str(release), flush=True)
         activate(release)
         activated = True
         restart_services(args.target)
         health(args.target)
-        catalog_check(release)
+        catalog_check(release, configuration_env)
         record['status'] = 'verified'
         print('DEPLOYMENT SUCCESS: ' + str(release), flush=True)
         print('Rollback release retained: ' + str(previous), flush=True)

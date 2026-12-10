@@ -10,6 +10,7 @@
     <name>Aoo Server</name>
     <description>Modernized backend build for hall, club and SPI-discovered regional games.</description>
     <modules>
+        <module>aoo</module>
         <module>modules/common/AooKernel</module>
         <module>modules/infrastructure/GameSPI</module>
         <module>modules/gameplay/games</module>

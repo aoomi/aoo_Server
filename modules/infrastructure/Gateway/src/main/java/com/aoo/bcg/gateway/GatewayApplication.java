@@ -40,6 +40,7 @@ public final class GatewayApplication {
         return LocalPreviewVersionAccess.diagnose(method, path, origin, peer, forwardedHeaders, authorization, deviceId);
     }
     public static void main(String[] args)throws Exception{
+        ww.table.Table.loadTable(ww.table.Table.configurationDirectory());
         String url=required("gateway.database.url","GATEWAY_DATABASE_URL"),user=required("gateway.database.user","GATEWAY_DATABASE_USER"),password=value("gateway.database.password","GATEWAY_DATABASE_PASSWORD","");
         int port=Integer.parseInt(value("gateway.http.port","GATEWAY_HTTP_PORT","8080"));
         Set<String> origins=Set.of(required("gateway.official.origins","GATEWAY_OFFICIAL_ORIGINS").split(","));

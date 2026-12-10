@@ -1,5 +1,0 @@
-﻿<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<xmlReleaseBindings note="Historical release references only. Generate current v2 sourceHash with XmlGameConfigurationCheck on the deployment server before binding." status="REFERENCE_V2_REBIND_REQUIRED">
-  <game classificationRegionCode="CN-51-01" familyCode="mahjong:xue-zhan" gameCode="chengdu1001" gameId="1001" indexGeneration="1006129" playVersion="chengdu1001-v1.0.0" releaseId="1318079" historicalV1SourceHash="37a8a2c4d1757d868d8d9131cc4c3316a59086b35b62ef1ec35c4c57b6bf1ae5" />
-  <game classificationRegionCode="CN-51-01" familyCode="poker:pao-de-kuai" gameCode="chengdu2001" gameId="2001" indexGeneration="1006137" playVersion="chengdu2001-v1.0.0" releaseId="1318087" historicalV1SourceHash="27d93e0dbfbeaa2b024357746f408c4757bee1bb10ddc111396ae7ab144a6330" />
-</xmlReleaseBindings>

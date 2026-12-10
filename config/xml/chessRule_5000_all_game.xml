@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8'?>
+<objects>
+  <sample sid="50008301" key="50008301" type="8300" array="0" memo="GPS限制" runtimeType="61" />
+  <sample sid="50008401" key="50008401" type="8400" array="0" memo="IP限制" runtimeType="62" />
+  <sample sid="50008501" key="50008501" type="8500" array="0" memo="禁言" runtimeType="63" />
+  <sample sid="50008601" key="50008601" type="8600" array="1" memo="距离提示" runtimeType="74" />
+  <sample sid="50008701" key="50008701" type="8700" array="0" memo="禁止互动" runtimeType="75" />
+</objects>

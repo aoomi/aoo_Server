@@ -29,7 +29,12 @@ public final class XmlRoomConfigurationSnapshot {
                 if(!r.next())throw new IllegalStateException("XML_ROOM_CONFIGURATION_SNAPSHOT_MISSING room="+roomId);
                 String payload=r.getString(1);
                 if(!hash(payload).equals(r.getString(2)))throw new IllegalStateException("XML_ROOM_CONFIGURATION_SNAPSHOT_HASH_MISMATCH");
-                Map<String,Object> result=json.readValue(payload,new TypeReference<>(){});
+                // Schema bounds originate as BigDecimal in XML. Converting them to Double
+                // changes e.g. 21474836.47 to scientific notation when reserialized,
+                // invalidating the pinned validator hash during room recovery.
+                Map<String,Object> result=json.readerFor(new TypeReference<Map<String,Object>>() {})
+                        .with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                        .readValue(payload);
                 if(!"NEWSERVER_XML".equals(result.get("configurationSource")))throw new IllegalStateException("XML_ROOM_CONFIGURATION_SOURCE_MISMATCH");
                 return result;
             }

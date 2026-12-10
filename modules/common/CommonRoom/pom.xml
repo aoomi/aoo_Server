@@ -10,6 +10,9 @@
   <artifactId>game-common</artifactId>
   <dependencies>
     <dependency>
+      <groupId>com.h2database</groupId><artifactId>h2</artifactId><version>2.3.232</version><scope>test</scope>
+    </dependency>
+    <dependency>
       <groupId>com.aoo.bcg</groupId>
       <artifactId>game-spi</artifactId>
       <version>${project.version}</version>

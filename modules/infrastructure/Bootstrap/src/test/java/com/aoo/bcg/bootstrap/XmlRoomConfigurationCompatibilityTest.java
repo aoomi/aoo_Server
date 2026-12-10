@@ -64,7 +64,9 @@ final class XmlRoomConfigurationCompatibilityTest {
             }
             String previous=System.getProperty("aoo.hall.configuration.source");System.setProperty("aoo.hall.configuration.source","xml");
             try{
-                assertEquals(rules,JdbcGatewayRoomAuthority.loadHallRoomRuleSnapshot(ds,json,100001,2001,game.playVersion(),"chengdu2001"));
+                // JDBC JSON restores integers using JSON numeric types, not compiler Long wrappers.
+                assertEquals(json.readValue(rulesJson,new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>() {}),
+                        JdbcGatewayRoomAuthority.loadHallRoomRuleSnapshot(ds,json,100001,2001,game.playVersion(),"chengdu2001"));
                 assertThrows(IllegalStateException.class,()->JdbcGatewayRoomAuthority.loadHallRoomRuleSnapshot(ds,json,100001,1001,game.playVersion(),"chengdu2001"));
                 s.execute("UPDATE aoo_room_rule_lock SET component_hash='corrupt'");
                 assertThrows(IllegalStateException.class,()->JdbcGatewayRoomAuthority.loadHallRoomRuleSnapshot(ds,json,100001,2001,game.playVersion(),"chengdu2001"));

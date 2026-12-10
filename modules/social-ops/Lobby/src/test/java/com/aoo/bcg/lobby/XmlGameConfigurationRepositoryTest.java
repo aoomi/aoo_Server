@@ -142,11 +142,11 @@ final class XmlGameConfigurationRepositoryTest {
     }
 
     private Path nativePackage()throws Exception{
-        Path current=Path.of("").toAbsolutePath();
-        while(current!=null&&!Files.isRegularFile(current.resolve("config/xml/chessGame_5.xml")))current=current.getParent();
-        assertNotNull(current,"migrated XML package must exist");
-        try(var files=Files.list(current.resolve("config/xml/legacy-native-fields-v1"))){
-            for(Path file:files.filter(p->p.toString().endsWith(".xml")).toList())Files.copy(file,root.resolve(file.getFileName()));
+        for(String name:List.of("chessGame_5.xml","chessAreaRule_110.xml","chessAreaRule_150.xml","chessRule_50.xml","chessRule_52.xml")){
+            try(var input=getClass().getResourceAsStream("/legacy-native-fields-v1/"+name)){
+                assertNotNull(input,"legacy test fixture must exist: "+name);
+                Files.copy(input,root.resolve(name));
+            }
         }
         return root.resolve("chessGame_5.xml");
     }

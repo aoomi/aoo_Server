@@ -18,7 +18,7 @@ final class ChengduReferenceConfiguration {
             Map<Integer,Element> definitions,ObjectMapper json)throws Exception{
         int id=Integer.parseInt(required(game,"gameId"));
         if(id!=1001&&id!=2001)throw invalid("reference format is restricted to the two Chengdu games");
-        int table=id==2001?50:52;
+        int table=game.hasAttribute("ruleDefinitionTable")?Integer.parseInt(required(game,"ruleDefinitionTable")):(id==2001?50:52);
         Map<String,Object> book=new TreeMap<>();
         for(var row:definitions.entrySet())if(row.getKey()/10000==table){
             Element rule=row.getValue();book.put(String.valueOf(row.getKey()),Map.of("ruleId",row.getKey(),"type",Integer.parseInt(required(rule,"type")),

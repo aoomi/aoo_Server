@@ -491,13 +491,25 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
     }
 
     private SettlementResult pendingSettlement(GameRoomHandle room, Map<String,Object> state) {
-        Object round = state.get("roundNo");
-        Object authorityState = state.get("state");
-        boolean finished = authorityState instanceof Map<?,?> values
-                && Boolean.TRUE.equals(values.get("finished"));
-        if (!finished || !Boolean.TRUE.equals(state.get("roundScored")) || !(round instanceof Number number)
-                || number.intValue() <= 0) return null;
-        return settlements.prepare(room, number.intValue());
+        int round = completedRound(room,state);
+        return round == 0 ? null : settlements.prepare(room,round);
+    }
+
+    static int completedRound(GameRoomHandle room,Map<String,Object> state) {
+        Object round=state.get("roundNo");
+        Object authorityState=state.get("state");
+        boolean finished=(room.gameId()==1001||room.gameId()==2001)
+                ? Boolean.TRUE.equals(room.requireAuthoritativeSession().viewFor(0).get("finished"))
+                : authorityState instanceof Map<?,?> values&&Boolean.TRUE.equals(values.get("finished"));
+        return finished&&Boolean.TRUE.equals(state.get("roundScored"))&&round instanceof Number n&&n.intValue()>0?n.intValue():0;
+    }
+
+    static int replaySetId(GameRoomHandle room,Map<String,Object> state,GameCommandRequest request) {
+        if(room.gameId()==1001||room.gameId()==2001){
+            Object round=state.get("roundNo");
+            return Math.max(0,(round instanceof Number n?n.intValue():request.roundNo())-1);
+        }
+        return Math.max(0,request.roundNo());
     }
 
     private void enqueueSettlement(Connection connection, SettlementResult result) throws Exception {
@@ -511,7 +523,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
                               GameCommandResult result, Metadata metadata, long stateVersion,
                               Map<String,Object> state) throws Exception {
         if (stateVersion <= 0 || !shouldRecordReplay(state, request)) return;
-        int setId = Math.max(0, request.roundNo());
+        int setId = replaySetId(room,state,request);
         Map<Integer,Long> players = replayParticipants(state.get("players"));
         try (PreparedStatement participant = connection.prepareStatement("INSERT IGNORE INTO replay_participant(room_id,set_id,player_id,seat_id,granted_at) VALUES(?,?,?,?,CURRENT_TIMESTAMP(3))")) {
             for (var entry : players.entrySet()) { participant.setLong(1,room.roomId());participant.setInt(2,setId);participant.setLong(3,entry.getValue());participant.setInt(4,entry.getKey());participant.addBatch(); }

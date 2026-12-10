@@ -110,7 +110,8 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
             });
         });
         var runtime = new UnifiedGameRuntime(games, rooms, idempotency, settlements, clock,
-                Duration.ofSeconds(30), idempotencyRetention, commandCommitter);
+                Duration.ofSeconds(30), idempotencyRetention, commandCommitter,
+                new com.aoo.bcg.gateway.JdbcRiskAdmissionAuthority(source, clock));
         runtime.router().configureRoomAvailability(commandCommitter.carryPort()::requireAvailable,(roomId,work)->commandCommitter.carryPort().read(roomId,work));
         runtime.router().configureReconnectAuthority(authority::reconnectThroughRoomOrchestrator);
         runtime.router().configureRoomCommandAuthority(authority::routeTypedRoomCommand);
@@ -144,6 +145,7 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
             authority.registerHandoffOwner(expectedIdentity, ownerId,
                     session.connectionId(), session.generation());
         };
+        var jointRobotOwner=new java.util.concurrent.atomic.AtomicReference<ProductionJointDebuggingRobots>();
         GatewayRuntimeProvider.RoomAuthority managedAuthority = new GatewayRuntimeProvider.RoomAuthority() {
             @Override public Map<String,Object> create(Map<String,Object> command) {
                 return addGameCode(games, command, authority.create(command));
@@ -162,7 +164,7 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
                 throw new IllegalStateException("ROOM_AUTHORITY_TYPED_DESTROY_REQUIRED");
             }
             @Override public GatewayRuntimeProvider.Readiness readiness() { return authority.readiness(); }
-            @Override public void close() { recovery.shutdownNow();authority.close(); }
+            @Override public void close() { var robots=jointRobotOwner.get();if(robots!=null)robots.close();recovery.shutdownNow();authority.close(); }
         };
         class DirectHallAuthority implements com.aoo.bcg.lobby.LobbyRoomCreateSaga.AuthorityPort,
                 com.aoo.bcg.lobby.LobbyMembershipAuthorityPort {
@@ -209,6 +211,10 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
         }
         var directAuthority=new DirectHallAuthority();
         var hallRepository=new com.aoo.bcg.lobby.JdbcLobbyRepository(source,json,clock,directAuthority,runtimeMetadataProjection,com.aoo.bcg.lobby.XmlGameConfigurationRepository.configured(json));
+        if(!"false".equalsIgnoreCase(System.getenv().getOrDefault("AOO_JOINT_DEBUGGING_ROBOTS_ENABLED","true"))){
+            var robots=new ProductionJointDebuggingRobots(source,json,clock,rooms,hallRepository,authority,broadcasts);
+            jointRobotOwner.set(robots);robots.start();
+        }
         var sagaStore=new com.aoo.bcg.lobby.LobbyRoomCreateSagaStore(source,json);
         var sagaBilling=BootstrapAPP.roomBillingLifecycle(source,new DistributedIdGenerator(39,clock),clock);
         var roomCreate=new com.aoo.bcg.lobby.LobbyRoomCreateSaga(sagaStore,sagaBilling,

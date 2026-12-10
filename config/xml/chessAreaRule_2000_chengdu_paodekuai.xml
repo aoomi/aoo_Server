@@ -1,0 +1,31 @@
+<?xml version='1.0' encoding='utf-8'?>
+<objects>
+  <sample sid="20000001" key="20000001" rule="52000101|52000102|52000103" isCheckBox="1" defaultIndex="0" show="1" text="局数选择  8 局|12 局|16 局二选一" />
+  <sample sid="20000002" key="20000002" rule="52000209|52000210|52000211" isCheckBox="1" defaultIndex="0" show="1" text="N人N房" />
+  <sample sid="20000003" key="20000003" rule="52006701" isCheckBox="1" defaultIndex="0" show="1" text="底注" />
+  <sample sid="20000004" key="20000004" rule="52000402|52000401" isCheckBox="1" defaultIndex="0" show="1" text="房主支付|平摊支付" />
+  <sample sid="20000005" key="20000005" rule="52007301|52007302|52007303|52007304|52007305" isCheckBox="1" defaultIndex="0" show="1" text="离线解散时间" />
+  <sample sid="20000006" key="20000006" rule="52008101|52008102" isCheckBox="1" defaultIndex="0" show="1" text="每局最大时间" />
+  <sample sid="20000007" key="20000007" rule="52007401|52007402|52007403" isCheckBox="1" defaultIndex="0" show="1" text="最大操作时间(10秒|15秒|20秒)" />
+  <sample sid="20000009" key="20000009" rule="52007701|52007702" isCheckBox="1" defaultIndex="1" show="1" text="小结算方式(飘分|弹窗)" />
+  <sample sid="20000010" key="20000010" rule="52007801|52007802" isCheckBox="1" defaultIndex="0" show="1" text="参与者方式进入|观战者方式进入" />
+  <sample sid="20000011" key="20000011" rule="52007601|52007602" isCheckBox="1" defaultIndex="0" show="1" text="手动准备|自动准备" />
+  <sample sid="20000012" key="20000012" rule="52001403" isCheckBox="0" defaultIndex="-1" show="1" text="黑桃3优先出" />
+  <sample sid="20000013" key="20000013" rule="52005404|52005405|52005406|52005407" isCheckBox="1" defaultIndex="1" show="1" text="炸弹(5倍|10倍|20倍|30倍)" />
+  <sample sid="20000014" key="20000014" rule="52005301|52001501|52004002|52002001" isCheckBox="0" defaultIndex="-1" show="1" text="3A算炸弹|首张必出(黑桃3)|四带二(只能带两张)|4个3直接赢" />
+  <sample sid="20000015" key="20000015" rule="52006501" isCheckBox="1" defaultIndex="0" show="1" text="春天(2番)" />
+  <sample sid="20000016" key="20000016" rule="52006601" isCheckBox="1" defaultIndex="0" show="1" text="反春(2番)" />
+  <sample sid="20000017" key="20000017" rule="52003001" isCheckBox="1" defaultIndex="0" show="1" text="单" />
+  <sample sid="20000018" key="20000018" rule="52003101" isCheckBox="1" defaultIndex="0" show="1" text="对子" />
+  <sample sid="20000019" key="20000019" rule="52003202|52003203" isCheckBox="1" defaultIndex="0" show="1" text="三不带(最后一手可出)|三不带(任何时候都可以出)" />
+  <sample sid="20000020" key="20000020" rule="52003302" isCheckBox="1" defaultIndex="0" show="1" text="三带一(只能带一张)" />
+  <sample sid="20000021" key="20000021" rule="52003401|52003402" isCheckBox="0" defaultIndex="-1" show="1" text="三带二(只能带两张 接牌的时候不比较带牌牌型|接牌的时候比较带牌牌型)" />
+  <sample sid="20000022" key="20000022" rule="52003502" isCheckBox="1" defaultIndex="0" show="1" text="顺子(最小5张)" />
+  <sample sid="20000023" key="20000023" rule="52003601" isCheckBox="1" defaultIndex="0" show="1" text="连对(最小2对" />
+  <sample sid="20000024" key="20000024" rule="52003702|52003703" isCheckBox="1" defaultIndex="0" show="1" text="飞机不带(最后一手可出)|飞机不带(任何时候都可以出)" />
+  <sample sid="20000025" key="20000025" rule="52003802" isCheckBox="1" defaultIndex="0" show="1" text="飞机带一(只能带一张)" />
+  <sample sid="20000026" key="20000026" rule="52003901|52003902" isCheckBox="0" defaultIndex="-1" show="1" text="飞机带二(只能带两张 接牌的时候不比较带牌牌型|接牌的时候比较带牌牌型)" />
+  <sample sid="20000027" key="20000027" rule="52008001" isCheckBox="1" defaultIndex="0" show="1" text="飞出牌后显示方式  保留最后一次出牌" />
+  <sample sid="20000028" key="20000028" rule="52007901" isCheckBox="0" defaultIndex="-1" show="1" text="自动化流程" />
+  <sample sid="20000029" key="20000029" rule="52001601" isCheckBox="1" defaultIndex="0" show="1" text="下家报单时上家只能出最大牌   无论多少玩家都生效" />
+</objects>

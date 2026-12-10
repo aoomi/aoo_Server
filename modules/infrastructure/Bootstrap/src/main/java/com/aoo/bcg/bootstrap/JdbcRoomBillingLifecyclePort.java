@@ -28,7 +28,19 @@ final class JdbcRoomBillingLifecyclePort implements LobbyRoomCreateSaga.BillingP
     private final JdbcRoomChargeCoordinator charges;
     JdbcRoomBillingLifecyclePort(DataSource source,LongSupplier ids,Clock clock){
         this.source=Objects.requireNonNull(source);this.clock=Objects.requireNonNull(clock);
-        charges=payer.createCoordinator(source,new JdbcBillingService(source,ids,clock),new JdbcRoomCostPolicyRepository(source,false),clock);
+        charges=payer.createCoordinator(source,new JdbcBillingService(source,ids,clock),new JdbcRoomCostPolicyRepository(source,false,this::xmlPrice),clock);
+    }
+    private JdbcRoomCostPolicyRepository.XmlPolicy xmlPrice(RoomChargeOperation operation){
+        if(xmlConfiguration==null||!XmlGameConfigurationRepository.migratedGame(operation.gameId()))return null;
+        var game=xmlConfiguration.require(operation.gameId(),operation.regionCode(),operation.playVersion(),"999999.0.0");
+        if(!game.configuration().containsKey("xmlGroupData"))return null;
+        if(operation.kind()!=RoomChargeOperation.Kind.FIXED||!"ROUND_COUNT".equals(operation.measureKind()))throw new IllegalArgumentException("XML room-card measure is unsupported");
+        var ui=(Map<?,?>)game.configuration().get("ui");var costs=(Map<?,?>)ui.get("roomCardCosts");
+        int key=Math.addExact(Math.multiplyExact(operation.playerCount(),100),operation.measureValue());
+        if(!(costs.get(Integer.toString(key)) instanceof Number n))throw new IllegalArgumentException("missing XML room-card price: "+key);
+        long amount=n.longValue();String hash;
+        try{hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest((game.sourceHash()+"|"+key+"|"+amount).getBytes(StandardCharsets.UTF_8)));}catch(Exception failure){throw new IllegalStateException(failure);}
+        return new JdbcRoomCostPolicyRepository.XmlPolicy(new JdbcRoomCostPolicyRepository.PolicySnapshot(((Number)game.configuration().get("releaseId")).longValue(),((Number)game.configuration().get("indexGeneration")).longValue(),hash,amount,amount,"ROOM_CARD",amount==0?"XML_ROOM_CARD_FREE_V1":null,"XML_ROOM_CARD_BUSINESS_FAILED_REFUND_V1",0),game.sourceHash());
     }
     private interface Work<T>{T apply(Connection c)throws Exception;}
     private <T>T transaction(Work<T> work){try(Connection c=source.getConnection()){

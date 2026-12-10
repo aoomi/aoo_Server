@@ -128,8 +128,10 @@ class JdbcGatewayRoomAuthorityDissolveTest {
 
     @Test
     void migrationIsAdditiveAndRollbackIsExplicitlyNotAutomatic() throws Exception {
-        String migration = Files.readString(Path.of("..", "..", "database", "migrations",
-                "V20261008_04__room_dissolve_authority.sql"));
+        Path root = Path.of("").toAbsolutePath();
+        while (root != null && !Files.isDirectory(root.resolve("database/migrations"))) root = root.getParent();
+        assertTrue(root != null, "repository migration directory not found");
+        String migration = Files.readString(root.resolve("database/migrations/V20261008_04__room_dissolve_authority.sql"));
         assertTrue(migration.contains("CREATE TABLE aoo_room_dissolve_authority"));
         assertTrue(migration.contains("CREATE TABLE aoo_room_dissolve_command_receipt"));
         assertTrue(migration.contains("Manual rollback record"));

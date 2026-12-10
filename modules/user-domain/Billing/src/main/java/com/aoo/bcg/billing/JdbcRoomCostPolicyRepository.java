@@ -13,9 +13,17 @@ public final class JdbcRoomCostPolicyRepository {
     private static final String TABLE_PREFIX="aoo_room_card_price_";
     private final DataSource dataSource;
     private final boolean isolatedTestProfile;
+    @FunctionalInterface public interface XmlPolicySource {
+        XmlPolicy load(RoomChargeOperation operation);
+    }
+    public record XmlPolicy(PolicySnapshot policy,String runtimeSourceHash) {}
+    private final XmlPolicySource xmlPolicies;
 
     public JdbcRoomCostPolicyRepository(DataSource source,boolean isolatedTestProfile) {
-        this.dataSource=Objects.requireNonNull(source);this.isolatedTestProfile=isolatedTestProfile;
+        this(source,isolatedTestProfile,null);
+    }
+    public JdbcRoomCostPolicyRepository(DataSource source,boolean isolatedTestProfile,XmlPolicySource xmlPolicies) {
+        this.dataSource=Objects.requireNonNull(source);this.isolatedTestProfile=isolatedTestProfile;this.xmlPolicies=xmlPolicies;
     }
 
     public record PolicySnapshot(long publicationId,long policyVersion,String contentHash,long unitCost,
@@ -45,6 +53,19 @@ public final class JdbcRoomCostPolicyRepository {
         if(publicationId!=null&&publicationId.longValue()!=registry.releaseId())
             throw new IllegalArgumentException("billing publication is not active for play code");
         if(authority!=null)requireAuthority(registry,authority);
+        if(xmlPolicies!=null){
+            XmlPolicy supplied=xmlPolicies.load(operation);
+            if(supplied!=null){
+                PolicySnapshot xml=Objects.requireNonNull(supplied.policy());
+                if(xml.publicationId()!=registry.releaseId()||xml.policyVersion()!=registry.indexGeneration()
+                    ||!registry.runtimeSourceHash().equals(supplied.runtimeSourceHash())
+                    ||xml.amount()<0||!"ROOM_CARD".equals(xml.currency())||xml.contentHash()==null
+                    ||!xml.contentHash().matches("[0-9a-f]{64}")||xml.refundRef()==null||xml.refundRef().isBlank()
+                    ||xml.amount()==0&&(xml.freeRef()==null||xml.freeRef().isBlank()))
+                    throw new IllegalArgumentException("invalid XML room-card policy");
+                return xml;
+            }
+        }
 
         String sql="SELECT policy_version,content_hash,amount_minor,currency_code,free_policy_ref,refund_policy_ref,"
                 +"release_id,index_generation,runtime_source_hash,match_scope FROM `"+registry.tableName()+"` "

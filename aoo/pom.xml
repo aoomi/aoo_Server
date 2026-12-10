@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+ <modelVersion>4.0.0</modelVersion>
+ <parent><groupId>com.aoo.bcg</groupId><artifactId>aoo-server-parent</artifactId><version>${revision}</version><relativePath>../pom.xml</relativePath></parent>
+ <artifactId>aoo-xml-tables</artifactId><name>Aoo XML Configuration Tables</name>
+ <dependencies><dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency></dependencies>
+ <build><sourceDirectory>${project.basedir}</sourceDirectory><plugins><plugin>
+ <groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId>
+ <configuration><includes><include>table/**/*.java</include><include>sample/**/*.java</include><include>Script.java</include><include>xml/Sample.java</include><include>xml/SampleFactory.java</include><include>xml/ObjParser.java</include></includes></configuration>
+ </plugin></plugins></build>
+</project>

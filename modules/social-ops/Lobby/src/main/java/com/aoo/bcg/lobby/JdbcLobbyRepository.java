@@ -37,6 +37,7 @@ public class JdbcLobbyRepository {
     private final DataSource dataSource;private final ObjectMapper json;private final Clock clock;private final LobbyMembershipAuthorityPort membershipAuthority;private final SecureRandom random=new SecureRandom();
     private final RuntimeMetadataProjection runtimeMetadataProjection;
     private final XmlGameConfigurationRepository xmlConfiguration;
+    private final ChessGameCatalog allGameCatalog;
     public JdbcLobbyRepository(DataSource dataSource,ObjectMapper json,Clock clock,LobbyMembershipAuthorityPort membershipAuthority){
         this(dataSource,json,clock,membershipAuthority,null);
     }
@@ -52,6 +53,7 @@ public class JdbcLobbyRepository {
                               XmlGameConfigurationRepository xmlConfiguration){
         this.dataSource=Objects.requireNonNull(dataSource);this.json=Objects.requireNonNull(json);this.clock=Objects.requireNonNull(clock);this.membershipAuthority=Objects.requireNonNull(membershipAuthority);this.runtimeMetadataProjection=runtimeMetadataProjection == null ? null : RuntimeMetadataProjectionValidator.validate(runtimeMetadataProjection);
         this.xmlConfiguration=xmlConfiguration;
+        this.allGameCatalog=ChessGameCatalog.configured();
     }
 
     public RuntimeMetadataProjection requireRuntimeMetadataProjection() {
@@ -76,12 +78,42 @@ public class JdbcLobbyRepository {
     }
 
     public List<Map<String,Object>> playFilters(String clientVersion){
-        if(xmlConfiguration!=null){Map<String,Map<String,Object>> regions=new LinkedHashMap<>();for(var row:new JdbcLobbyRepository(dataSource,json,clock,membershipAuthority,runtimeMetadataProjection).playFilters(clientVersion))regions.put(String.valueOf(row.get("regionCode")),row);for(var row:xmlConfiguration.filters(clientVersion))regions.put(String.valueOf(row.get("regionCode")),row);return List.copyOf(regions.values());}
+        if(allGameCatalog!=null||xmlConfiguration!=null){
+            Map<String,Map<String,Object>> regions=new LinkedHashMap<>();
+            for(var row:databaseFilters(clientVersion))regions.put(String.valueOf(row.get("regionCode")),row);
+            for(var row:allGameCatalog!=null?allGameCatalog.filters(clientVersion):xmlConfiguration.filters(clientVersion))regions.put(String.valueOf(row.get("regionCode")),row);
+            return List.copyOf(regions.values());
+        }
+        return databaseFilters(clientVersion);
+    }
+    private List<Map<String,Object>> databaseFilters(String clientVersion){
         require(clientVersion,"clientVersion");
         String sql="SELECT DISTINCT r.region_code,r.parent_region_code,r.region_type,r.display_name,r.path,r.depth FROM aoo_region r WHERE r.status='ACTIVE' AND (EXISTS(SELECT 1 FROM aoo_game_region gr JOIN aoo_game_catalog g ON g.game_id=gr.game_id "+FILTER_ACTIVE_INDEX_JOIN+" JOIN aoo_play_version p ON p.game_id=ai.game_id AND p.play_version=ai.play_version WHERE gr.region_code=r.region_code AND gr.availability='AVAILABLE' AND g.status='ACTIVE' AND p.status='ACTIVE' AND EXISTS(SELECT 1 FROM aoo_game_service_route sr WHERE sr.game_id=g.game_id AND sr.play_version=p.play_version AND sr.status='ACTIVE')) OR EXISTS(SELECT 1 FROM aoo_region child JOIN aoo_game_region gr ON gr.region_code=child.region_code JOIN aoo_game_catalog g ON g.game_id=gr.game_id "+FILTER_ACTIVE_INDEX_JOIN+" JOIN aoo_play_version p ON p.game_id=ai.game_id AND p.play_version=ai.play_version WHERE child.path LIKE CONCAT(r.path,'/%') AND gr.availability='AVAILABLE' AND g.status='ACTIVE' AND p.status='ACTIVE' AND EXISTS(SELECT 1 FROM aoo_game_service_route sr WHERE sr.game_id=g.game_id AND sr.play_version=p.play_version AND sr.status='ACTIVE'))) ORDER BY r.depth,r.path";
         try(Connection c=dataSource.getConnection();PreparedStatement s=c.prepareStatement(sql);ResultSet r=s.executeQuery()){List<Map<String,Object>> out=new ArrayList<>();out.add(Map.of("regionCode","ALL","regionType","ALL","displayName","全部玩法","depth",0));while(r.next())out.add(row(r,"region_code","parent_region_code","region_type","display_name","path","depth"));return out;}catch(SQLException e){throw storage(e);}
     }
     public List<Map<String,Object>> catalog(String region,String clientVersion){
+        if(allGameCatalog!=null){
+            var projection=requireCanonicalLobbyProjection();
+            List<Map<String,Object>> result=new ArrayList<>();
+            for(var item:allGameCatalog.catalog(region,clientVersion)){
+                long id=((Number)item.get("gameId")).longValue();
+                var identity=requireCanonicalProjectionIdentity(projection,id);
+                var verified=requireCanonicalProjectionRow(projection,id,String.valueOf(item.get("gameCode")),
+                        String.valueOf(item.get("familyCode")),String.valueOf(item.get("playVersion")),
+                        String.valueOf(item.get("classificationRegionCode")),((Number)item.get("releaseId")).longValue(),
+                        ((Number)item.get("indexGeneration")).longValue(),identity.sourceHash(),
+                        String.valueOf(item.get("snapshotSchemaVersion")),String.valueOf(item.get("cardCodecVersion")),
+                        String.valueOf(item.get("eventInterpreterVersion")),String.valueOf(item.get("protocolVersion")));
+                Map<String,Object> value=new LinkedHashMap<>(item);value.putAll(verified.fields());
+                value.putAll(projection.manifestEnvelope());result.add(Map.copyOf(value));
+            }
+            Set<Long> present=new HashSet<>();for(var item:result)present.add(((Number)item.get("gameId")).longValue());
+            for(var item:databaseCatalog(region,clientVersion)){
+                long id=((Number)item.get("gameId")).longValue();
+                if(!XmlGameConfigurationRepository.migratedGame(id)&&present.add(id))result.add(item);
+            }
+            return List.copyOf(result);
+        }
         if(xmlConfiguration!=null){
             List<Map<String,Object>> result=new ArrayList<>();
             for(var item:xmlConfiguration.catalog(region,clientVersion)){
@@ -601,8 +633,9 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
         if(!index.releaseBundleHash().equals(index.indexBundleHash()))
             throw new HallError(503,"HALL_ROOM_RULE_SNAPSHOT_UNAVAILABLE","compiled index and release bundle hashes disagree");
         requireHash(index.sourceHash(),"HALL_RULE_SCHEMA_UNAVAILABLE");
-        Object publishedUi=document(index.uiSnapshot());
-        Object ui=document(index.uiSchema());
+        boolean xmlUi=xmlConfiguration!=null&&XmlGameConfigurationRepository.migratedGame(game);
+        Object publishedUi=xmlUi?xmlUiDocument(index.uiSnapshot()):document(index.uiSnapshot());
+        Object ui=xmlUi?xmlUiDocument(index.uiSchema()):document(index.uiSchema());
         String computedUiHash=sha256(canonicalUiJson(publishedUi));
         if(!index.uiHash().equals(computedUiHash)) {
             System.err.println("[HallCanonicalUiHashMismatch] gameId="+game+" playVersion="+play
@@ -701,6 +734,12 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
         }
     }
 
+    private Object xmlUiDocument(String value){
+        try{return json.readerFor(Object.class)
+                .with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                .readValue(value);}
+        catch(Exception invalid){throw new HallError(503,"HALL_RULE_SCHEMA_UNAVAILABLE","invalid XML UI snapshot");}
+    }
     private String canonicalUiJson(Object value){
         if(value instanceof Map<?,?> map){
             List<String> keys=map.keySet().stream().map(String::valueOf).sorted().toList();
@@ -776,7 +815,12 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
             if(!same)throw HallError.conflict("HALL_ROOM_IDENTITY_CONFLICT","existing room rule lock differs from canonical publication");
         }}
     }
-    private boolean sameJson(String left,Object right){try{return Objects.equals(json.readValue(left,Object.class),right instanceof String text?json.readValue(text,Object.class):right);}catch(Exception error){/* exception-policy: malformed canonical JSON is non-equal; callers reject the idempotent replay without writes. */return false;}}
+    private boolean sameJson(String left,Object right){try{
+        // Both sides must pass through JSON: XML compilers use Long for rule IDs,
+        // whereas JDBC JSON decodes small integral values as Integer.
+        String rightJson=right instanceof String text?text:json.writeValueAsString(right);
+        return Objects.equals(json.readValue(left,Object.class),json.readValue(rightJson,Object.class));
+    }catch(Exception error){/* exception-policy: malformed canonical JSON is non-equal; callers reject the idempotent replay without writes. */return false;}}
     private void insertRoomRuleLock(Connection c,long room,long game,String play,Index index,Map<String,Object> rules)throws Exception{
         String sql="INSERT INTO aoo_room_rule_lock(room_id,game_id,region_code,play_version,index_generation,release_id,component_chain,immutable_rules,bundle_hash,rule_hash,component_hash,card_codec_version,event_interpreter_version,protocol_version,source_hash,snapshot_schema_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
         try(PreparedStatement s=c.prepareStatement(sql)){int i=1;s.setLong(i++,room);s.setLong(i++,game);s.setString(i++,index.regionCode());s.setString(i++,play);s.setLong(i++,index.generation());s.setLong(i++,index.releaseId());s.setString(i++,index.componentChain());s.setString(i++,json.writeValueAsString(rules));s.setString(i++,index.releaseBundleHash());s.setString(i++,index.ruleHash());s.setString(i++,index.componentHash());s.setString(i++,index.cardCodecVersion());s.setString(i++,index.eventInterpreterVersion());s.setString(i++,index.protocolVersion());s.setString(i++,index.sourceHash());s.setString(i++,index.snapshotSchemaVersion());s.executeUpdate();}

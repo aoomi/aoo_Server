@@ -53,6 +53,7 @@ public final class BootstrapAPP {
     private BootstrapAPP() {}
 
     public static void main(String[] args) throws Exception {
+        ww.table.Table.loadTable(ww.table.Table.configurationDirectory());
         if (args.length == 0 || "catalog".equalsIgnoreCase(args[0])) {
             loadRegistry().descriptors().forEach(System.out::println);
             return;

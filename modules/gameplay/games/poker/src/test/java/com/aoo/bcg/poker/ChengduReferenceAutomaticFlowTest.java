@@ -30,7 +30,16 @@ final class ChengduReferenceAutomaticFlowTest {
         var restored=PokerAuthoritativeSession.restore(session.authoritativeState(),running.family());assertEquals(remaining(session),remaining(restored));
     }
     @Test void unselectedAutomaticFlowDoesNotForceATimeoutPlay(){
-        var session=started(-1).session();int before=remaining(session);long version=session.stateVersion();
-        assertFalse(session.tickLifecycle(session.operationDeadline().deadline()));assertEquals(before,remaining(session));assertEquals(version,session.stateVersion());
+        var running=started(-1);var session=running.session();int before=remaining(session);long version=session.stateVersion();
+        assertTrue(session.operationDeadline().unlimited());
+        assertFalse(session.tickLifecycle(java.time.Instant.now().plusSeconds(3600)));
+        assertEquals(before,remaining(session));assertEquals(version,session.stateVersion());
+        var snapshot=new LinkedHashMap<String,Object>(session.authoritativeState());
+        snapshot.put("operationDeadline",Map.of("operationId",session.operationDeadline().operationId(),
+            "seatId",session.operationDeadline().seatId(),"deadlineEpochMillis",1L));
+        var restored=PokerAuthoritativeSession.restore(snapshot,running.family());
+        assertTrue(restored.operationDeadline().unlimited());
+        assertEquals(session.operationDeadline().operationId(),restored.operationDeadline().operationId());
+        assertEquals(before,remaining(restored));assertEquals(version,restored.stateVersion());
     }
 }

@@ -42,18 +42,30 @@ public final class XmlGameConfigurationRepository {
         if(mode.equals("database"))return null;
         if(!mode.equals("xml"))throw invalid("configuration source must be xml or database");
         String samples=System.getProperty("aoo.hall.xml.samples",System.getenv().getOrDefault("HALL_XML_SAMPLES","config/xml"));
-        String mapping=System.getProperty("aoo.hall.xml.mapping",System.getenv().getOrDefault("HALL_XML_MAPPING",Path.of(samples,"chessGame_5.xml").toString()));
+        String mapping=System.getProperty("aoo.hall.xml.mapping",System.getenv().getOrDefault("HALL_XML_MAPPING",defaultGameTable(Path.of(samples)).toString()));
         return new XmlGameConfigurationRepository(Path.of(samples),Path.of(mapping),json);
+    }
+
+    private static Path defaultGameTable(Path root) {
+        Path current=root.resolve("chessGame_1_allgame.xml");
+        return Files.isRegularFile(current)?current:root.resolve("chessGame_5.xml");
+    }
+    private static Path tableFile(Path root,String name,int id)throws Exception {
+        try(var files=Files.list(root)) {
+            var matches=files.filter(p->Files.isRegularFile(p)&&p.getFileName().toString().matches(name+"_"+id+"(?:_[^/]+)?\\.xml")).toList();
+            if(matches.size()!=1)throw invalid("expected one "+name+" table "+id);
+            return matches.get(0);
+        }
     }
 
     public XmlGameConfigurationRepository(Path samples, Path mapping, ObjectMapper json) {
         this.json=Objects.requireNonNull(json);
         try {
             Path root=samples.toRealPath();
-            Map<Integer,Element> legacy=index(read(root.resolve("chessGame_5.xml")),"game key");
+            Map<Integer,Element> legacy=index(read(defaultGameTable(root)),"game key");
             Map<Integer,Element> rules=new LinkedHashMap<>();
             try(var files=Files.list(root)) {
-                for(Path file:files.filter(p->p.getFileName().toString().matches("chessRule_\\d+\\.xml")).sorted().toList())
+                for(Path file:files.filter(p->p.getFileName().toString().matches("chessRule_\\d+(?:_[^/]+)?\\.xml")).sorted().toList())
                     for(var entry:index(read(file),"rule key").entrySet())
                         if(rules.putIfAbsent(entry.getKey(),entry.getValue())!=null)throw invalid("duplicate rule key "+entry.getKey());
             }
@@ -63,7 +75,7 @@ public final class XmlGameConfigurationRepository {
             List<Element> entries=new ArrayList<>(children(mappingRoot,"game"));
             entries.addAll(children(mappingRoot,"sample").stream().filter(e->e.hasAttribute("gameId")).toList());
             for(Element entry:entries) {
-                if(!bool(entry,"enabled"))continue;
+                if(entry.hasAttribute("isActive")?!"1".equals(entry.getAttribute("isActive")):!bool(entry,"enabled"))continue;
                 int oldKey=integer(entry,entry.hasAttribute("legacyKey")?"legacyKey":"key");
                 if(!mappedLegacy.add(oldKey))throw invalid("duplicate legacy mapping "+oldKey);
                 Element old=legacy.get(oldKey);
@@ -107,6 +119,7 @@ public final class XmlGameConfigurationRepository {
     }
 
     public Map<String,Object> normalize(Game game,Map<String,Object> submitted) {
+        if(game.configuration().containsKey("xmlGroupData"))return ChessGroupConfiguration.normalize(game,submitted);
         if(ChengduReferenceConfiguration.SOURCE.equals(game.configuration().get("referenceMode")))return ChengduReferenceConfiguration.normalize(game,submitted,json);
         Map<String,Object> selected=LobbyRoomRuleSchemaValidator.validate(game.configuration().get("rules"),submitted,game.id(),game.playVersion());
         if(game.assignments().isEmpty()){
@@ -143,9 +156,10 @@ public final class XmlGameConfigurationRepository {
         long id=Long.parseLong(required(mapping,"gameId"));
         if(id<=0)throw invalid("gameId must be positive");
         String code=required(mapping,mapping.hasAttribute("gameCode")?"gameCode":"code"), play=required(mapping,"playVersion");
-        int table=integer(old,"area")*100+integer(old,"type")*10;
-        Path groupFile=root.resolve("chessAreaRule_"+table+".xml");
+        int table=old.hasAttribute("ruleTable")?integer(old,"ruleTable"):integer(old,"area")*100+integer(old,"type")*10;
+        Path groupFile=tableFile(root,"chessAreaRule",table);
         Map<Integer,Element> groups=index(read(groupFile),"group key");
+        if(ChessGroupConfiguration.FORMAT.equals(mapping.getAttribute("format")))return ChessGroupConfiguration.load(root,mapping,groups,rules,json);
         if(ChengduReferenceConfiguration.FORMAT.equals(mapping.getAttribute("format")))return ChengduReferenceConfiguration.load(mapping,groups,rules,json);
         if(mapping.hasAttribute("format")&&mapping.getAttribute("format").equals("native-fields-v1"))
             return loadNative(mapping,old,groups,rules);

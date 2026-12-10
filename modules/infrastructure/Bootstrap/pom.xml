@@ -4,7 +4,7 @@
     <parent><groupId>com.aoo.bcg</groupId><artifactId>aoo-server-parent</artifactId><version>${revision}</version><relativePath>../../../pom.xml</relativePath></parent>
     <artifactId>game-bootstrap</artifactId>
     <name>Aoo Game Bootstrap</name>
-  <dependencies>
+  <dependencies><dependency><groupId>com.aoo.bcg</groupId><artifactId>aoo-xml-tables</artifactId><version>${project.version}</version></dependency>
         <dependency><groupId>com.aoo.bcg</groupId><artifactId>game-common</artifactId><version>${project.version}</version></dependency>
         <dependency><groupId>com.aoo.bcg</groupId><artifactId>game-billing</artifactId><version>${project.version}</version></dependency>
         <dependency><groupId>com.aoo.bcg</groupId><artifactId>ranking-achievement</artifactId><version>${project.version}</version></dependency>
@@ -53,6 +53,10 @@
             <resource><directory>${project.build.directory}/generated-resources</directory><filtering>false</filtering></resource>
         </resources>
         <plugins>
+            <plugin><groupId>org.codehaus.mojo</groupId><artifactId>build-helper-maven-plugin</artifactId><version>3.6.1</version>
+                <executions><execution><id>joint-debugging-robot-sources</id><phase>generate-sources</phase><goals><goal>add-source</goal></goals>
+                <configuration><sources><source>${maven.multiModuleProjectDirectory}/aoo/jointdebuggingrobot</source></sources></configuration>
+                </execution></executions></plugin>
             <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId></plugin>
             <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-jar-plugin</artifactId><configuration><archive><manifest><mainClass>com.aoo.bcg.bootstrap.BootstrapAPP</mainClass></manifest></archive></configuration></plugin>
         </plugins>

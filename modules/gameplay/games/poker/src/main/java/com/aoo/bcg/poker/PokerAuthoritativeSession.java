@@ -10,7 +10,7 @@ import java.util.*;
 
 /** 跑得快唯一权威房间状态机。生命周期、座位、轮转、牌权、超时、重连、回放和解散均在此闭环； 地方牌型与算分只能经 PdkVariantPolicy 注入，避免形成地区状态机或反向依赖。 */
   public final class PokerAuthoritativeSession
-    implements AuthoritativeGameSession,
+    implements AuthoritativeGameSession, DevelopmentActionPlanner,
         CommonRoomPublicViewProvider,
         RoomLifecycleAuthority,
         ParticipantPresenceAuthority,
@@ -289,6 +289,15 @@ import java.util.*;
     x.roundScored = bool(s.getOrDefault("roundScored", x.state != null && x.state.finished()));
     x.automaticNextRoundCancelled = bool(s.getOrDefault("automaticNextRoundCancelled", false));
     x.deadline = OperationDeadline.from(s.get("operationDeadline"));
+    // Disabled reference automatic flow has no expiry. Repair old finite windows
+    // without changing the operation identity, hand, scores or state version.
+    var restoredRules = family.rules().config().advancedRules();
+    if (x.deadline.open() && restoredRules.bombScore().mode()
+        == PdkAdvancedRules.BombMode.CHENGDU_REFERENCE_EFFECTIVE_BOMBS
+        && restoredRules.hostingMissThreshold() < 0
+        && !x.hostingSeats.contains(x.deadline.seatId())) {
+      x.deadline = OperationDeadline.unlimited(x.deadline.operationId(), x.deadline.seatId());
+    }
     x.nextRoundDeadline = OperationDeadline.from(s.get("nextRoundDeadline"));
     x.nextRoundDeadlineStateVersion =
         s.get("nextRoundDeadlineStateVersion") instanceof Number n ? n.longValue() : -1;
@@ -1368,7 +1377,9 @@ import java.util.*;
     String operationId = roundNo + "-" + stateVersion + "-" + operation;
     int seat = currentSeat();
     PdkAdvancedRules rules = family.rules().config().advancedRules();
-    if (!hostingSeats.contains(seat) && rules.unlimitedOperationTime()) {
+    if (!hostingSeats.contains(seat) && (rules.unlimitedOperationTime()
+        || rules.bombScore().mode() == PdkAdvancedRules.BombMode.CHENGDU_REFERENCE_EFFECTIVE_BOMBS
+            && rules.hostingMissThreshold() < 0)) {
       deadline = OperationDeadline.unlimited(operationId, seat);
       LOGGER.log(System.Logger.Level.INFO,
           "[PdkOperationWindow] opened unlimited roomId={0} roundNo={1} stateVersion={2} operationId={3} seat={4} playerId={5}",
@@ -1529,6 +1540,37 @@ import java.util.*;
     int threshold=family.rules().config().advancedRules().hostingMissThreshold();
     if(threshold<0)return false;
     int seat=state.currentSeat();
+    List<Integer> selected=referenceAutomaticCards(seat);
+    if(selected==null&&state.previous()==null)throw new IllegalStateException("reference lead has no legal automatic play");
+    List<Integer> cards=selected==null?List.of():selected;
+    String action=cards.isEmpty()?"pass":"play";
+    OperationDeadline expired=deadline;boolean[] committed={false};
+    AuthoritativeTimeSource fixed=new AuthoritativeTimeSource(java.time.Clock.fixed(now,java.time.ZoneOffset.UTC));
+    arbiter.resolveTimeout(expired,fixed,()->{
+      int misses=missedOperations.merge(seat,1,Integer::sum);if(misses>=threshold)hostingSeats.add(seat);
+      referenceAutomaticOperation=true;
+      try {execute(referenceAutomaticRequest(seat,action,cards));committed[0]=true;}
+      finally {referenceAutomaticOperation=false;}
+    });
+    return committed[0];
+  }
+
+  /** Legal-intent planning only; no state, deadline or score is changed here. */
+  @Override public synchronized Map<String,Object> developmentAction(long participantId) {
+    Integer seat=seatOfNullable(participantId);
+    if(seat==null||state==null||roundFinished()||dissolved)return Map.of();
+    if(competeDealerPhase){
+      if(currentSeat()!=seat)return Map.of();
+      return Map.of("messageId","common.room.compete_dealer_req","body",Map.of("compete",false));
+    }
+    if(state.currentSeat()!=seat)return Map.of();
+    List<Integer> selected=referenceAutomaticCards(seat);
+    if(selected==null&&state.previous()==null)return Map.of();
+    return Map.of("messageId",selected==null?"common.room.pass_req":"common.room.play_req",
+      "body",Map.of("cards",selected==null?List.of():selected,"expectedStateVersion",stateVersion,
+          "trickId",trickId,"operationId",deadline.operationId()));
+  }
+  private List<Integer> referenceAutomaticCards(int seat) {
     GameCommandRequest probe=referenceAutomaticRequest(seat,"play",List.of());
     PaoDeKuaiContext context=context(probe);
     List<Integer> hand=new ArrayList<>(state.hands().get(seat));
@@ -1551,18 +1593,7 @@ import java.util.*;
         }
       }
     }
-    if(selected==null&&state.previous()==null)throw new IllegalStateException("reference lead has no legal automatic play");
-    List<Integer> cards=selected==null?List.of():selected;
-    String action=cards.isEmpty()?"pass":"play";
-    OperationDeadline expired=deadline;boolean[] committed={false};
-    AuthoritativeTimeSource fixed=new AuthoritativeTimeSource(java.time.Clock.fixed(now,java.time.ZoneOffset.UTC));
-    arbiter.resolveTimeout(expired,fixed,()->{
-      int misses=missedOperations.merge(seat,1,Integer::sum);if(misses>=threshold)hostingSeats.add(seat);
-      referenceAutomaticOperation=true;
-      try {execute(referenceAutomaticRequest(seat,action,cards));committed[0]=true;}
-      finally {referenceAutomaticOperation=false;}
-    });
-    return committed[0];
+    return selected;
   }
 
   private boolean referenceLegalPlay(List<Integer> cards,GameCommandRequest request,PaoDeKuaiContext context){

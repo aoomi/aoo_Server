@@ -1590,8 +1590,9 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
     }
 
     private static RoomState requireReadyRoomState(Map<String, Object> authorityState) {
-        Object rawState = authorityState.get("state");
-        Object rawPhase = authorityState.get("phase");
+        // Reference Mahjong exposes a canonical room state separately from gameplay phase.
+        Object rawState = authorityState.getOrDefault("roomState", authorityState.get("state"));
+        Object rawPhase = authorityState.containsKey("roomState") ? null : authorityState.get("phase");
         String state = rawState instanceof String value && !value.isBlank() ? value.strip() : null;
         String phase = rawPhase instanceof String value && !value.isBlank() ? value.strip() : null;
         if (state != null && phase != null
@@ -2251,7 +2252,30 @@ public Map<String, Object> join(Map<String, Object> command) {
             }
             boolean changed=lifecycle.tickLifecycle(clock.instant());
             Route route=route(room.roomId());
-            if(changed){long version=room.requireAuthoritativeSession().stateVersion();stateStore.saveSnapshot(room,route.fencingToken());broadcasts.publishAuthoritativeState(room.roomId(),"room-lifecycle-"+room.roomId()+"-"+version,"room-lifecycle-"+room.roomId(),version);}
+            if(changed){long version=room.requireAuthoritativeSession().stateVersion();
+                if(room.gameId()==1001||room.gameId()==2001){
+                    var prior=room.runtimeIdentity();
+                    var next=new RoomRuntimeIdentity(prior.roomInstanceId(),prior.lifecycleEpoch(),prior.fencingToken(),version);
+                    var advanced=copyWithIdentity(room,next);
+                    try {
+                        stateStore.saveCarrySnapshot(advanced,prior);
+                        rooms.updateRuntime(advanced);
+                    } catch(RuntimeException failure) {
+                        try {
+                            var stored=roomIdentityStore.require(room.roomId());
+                            var snapshot=stateStore.latest(room.roomId()).orElseThrow();
+                            var restored=games.require(room.gameId(),room.playVersion())
+                                    .restoreAuthoritativeSession(snapshot.authoritativeState()).orElseThrow();
+                            if(!stored.identity().sameGeneration(prior)||restored.stateVersion()!=stored.identity().stateVersion())
+                                throw new IllegalStateException("CHENGDU_LIFECYCLE_RECOVERY_IDENTITY_CONFLICT");
+                            rooms.restoreRuntimeFromDurable(room,new GameRoomHandle(room.roomId(),room.gameId(),room.playVersion(),restored,
+                                    room.compatibilityOrigin(),room.snapshotMetadataSource(),stored.identity()));
+                        } catch(RuntimeException recoveryFailure) { failure.addSuppressed(recoveryFailure); }
+                        throw failure;
+                    }
+                }else stateStore.saveSnapshot(room,route.fencingToken());
+                broadcasts.publishAuthoritativeState(room.roomId(),"room-lifecycle-"+room.roomId()+"-"+version,"room-lifecycle-"+room.roomId(),version);
+            }
             boolean durable=stateStore.latest(room.roomId()).map(snapshot->{Object value=snapshot.authoritativeState().get("stateVersion");return value instanceof Number number&&number.longValue()>=room.requireAuthoritativeSession().stateVersion();}).orElse(false);
             if(lifecycle.isTerminal()&&durable)completeTerminal(room.roomId(),"room-lifecycle-"+room.roomId()+"-"+room.requireAuthoritativeSession().stateVersion(),"room-lifecycle-"+room.roomId(),lifecycle.terminalReason());
         } catch(RuntimeException failure) {
