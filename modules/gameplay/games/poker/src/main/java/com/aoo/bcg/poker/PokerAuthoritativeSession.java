@@ -258,6 +258,19 @@ import java.util.*;
     x.playHistory.addAll(playHistory(s.get("playHistory")));
     x.lastActions.putAll(lastActions(s.get("lastActions")));
     x.tableOperations.addAll(tableOperations(s.get("tableOperations")));
+    // Older recovery snapshots omitted playHistory. Preserve the committed
+    // ledger's ordinals and faces; an unrecorded historical time stays zero.
+    if (x.playHistory.isEmpty()) {
+      for (Map<String,Object> operation : x.tableOperations) {
+        if (!"play".equals(operation.get("action"))) continue;
+        x.playHistory.add(Map.of(
+            "playIndex", x.playHistory.size() + 1,
+            "playedAtEpochMillis", lng(operation.getOrDefault("occurredAtEpochMillis", 0L)),
+            "seat", num(operation.get("seat")),
+            "type", String.valueOf(operation.get("cardType")),
+            "cards", operation.get("cards")));
+      }
+    }
     if (x.tableOperations.isEmpty()) {
       int playIndex = 1;
       for (Map<String, Object> legacyAction : x.lastActions.values()) {
@@ -1247,6 +1260,7 @@ import java.util.*;
     o.put("undealtCards", List.copyOf(undealtCards));
     o.put("lastActions", new LinkedHashMap<>(lastActions));
     o.put("tableOperations", List.copyOf(tableOperations));
+    o.put("playHistory", List.copyOf(playHistory));
     o.put("trickId", trickId);
     o.put("uiCapabilities", DEFAULT_UI_CAPABILITIES);
     o.put("previousWinnerSeat", previousWinnerSeat == null ? -1 : previousWinnerSeat);
@@ -2035,6 +2049,10 @@ import java.util.*;
     value.put("cardType", cardType);
     value.put("operationId", operationId);
     value.put("stateVersion", stateVersion + 1);
+    // Preserve the authority timestamp used by playback for passes as well as plays.
+    long occurredAt = "play".equals(action) && !playHistory.isEmpty()
+        ? lng(playHistory.getLast().get("playedAtEpochMillis")) : time.epochMillis();
+    value.put("occurredAtEpochMillis", occurredAt);
     value.put("trickId", trickId);
     // The ordinal shown beside Out_Card must be identical to SmallSettlement:
     // only committed plays count. Pass operations remain in tableOperations,
@@ -2067,6 +2085,8 @@ import java.util.*;
       operation.put("cardType", String.valueOf(item.getOrDefault("cardType", "")));
       operation.put("operationId", String.valueOf(item.getOrDefault("operationId", "restored")));
       operation.put("stateVersion", lng(item.getOrDefault("stateVersion", 0)));
+      long occurredAt = lng(item.getOrDefault("occurredAtEpochMillis", 0L));
+      if (occurredAt > 0) operation.put("occurredAtEpochMillis", occurredAt);
       operation.put("trickId", lng(item.getOrDefault("trickId", 0)));
       operation.put("playIndex", num(item.getOrDefault("playIndex", out.size() + 1)));
       out.add(Map.copyOf(operation));
@@ -2089,17 +2109,18 @@ import java.util.*;
           String action = String.valueOf(item.getOrDefault("action", "none"));
           List<Integer> cards =
               item.get("cards") instanceof Collection<?> ? cardList(item.get("cards")) : List.of();
-          out.put(
-              seat,
-              Map.of(
-                  "seat", seat,
-                  "action", action,
-                  "cards", cards,
-                  "cardType", String.valueOf(item.getOrDefault("cardType", "")),
-                  "operationId", String.valueOf(item.getOrDefault("operationId", "restored")),
-                  "stateVersion", lng(item.getOrDefault("stateVersion", 0)),
-                  "trickId", lng(item.getOrDefault("trickId", 0)),
-                  "playIndex", num(item.getOrDefault("playIndex", 0))));
+          Map<String, Object> restored = new LinkedHashMap<>();
+          restored.put("seat", seat);
+          restored.put("action", action);
+          restored.put("cards", cards);
+          restored.put("cardType", String.valueOf(item.getOrDefault("cardType", "")));
+          restored.put("operationId", String.valueOf(item.getOrDefault("operationId", "restored")));
+          restored.put("stateVersion", lng(item.getOrDefault("stateVersion", 0)));
+          long occurredAt = lng(item.getOrDefault("occurredAtEpochMillis", 0L));
+          if (occurredAt > 0) restored.put("occurredAtEpochMillis", occurredAt);
+          restored.put("trickId", lng(item.getOrDefault("trickId", 0)));
+          restored.put("playIndex", num(item.getOrDefault("playIndex", 0)));
+          out.put(seat, Map.copyOf(restored));
         });
     return out;
   }

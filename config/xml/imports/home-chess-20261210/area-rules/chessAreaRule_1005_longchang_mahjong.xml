@@ -1,0 +1,30 @@
+﻿<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<objects>
+  <sample sid="10050001" key="10050001" rule="51000101|51000103|51000105|51000107|51000108" isCheckBox="0" defaultIndex="2" show="1" text="局数选择  2局|4局|8局 |12局|16局二选一" />
+  <sample sid="10050002" key="10050002" rule="51000203|51000204|51000205|51000206|51000208|51000209|51000210|51000211|51000213|51000214|51000215|51000216|51000201|51000202|51000207|51000212" isCheckBox="0" defaultIndex="1" show="1" text="2人2房|3人2房|4人2房" />
+  <sample sid="10050003" key="10050003" rule="51006602|51006603|51006604|51006606" isCheckBox="0" defaultIndex="1" show="1" text="3番|4番|5番|不封顶" />
+  <sample sid="10050004" key="10050004" rule="51007401|51007402|51007404|51007405|51007406|51007407" isCheckBox="0" defaultIndex="1" show="1" text="操作时间(秒)：10|15|30|60" />
+  <sample sid="10050005" key="10050005" rule="51007301|51007302|51007303|51007304" isCheckBox="0" defaultIndex="0" show="1" text="离线时间(秒)：60|90|120|180" />
+  <sample sid="10050006" key="10050006" rule="51006502|51006503" isCheckBox="0" defaultIndex="1" show="1" text="自摸加底|自摸加番" />
+  <sample sid="10050007" key="10050007" rule="51005301|51005302" isCheckBox="0" defaultIndex="0" show="1" text="点杠花--自摸|点杠花--放炮" />
+  <sample sid="10050008" key="10050008" rule="51006001|51006002" isCheckBox="0" defaultIndex="1" show="1" text="查小叫|查大叫" />
+  <sample sid="10050009" key="10050009" rule="51007604|51007605" isCheckBox="0" defaultIndex="0" show="1" text="手动准备|自动准备" />
+  <sample sid="10050010" key="10050010" rule="51006801|51006802|51006803|51006804|51006805|51006806" isCheckBox="0" defaultIndex="5" show="1" text="定飘在内|定飘在外|选飘在内|选飘在外|座飘在内|座飘在外" />
+  <sample sid="10050011" key="10050011" rule="51006701" isCheckBox="0" defaultIndex="0" show="1" text="底注" />
+  <sample sid="10050012" key="10050012" rule="51004401|51002201|51005201|51005101|51002301|51003104|51003303|51003601|51002401|51002501|51001401|51001501|51004701|51005602|51004101" isCheckBox="1" defaultIndex="-1" show="1" text="卡心五|报叫|杠上炮转雨|大小雨|1番起胡|幺九|将对|金钩钓|过手胡(加番也不能胡|幺九除外)|报叫赌自摸|一牌多用|骰子豹子|卡二条|退雨|一条龙" />
+  <sample sid="10050013" key="10050013" rule="51003802" isCheckBox="0" defaultIndex="0" show="1" text="天胡" />
+  <sample sid="10050014" key="10050014" rule="51003903" isCheckBox="0" defaultIndex="0" show="1" text="地胡" />
+  <sample sid="10050015" key="10050015" rule="51005401" isCheckBox="0" defaultIndex="0" show="1" text="点杠|明杠|暗杠算番" />
+  <sample sid="10050016" key="10050016" rule="51004501|51004502" isCheckBox="0" defaultIndex="1" show="1" text="对子胡1番|对子胡2番" />
+  <sample sid="10050017" key="10050017" rule="51004601" isCheckBox="0" defaultIndex="0" show="1" text="清一色番数" />
+  <sample sid="10050018" key="10050018" rule="51003701" isCheckBox="0" defaultIndex="0" show="1" text="海底捞/炮" />
+  <sample sid="10050019" key="10050019" rule="51005604" isCheckBox="0" defaultIndex="0" show="1" text="牌局结束 无叫赔雨" />
+  <sample sid="10050020" key="10050020" rule="51006103" isCheckBox="0" defaultIndex="0" show="1" text="报叫查叫(未胡查叫时赔付有叫|自身会被没叫玩家赔付)" />
+  <sample sid="10050021" key="10050021" rule="51006901" isCheckBox="0" defaultIndex="0" show="1" text="飘雨系数" />
+  <sample sid="10050022" key="10050022" rule="51005801" isCheckBox="0" defaultIndex="0" show="1" text="自摸自抢杠" />
+  <sample sid="10050023" key="10050023" rule="51001002|51001003" isCheckBox="0" defaultIndex="0" show="1" text="缺门规则:必缺|定缺" />
+  <sample sid="10050025" key="10050025" rule="51007701|51007702" isCheckBox="0" defaultIndex="1" show="1" text="小结算方式(飘分|弹窗)" />
+  <sample sid="10050026" key="10050026" rule="51007801|51007802" isCheckBox="0" defaultIndex="0" show="1" text="参与者方式进入|观战者方式进入" />
+  <sample sid="10050027" key="10050027" rule="51000402|51000401" isCheckBox="0" defaultIndex="0" show="1" text="房主支付|平摊支付" />
+  <sample sid="10050028" key="10050028" rule="51007902|51007901" isCheckBox="1" defaultIndex="-1" show="1" text="自动化流程" />
+</objects>

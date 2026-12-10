@@ -18,6 +18,7 @@ public final class GatewaySessionRegistry {
     public static final int SESSION_REPLACED_CLOSE_CODE=4001;
     private static final GatewaySessionRegistry GLOBAL=new GatewaySessionRegistry();
     private final Map<Channel,ConnectionIdentity> connections=new ConcurrentHashMap<>();
+    private final Set<Channel> retiring=ConcurrentHashMap.newKeySet();
     public static GatewaySessionRegistry global(){return GLOBAL;}
     /**
      * 一个页面在大厅到房间切换期间可短暂拥有多个 transport；只有不同 pageInstanceId 才代表其他页面。
@@ -26,7 +27,7 @@ public final class GatewaySessionRegistry {
         connections.put(channel,identity);
         return closeOtherPageGroups(identity.userId(),identity.pageInstanceId(),channel,json,clock);
     }
-    public void disconnected(Channel channel){connections.remove(channel);}
+    public void disconnected(Channel channel){connections.remove(channel);retiring.remove(channel);}
     /**
      * Template mutations are club-scoped but the websocket registry intentionally owns no club
      * membership cache. Broadcast the scope-only invalidation to authenticated sockets and let
@@ -74,6 +75,26 @@ public final class GatewaySessionRegistry {
         }
         return published;
     }
+    /** Invalidate only the committed member account, never other club or alliance viewers. */
+    public synchronized int publishClubPermissionsChanged(long clubId,long targetAccountId,String roleKind,String requestId,
+            String traceId,ObjectMapper json,Clock clock) {
+        if (clubId<=0 || targetAccountId<=0 || !("administrator".equals(roleKind) || "captain".equals(roleKind))) return 0;
+        var payload=Map.of("clubId",clubId,"accountId",Long.toString(targetAccountId),"roleKind",roleKind);
+        int published=0;
+        for (var binding:connections.entrySet()) {
+            Channel channel=binding.getKey();
+            if (!channel.isActive() || retiring.contains(channel) || binding.getValue().userId()!=targetAccountId) continue;
+            try {
+                var event=GatewayEnvelopeFactory.push("club.state_push",requestId,1L,traceId,
+                        "club.permissions_changed",payload,clock);
+                channel.writeAndFlush(new TextWebSocketFrame(json.writeValueAsString(event)));
+                published++;
+            } catch (Exception failure) {
+                System.err.println("club permissions invalidation delivery failed clubId="+clubId+" cause="+failure.getMessage());
+            }
+        }
+        return published;
+    }
     public synchronized int replace(long accountId,String currentSessionId,long currentGeneration,ObjectMapper json,Clock clock){
         return closeOtherPageGroups(accountId,null,null,json,clock);
     }
@@ -82,6 +103,7 @@ public final class GatewaySessionRegistry {
         for(Map.Entry<Channel,ConnectionIdentity> binding:connections.entrySet()){
             Channel channel=binding.getKey();ConnectionIdentity identity=binding.getValue();
             if(identity.userId()!=accountId||channel==retained||(retainedPage!=null&&retainedPage.equals(identity.pageInstanceId())))continue;
+            retiring.add(channel);
             String requestId=UUID.randomUUID().toString();
             try{
                 var payload=Map.of("reasonCode","SESSION_REPLACED","message","你的账号已在其他设备登录");

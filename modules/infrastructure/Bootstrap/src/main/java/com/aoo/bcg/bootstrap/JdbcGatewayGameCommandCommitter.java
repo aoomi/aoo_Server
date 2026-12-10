@@ -91,7 +91,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
         long stateVersion = authority.stateVersion();
         Map<String, Object> state = authority.authoritativeState();
         SettlementResult pendingSettlement = pendingSettlement(room, state);
-        boolean replayMutation = replayMutation(request);
+        boolean replayMutation = replayMutation(request) && !request.isEphemeralRoomChat();
         // Settlement roundNo is one-based while replay setId is zero-based. A reconnect or
         // recovery command carries the current authoritative round number, so deriving setId
         // from request.roundNo incorrectly rejects a valid completed round (for example 1 != 0).
@@ -304,10 +304,13 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
                 if (metadata.fencingToken() != fencingToken) {
                     throw new SecurityException("snapshot fencing token is stale");
                 }
-                upsertSnapshot(connection, room, metadata, authority.stateVersion(),
-                        authority.authoritativeState());
+                Map<String,Object> state = authority.authoritativeState();
+                upsertSnapshot(connection, room, metadata, authority.stateVersion(), state);
                 if(createReceipt)billingLifecycle.snapshotCommitted(connection,billingBound,room.runtimeIdentity());
-                else billingLifecycle.requireCommitted(connection,billingBound,room.runtimeIdentity());
+                else {
+                    billingLifecycle.requireCommitted(connection,billingBound,room.runtimeIdentity());
+                    recordPokerLifecycleReplay(connection, room, metadata, authority.stateVersion(), state);
+                }
                 carryPort.finalizeStored(connection,room,carryBatch,"carry-system-"+room.roomId()+"-"+room.runtimeIdentity().stateVersion());
                 connection.commit();
             } catch (Exception failure) {
@@ -505,7 +508,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
     }
 
     static int replaySetId(GameRoomHandle room,Map<String,Object> state,GameCommandRequest request) {
-        if(room.gameId()==1001||room.gameId()==2001){
+        if(room.gameId()==1001||room.gameId()==2001||isPdkReplayState(state)){
             Object round=state.get("roundNo");
             return Math.max(0,(round instanceof Number n?n.intValue():request.roundNo())-1);
         }
@@ -525,28 +528,103 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
         if (stateVersion <= 0 || !shouldRecordReplay(state, request)) return;
         int setId = replaySetId(room,state,request);
         Map<Integer,Long> players = replayParticipants(state.get("players"));
-        try (PreparedStatement participant = connection.prepareStatement("INSERT IGNORE INTO replay_participant(room_id,set_id,player_id,seat_id,granted_at) VALUES(?,?,?,?,CURRENT_TIMESTAMP(3))")) {
-            for (var entry : players.entrySet()) { participant.setLong(1,room.roomId());participant.setInt(2,setId);participant.setLong(3,entry.getValue());participant.setInt(4,entry.getKey());participant.addBatch(); }
-            participant.executeBatch();
-        }
         Map<String,Object> publicPayload = new LinkedHashMap<>();
         publicPayload.put("msgId",request.msgId());publicPayload.put("seatId",request.seatId());
         publicPayload.put("action",replayAction(request));
-        Object cards = replayCards(request);if(cards!=null)publicPayload.put("cards",cards);
+        boolean pdk = isPdkReplayState(state);
+        Object cards = pdk ? publicPdkPlayedCards(state, request.requestId()) : replayCards(request);
+        if(cards != null) publicPayload.put("cards",cards);
         insertReplay(connection,room,setId,stateVersion,"PUBLIC",0,request.msgId(),publicPayload,metadata);
-        // A replay is read from one participant's perspective.  Persist that perspective for
-        // every participant on every authoritative transition; storing only the command actor
-        // leaves the other players with a sparse replay containing just their own turns.
-        var authority = room.requireAuthoritativeSession();
-        for (long playerId : players.values()) {
-            insertReplay(connection,room,setId,stateVersion,"PLAYER_PRIVATE",playerId,result.msgId(),
-                    authority.viewFor(playerId),metadata);
-        }
+        persistReplayPerspectives(connection, room, metadata, setId, stateVersion, result.msgId(), players, pdk);
         System.getLogger(JdbcGatewayGameCommandCommitter.class.getName()).log(
                 System.Logger.Level.INFO,
                 "[ReplayPersist] roomId={0} roundNo={1} setId={2} operationId={3} stateVersion={4} perspectiveCount={5}",
                 room.roomId(), request.roundNo(), setId, request.requestId(), stateVersion, players.size());
         if (Boolean.TRUE.equals(state.get("roundScored"))) upsertReplayManifest(connection,room,setId);
+    }
+
+    // Only PDK currently exposes this authority ledger. Use the actual round
+    // at commit so automatic/continue deals do not land under the preceding set.
+    private static boolean isPdkReplayState(Map<String,Object> state){
+        return state.containsKey("tableOperations") && state.containsKey("pdkRuleOptions");
+    }
+
+    private static Object publicPdkPlayedCards(Map<String,Object> state, String requestId){
+        if (!(state.get("tableOperations") instanceof List<?> operations) || operations.isEmpty()) return null;
+        if (!(operations.getLast() instanceof Map<?,?> action)
+                || !"play".equals(action.get("action")) || !requestId.equals(action.get("operationId"))) return null;
+        return action.get("cards");
+    }
+
+    private void recordPokerLifecycleReplay(Connection connection, GameRoomHandle room, Metadata metadata,
+                                            long sequence, Map<String,Object> state) throws Exception{
+        Object rawRound = state.get("roundNo");
+        if (!isPdkReplayState(state) || sequence <= 0 || !(rawRound instanceof Number round) || round.intValue() <= 0) return;
+        int setId = round.intValue() - 1;
+        // Lifecycle save can also follow an already recorded command. Do not
+        // overwrite that immutable event or its original time with a later read.
+        try (var q = connection.prepareStatement("SELECT 1 FROM perspective_replay_event WHERE room_id=? AND set_id=? AND event_sequence=? AND visibility='PLAYER_PRIVATE' LIMIT 1")){
+            q.setLong(1, room.roomId()); q.setInt(2, setId); q.setLong(3, sequence);
+            try (var rows = q.executeQuery()){ if (rows.next()) return; }
+        }
+        var players = replayParticipants(state.get("players"));
+        if (players.isEmpty()) return;
+        persistReplayPerspectives(connection, room, metadata, setId, sequence, "replay.pdk.lifecycle_resp", players, true);
+        if (Boolean.TRUE.equals(state.get("roundScored"))) upsertReplayManifest(connection, room, setId);
+    }
+
+    private void persistReplayPerspectives(Connection connection, GameRoomHandle room, Metadata metadata,
+                                           int setId, long sequence, String messageId, Map<Integer,Long> players,
+                                           boolean pdk) throws Exception{
+        try (PreparedStatement participant = connection.prepareStatement("INSERT IGNORE INTO replay_participant(room_id,set_id,player_id,seat_id,granted_at) VALUES(?,?,?,?,CURRENT_TIMESTAMP(3))")) {
+            for (var entry : players.entrySet()) { participant.setLong(1,room.roomId());participant.setInt(2,setId);participant.setLong(3,entry.getValue());participant.setInt(4,entry.getKey());participant.addBatch(); }
+            participant.executeBatch();
+        }
+        Map<Long,String> names = pdk ? replayNicknames(connection, players) : Map.of();
+        var authority = room.requireAuthoritativeSession();
+        for (long playerId : players.values()) {
+            Map<String,Object> view = authority.viewFor(playerId);
+            if (pdk) {
+                // Persist only presentation fields which are needed to replay a
+                // hand. No owner-only card selection or observer identities.
+                view = new LinkedHashMap<>(view);
+                view.remove("selectedInitialHands");
+                view.remove("observers");
+                if (!names.isEmpty() && view.get("seats") instanceof Map<?,?> seats) {
+                    Map<String,Object> namedSeats = new LinkedHashMap<>();
+                    for (var entry : seats.entrySet()) {
+                        String seat = String.valueOf(entry.getKey());
+                        if (entry.getValue() instanceof Map<?,?> participant
+                                && participant.get("playerId") instanceof Number pid
+                                && names.containsKey(pid.longValue())) {
+                            Map<String,Object> named = new LinkedHashMap<>();
+                            participant.forEach((key,value) -> named.put(String.valueOf(key), value));
+                            named.put("displayName", names.get(pid.longValue()));
+                            namedSeats.put(seat, named);
+                        } else namedSeats.put(seat, entry.getValue());
+                    }
+                    view.put("seats", namedSeats);
+                }
+            }
+            insertReplay(connection,room,setId,sequence,"PLAYER_PRIVATE",playerId,messageId,view,metadata);
+        }
+    }
+
+    private static Map<Long,String> replayNicknames(Connection connection, Map<Integer,Long> players) throws SQLException{
+        if (players.isEmpty()) return Map.of();
+        Map<Long,String> out = new LinkedHashMap<>();
+        String placeholders = String.join(",", java.util.Collections.nCopies(players.size(), "?"));
+        try (var q = connection.prepareStatement("SELECT player_id,nickname FROM player_profile WHERE player_id IN ("+placeholders+")")){
+            int i = 1;
+            for (long player : players.values()) q.setLong(i++, player);
+            try (var profiles = q.executeQuery()){
+                while (profiles.next()) {
+                    String nickname = profiles.getString("nickname");
+                    if (nickname != null && !nickname.isBlank()) out.put(profiles.getLong("player_id"), nickname);
+                }
+            }
+        }
+        return out;
     }
 
     private void insertReplay(Connection connection,GameRoomHandle room,int setId,long sequence,
@@ -590,7 +668,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
         return !(msgId.endsWith(".state_req")||msgId.endsWith(".reconnect_req"));
     }
     static boolean shouldRecordReplay(Map<String,Object> state,GameCommandRequest request){
-        return firstRoundStarted(state)&&replayMutation(request);
+        return firstRoundStarted(state)&&replayMutation(request)&&!request.isEphemeralRoomChat();
     }
     private static String replayAction(GameCommandRequest request){Object action=request.body().get("action");return action==null?request.msgId():String.valueOf(action);}
     private static Object replayCards(GameCommandRequest request){Object payload=request.body().get("payload");if(payload instanceof Map<?,?> map){Object cards=map.get("cards");if(cards==null)cards=map.get("cardList");return cards;}Object cards=request.body().get("cards");return cards==null?request.body().get("cardList"):cards;}

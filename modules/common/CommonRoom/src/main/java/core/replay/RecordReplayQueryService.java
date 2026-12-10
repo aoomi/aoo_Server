@@ -19,6 +19,7 @@ import javax.sql.DataSource;
 
 /** Production JDBC read boundary for participant-scoped history and replay chunks. */
 public final class RecordReplayQueryService {
+    private static final String CHENGDU_REPLAY_VERSION = "chengdu1001-v1.0.0";
     static final String TERMINAL_REPLAY_PREDICATE = "("
             + "JSON_EXTRACT(CAST(payload AS CHAR CHARACTER SET utf8mb4),'$.finished')=true "
             + "OR JSON_UNQUOTE(JSON_EXTRACT(CAST(payload AS CHAR CHARACTER SET utf8mb4),'$.phase')) IN ('FINISHED','ROUND_SETTLEMENT','SETTLED','DIRECT_WIN') "
@@ -152,20 +153,114 @@ public final class RecordReplayQueryService {
         try(var c=source.getConnection()){
             authorize(c,playerId,roomId,setId);
             long perspectivePlayerId=replayPerspective(c,playerId,roomId,setId);
-            String sql="SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash FROM ("
-                    +"SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash FROM ("
+            // The cursor names an authority sequence, not an individual row.
+            // Keep its public event and authorized perspective on the same page.
+            String sql="SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash,page_group,created_at FROM ("
+                    +"SELECT selected.*,DENSE_RANK() OVER(ORDER BY event_sequence) page_group FROM ("
+                    +"SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash,created_at,1 private_view FROM ("
                     +"SELECT e.*,ROW_NUMBER() OVER(PARTITION BY event_sequence ORDER BY (owner_player_id=?) DESC,owner_player_id) preferred FROM ("
-                    +"SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash,owner_player_id FROM perspective_replay_event WHERE room_id=? AND set_id=? AND visibility='PLAYER_PRIVATE' UNION ALL "
-                    +"SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash,owner_player_id FROM perspective_replay_event_archive WHERE room_id=? AND set_id=? AND visibility='PLAYER_PRIVATE') e) ranked WHERE preferred=1 "
-                    +"UNION ALL SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash FROM perspective_replay_event WHERE room_id=? AND set_id=? AND visibility='PUBLIC' AND owner_player_id=0 "
-                    +"UNION ALL SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash FROM perspective_replay_event_archive WHERE room_id=? AND set_id=? AND visibility='PUBLIC' AND owner_player_id=0) selected "
-                    +"WHERE event_sequence>? ORDER BY event_sequence LIMIT ?";
+                    +"SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash,created_at,owner_player_id FROM perspective_replay_event WHERE room_id=? AND set_id=? AND visibility='PLAYER_PRIVATE' UNION ALL "
+                    +"SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash,created_at,owner_player_id FROM perspective_replay_event_archive WHERE room_id=? AND set_id=? AND visibility='PLAYER_PRIVATE') e) ranked WHERE preferred=1 "
+                    +"UNION ALL SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash,created_at,0 FROM perspective_replay_event WHERE room_id=? AND set_id=? AND visibility='PUBLIC' AND owner_player_id=0 "
+                    +"UNION ALL SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash,created_at,0 FROM perspective_replay_event_archive WHERE room_id=? AND set_id=? AND visibility='PUBLIC' AND owner_player_id=0) selected "
+                    +"WHERE event_sequence>?) page WHERE page_group<=? ORDER BY event_sequence,private_view";
             try(var q=c.prepareStatement(sql)){q.setLong(1,perspectivePlayerId);q.setLong(2,roomId);q.setInt(3,setId);q.setLong(4,roomId);q.setInt(5,setId);q.setLong(6,roomId);q.setInt(7,setId);q.setLong(8,roomId);q.setInt(9,setId);q.setLong(10,afterSequence);q.setInt(11,limit+1);
-                List<ReplayEvent> events=new ArrayList<>();try(var r=q.executeQuery()){while(r.next())events.add(new ReplayEvent(r.getLong(1),r.getString(2),r.getInt(3),r.getString(4),r.getBytes(5),r.getString(6)));}
-                boolean more=events.size()>limit;if(more)events=new ArrayList<>(events.subList(0,limit));long next=events.isEmpty()?afterSequence:events.getLast().sequence();
+                List<ReplayEvent> events=new ArrayList<>();boolean more=false;
+                try(var r=q.executeQuery()){while(r.next()){
+                    if(r.getLong(7)>limit){more=true;break;}
+                    var recordedAt=r.getTimestamp(8);
+                    events.add(new ReplayEvent(r.getLong(1),r.getString(2),r.getInt(3),r.getString(4),r.getBytes(5),r.getString(6),
+                            recordedAt==null?0:recordedAt.getTime()));
+                }}
+                long next=events.isEmpty()?afterSequence:events.getLast().sequence();
                 System.out.println("[ReplayRead] roomId="+roomId+" playerId="+playerId+" perspectivePlayerId="+perspectivePlayerId+" setId="+setId+" eventCount="+events.size()+" afterSequence="+afterSequence);
-                return new ReplayChunk(roomId,setId,List.copyOf(events),next,more,chunkHash(events));}
+                Map<Long,Map<Integer,List<Integer>>> completedHands = perspectivePlayerId == playerId && !events.isEmpty()
+                        ? completedChengduHands(c,roomId,setId,afterSequence,next,events) : Map.of();
+                return new ReplayChunk(roomId,setId,List.copyOf(events),next,more,chunkHash(events),perspectivePlayerId,completedHands);}
         }catch(Exception e){if(e instanceof SecurityException security)throw security;throw failure("read replay chunk",e);}
+    }
+
+    /**
+     * A participant may review completed Chengdu rounds with all recorded faces.
+     * A shared replay-code viewer still sees only the original authorized perspective.
+     * Extra fields are derived from archived seat-owner views, not from live
+     * game state; the original replay payload and its content hash stay intact.
+     */
+    private Map<Long,Map<Integer,List<Integer>>> completedChengduHands(Connection c,long roomId,int setId,
+            long after,long through,List<ReplayEvent> events)throws Exception {
+        if (setId==Integer.MAX_VALUE || events.stream().noneMatch(e->CHENGDU_REPLAY_VERSION.equals(e.playVersion()))) return Map.of();
+        int roundNo=setId+1;
+        try(var q=c.prepareStatement("SELECT 1 FROM aoo_settlement WHERE room_id=? AND round_no=? AND settlement_version=? LIMIT 1")){
+            q.setLong(1,roomId);q.setInt(2,roundNo);q.setString(3,CHENGDU_REPLAY_VERSION);
+            try(var r=q.executeQuery()){if(!r.next())return Map.of();}
+        }
+        final String base = " FROM %s WHERE room_id=? AND set_id=? AND play_version=? AND visibility='PLAYER_PRIVATE'";
+        String endCheck="SELECT 1 FROM ("+"SELECT payload"+base.formatted("perspective_replay_event")
+                +" UNION ALL SELECT payload"+base.formatted("perspective_replay_event_archive")+") e"
+                +" WHERE JSON_UNQUOTE(JSON_EXTRACT(CONVERT(payload USING utf8mb4),'$.gameCode'))='chengdu1001'"
+                +" AND JSON_UNQUOTE(JSON_EXTRACT(CONVERT(payload USING utf8mb4),'$.roundScored'))='true'"
+                +" AND JSON_UNQUOTE(JSON_EXTRACT(CONVERT(payload USING utf8mb4),'$.phase'))='SETTLED' LIMIT 1";
+        try(var q=c.prepareStatement(endCheck)){
+            for(int i=1;i<=4;i+=3){q.setLong(i,roomId);q.setInt(i+1,setId);q.setString(i+2,CHENGDU_REPLAY_VERSION);}
+            try(var r=q.executeQuery()){if(!r.next())return Map.of();}
+        }
+        Map<Long,Integer> roster=new HashMap<>();
+        String rosterSql="SELECT player_id,seat_id FROM replay_participant WHERE room_id=? AND set_id=?"
+                +" UNION SELECT player_id,seat_id FROM replay_participant_archive WHERE room_id=? AND set_id=?";
+        try(var q=c.prepareStatement(rosterSql)){
+            q.setLong(1,roomId);q.setInt(2,setId);q.setLong(3,roomId);q.setInt(4,setId);
+            try(var r=q.executeQuery()){
+                while(r.next()){
+                    long owner=r.getLong(1);int seat=r.getInt(2);
+                    if(owner<=0||seat<0||seat>3||roster.putIfAbsent(owner,seat)!=null)return Map.of();
+                }
+            }
+        }
+        if(roster.size()<2||roster.size()>4||new java.util.HashSet<>(roster.values()).size()!=roster.size())return Map.of();
+        Map<Long,Long> versions=new HashMap<>();
+        for(var event:events) if(CHENGDU_REPLAY_VERSION.equals(event.playVersion())&&event.payload().length>0){
+            var frame=json.readTree(event.payload());
+            if(isChengduReplayFrame(frame,roomId,roundNo))versions.put(event.sequence(),frame.path("stateVersion").asLong());
+        }
+        if(versions.isEmpty())return Map.of();
+        String projection="SELECT event_sequence,owner_player_id,payload";
+        String bounded=base+" AND event_sequence>? AND event_sequence<=?";
+        Map<Long,Map<Integer,List<Integer>>> hands=new HashMap<>();
+        try(var q=c.prepareStatement(projection+bounded.formatted("perspective_replay_event")
+                +" UNION ALL "+projection+bounded.formatted("perspective_replay_event_archive"))){
+            for(int i=1;i<=6;i+=5){
+                q.setLong(i,roomId);q.setInt(i+1,setId);q.setString(i+2,CHENGDU_REPLAY_VERSION);
+                q.setLong(i+3,after);q.setLong(i+4,through);
+            }
+            try(var r=q.executeQuery()){
+                while(r.next()){
+                    long seq=r.getLong(1),owner=r.getLong(2);
+                    Integer seat=roster.get(owner);Long version=versions.get(seq);
+                    if(seat==null||version==null)continue;
+                    var frame=json.readTree(r.getBytes(3));
+                    if(!isChengduReplayFrame(frame,roomId,roundNo)||frame.path("stateVersion").asLong()!=version)continue;
+                    var data=frame.path("seats").path(Integer.toString(seat));
+                    if(data.path("playerId").asLong(-1)!=owner)continue;
+                    var cards=data.path("cards");
+                    if(!cards.isArray()||cards.size()>14||data.path("cardCount").asInt(-1)!=cards.size())continue;
+                    List<Integer> exact=new ArrayList<>();
+                    for(var tile:cards){
+                        int value=tile.asInt(-1);
+                        if(!tile.isIntegralNumber()||value<11||value>39||value%10==0)break;
+                        exact.add(value);
+                    }
+                    if(exact.size()==cards.size())hands.computeIfAbsent(seq,k->new HashMap<>()).putIfAbsent(seat,List.copyOf(exact));
+                }
+            }
+        }
+        hands.replaceAll((key,value)->Map.copyOf(value));
+        return Map.copyOf(hands);
+    }
+
+    private static boolean isChengduReplayFrame(JsonNode frame,long roomId,int roundNo){
+        return frame!=null&&"chengdu1001".equals(frame.path("gameCode").asText())
+                &&frame.path("roomId").asLong(-1)==roomId&&frame.path("roundNo").asInt(-1)==roundNo
+                &&frame.path("stateVersion").asLong(-1)>=0&&frame.path("seats").isObject();
     }
 
     private void authorize(Connection c,long playerId,long roomId,Integer setId)throws Exception{
@@ -254,6 +349,7 @@ public final class RecordReplayQueryService {
     public record HistoryDetail(long roomId,String gameCode,String playFamily,String smallSettleTemplate,
                                 List<RoundResult> rounds,JsonNode ruleSnapshot,JsonNode ruleFields){}
     private record RuleContext(JsonNode snapshot,JsonNode fields,String gameCode,String playFamily,String smallSettleTemplate){}
-    public record ReplayEvent(long sequence,String messageId,int schemaVersion,String playVersion,byte[] payload,String contentHash){public ReplayEvent{payload=payload.clone();}public byte[] payload(){return payload.clone();}}
-    public record ReplayChunk(long roomId,int setId,List<ReplayEvent> events,long nextSequence,boolean hasMore,String contentHash){}
+    public record ReplayEvent(long sequence,String messageId,int schemaVersion,String playVersion,byte[] payload,String contentHash,long recordedAtEpochMillis){public ReplayEvent{payload=payload.clone();}public byte[] payload(){return payload.clone();}}
+    public record ReplayChunk(long roomId,int setId,List<ReplayEvent> events,long nextSequence,boolean hasMore,
+                              String contentHash,long perspectivePlayerId,Map<Long,Map<Integer,List<Integer>>> completedRoundHands){}
 }

@@ -26,9 +26,15 @@ public final class ClubHttpRoutes {
         if(!"POST".equals(ex.getRequestMethod())){reply(ex,405,error("INVALID_ENVELOPE",new IllegalArgumentException("method not allowed")));return;}
         Map<String,String> f=parse(new String(ex.getRequestBody().readAllBytes(),StandardCharsets.UTF_8));String action=f.getOrDefault("action","create");String key=ex.getRequestHeaders().getFirst("Idempotency-Key");long club=number(f,"clubId"),actor=number(f,"actorId");
         Object result=switch(action){case "create"->service.create(key,club,actor,f.get("name"));case "template"->service.saveTemplate(key,club,actor,f.get("templateId"),f.get("name"),f.get("game"),f.get("rules"));case "table"->service.createTable(key,club,actor,f.get("tableId"),f.get("templateId"));case "dissolve"->service.dissolve(key,club,actor);case "room_kick"->{authenticateGateway(ex,gatewayToken,actor);if(kicks==null)throw new IllegalStateException("room authority unavailable");yield kicks.kick(new ClubRoomKickCoordinator.Command(key,club,actor,number(f,"targetPlayerId"),number(f,"roomId"),(int)number(f,"seatId"),(int)number(f,"targetSeatId"),f.get("playVersion"),number(f,"stateVersion")));}default->throw new IllegalArgumentException("unknown action");};
-        reply(ex,200,json.writeValueAsString(result));
+        reply(ex,200,json.writeValueAsString(redactMembershipHistory(result)));
     }catch(SecurityException e){reply(ex,403,error("PERMISSION_DENIED",e));}catch(IllegalArgumentException e){reply(ex,400,error("INVALID_ENVELOPE",e));}catch(IllegalStateException e){String code=canonicalCode(e);System.err.println("[ClubError] code="+code+" type="+e.getClass().getSimpleName()+" message="+String.valueOf(e.getMessage()));reply(ex,409,error(code,e));}}
     private static long number(Map<String,String> m,String k){return Long.parseLong(m.getOrDefault(k,""));}
+    static Object redactMembershipHistory(Object result) {
+        if(result instanceof JdbcClubService.State state)return ClubMemberLifecycle.withoutPrivateHistory(state);
+        if(result instanceof ClubRoomKickCoordinator.Receipt receipt)return new ClubRoomKickCoordinator.Receipt(
+                receipt.authorityCommitted(),receipt.stateVersion(),ClubMemberLifecycle.withoutPrivateHistory(receipt.club()));
+        return result;
+    }
     private static void authenticateGateway(HttpExchange ex,String token,long actor){if(token==null||token.length()<32)throw new SecurityException("gateway credential unavailable");String h=ex.getRequestHeaders().getFirst("Authorization");byte[] supplied=h!=null&&h.startsWith("Bearer ")?h.substring(7).getBytes(StandardCharsets.UTF_8):new byte[0];if(!MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),supplied))throw new SecurityException("invalid gateway credential");if(!Long.toString(actor).equals(ex.getRequestHeaders().getFirst("X-Authenticated-Player")))throw new SecurityException("actor identity mismatch");}
     private static Map<String,String> parse(String body){Map<String,String> out=new HashMap<>();for(String pair:body.split("&")){int i=pair.indexOf('=');if(i>0)out.put(decode(pair.substring(0,i)),decode(pair.substring(i+1)));}return out;}
     private static String decode(String s){return URLDecoder.decode(s,StandardCharsets.UTF_8);}

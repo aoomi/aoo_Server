@@ -1,0 +1,23 @@
+﻿<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<objects>
+  <sample sid="10001" key="10001" area="1" type="1" ruleTable="1000" roomCardTable="6000" smallSettlementLookPokerCost="5" isActive="1" sort="1" />
+  <sample sid="10002" key="10005" area="1" type="5" ruleTable="2000" roomCardTable="7000" smallSettlementLookPokerCost="5" isActive="1" sort="2" />
+  <sample sid="10003" key="90005" area="9" type="5" ruleTable="2001" roomCardTable="7001" smallSettlementLookPokerCost="5" isActive="1" sort="3" />
+  <sample sid="10004" key="10006" area="1" type="6" ruleTable="2999" roomCardTable="7999" smallSettlementLookPokerCost="5" isActive="0" sort="4" />
+  <sample sid="10005" key="10007" area="1" type="7" ruleTable="2998" roomCardTable="7998" smallSettlementLookPokerCost="5" isActive="1" sort="5" />
+  <sample sid="10006" key="10008" area="1" type="8" ruleTable="2997" roomCardTable="7997" smallSettlementLookPokerCost="5" isActive="1" sort="6" />
+  <sample sid="10007" key="40001" area="4" type="1" ruleTable="1003" roomCardTable="6003" smallSettlementLookPokerCost="5" isActive="1" sort="7" />
+  <sample sid="10008" key="80001" area="8" type="1" ruleTable="1004" roomCardTable="6004" smallSettlementLookPokerCost="5" isActive="1" sort="8" />
+  <sample sid="10009" key="40004" area="4" type="4" ruleTable="3000" roomCardTable="8000" smallSettlementLookPokerCost="5" isActive="1" sort="9" />
+  <sample sid="10010" key="70001" area="7" type="1" ruleTable="1001" roomCardTable="6001" smallSettlementLookPokerCost="5" isActive="1" sort="10" />
+  <sample sid="10011" key="70005" area="7" type="5" ruleTable="2005" roomCardTable="7005" smallSettlementLookPokerCost="5" isActive="1" sort="11" />
+  <sample sid="10012" key="60001" area="6" type="1" ruleTable="1002" roomCardTable="6002" smallSettlementLookPokerCost="5" isActive="1" sort="12" />
+  <sample sid="10013" key="60005" area="6" type="5" ruleTable="2006" roomCardTable="7006" smallSettlementLookPokerCost="5" isActive="1" sort="13" />
+  <sample sid="10014" key="50001" area="5" type="1" ruleTable="1005" roomCardTable="6005" smallSettlementLookPokerCost="5" isActive="1" sort="14" />
+  <sample sid="10015" key="30001" area="3" type="1" ruleTable="1006" roomCardTable="6006" smallSettlementLookPokerCost="5" isActive="1" sort="15" />
+  <sample sid="10016" key="30005" area="3" type="5" ruleTable="2007" roomCardTable="7007" smallSettlementLookPokerCost="5" isActive="1" sort="16" />
+  <sample sid="10017" key="80005" area="8" type="5" ruleTable="2008" roomCardTable="7008" smallSettlementLookPokerCost="5" isActive="1" sort="17" />
+  <sample sid="10018" key="90001" area="9" type="1" ruleTable="1007" roomCardTable="6007" smallSettlementLookPokerCost="5" isActive="1" sort="18" />
+  <sample sid="10019" key="20001" area="2" type="1" ruleTable="1008" roomCardTable="6008" smallSettlementLookPokerCost="5" isActive="0" sort="19" />
+  <sample sid="10020" key="20005" area="2" type="5" ruleTable="2009" roomCardTable="7009" smallSettlementLookPokerCost="5" isActive="0" sort="20" />
+</objects>

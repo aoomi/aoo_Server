@@ -338,6 +338,7 @@ public final class BootstrapAPP {
         new com.aoo.bcg.lobby.LobbyRoomCreateRecoveryService(saga,32).start(java.time.Duration.ofSeconds(5));
         LobbyRequestAuthenticator hallAuthenticator=new LobbyRequestAuthenticator(source,Clock.systemUTC());
         LobbyHttpRoutes.mount(server,hallRepository,hallAuthenticator,json,saga,new core.replay.RecordReplayQueryService(source,json),new core.replay.ReplayCodeService(new core.replay.JdbcReplayCodeRepository(source)),required("hall.internal.token","HALL_INTERNAL_TOKEN","hall"));
+        com.aoo.bcg.lobby.LobbyClubMemberHistoryHttpRoutes.mount(server,source,hallAuthenticator,json,hallClock);
         com.aoo.bcg.club.ClubDispatchService clubTemplates=new com.aoo.bcg.club.ClubDispatchService(source,json,hallClock);
         LobbyHttpRoutes.mountClubTemplates(server,hallRepository,hallAuthenticator,json,saga,clubTemplates::roomTemplateForEntry);
         String inviteKey=required("invite.signing.key","INVITE_SIGNING_KEY","hall");

@@ -1,0 +1,17 @@
+﻿<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<objects>
+  <sample sid="30000001" key="30000001" rule="53000101|53000102|53000103" isCheckBox="0" defaultIndex="0" show="1" text="局数选择  8 局|12 局|16 局二选一" />
+  <sample sid="30000002" key="30000002" rule="53000201|53000202|53000203" isCheckBox="0" defaultIndex="0" show="1" text="N人N房" />
+  <sample sid="30000003" key="30000003" rule="53006701" isCheckBox="0" defaultIndex="0" show="1" text="底注" />
+  <sample sid="30000004" key="30000004" rule="53000401|53000402|53000403" isCheckBox="0" defaultIndex="1" show="1" text="平摊支付|房主支付|每人支付(比例)" />
+  <sample sid="30000005" key="30000005" rule="53007301|53007302|53007303|53007304|53007305" isCheckBox="0" defaultIndex="0" show="1" text="离线解散时间" />
+  <sample sid="30000006" key="30000006" rule="53007401|53007402|53007403" isCheckBox="0" defaultIndex="0" show="1" text="最大操作时间(10秒|15秒|20秒)" />
+  <sample sid="30000007" key="30000007" rule="53007601|53007602" isCheckBox="0" defaultIndex="0" show="1" text="手动准备|自动准备" />
+  <sample sid="30000008" key="30000008" rule="53008101|53008102" isCheckBox="0" defaultIndex="0" show="1" text="每局最大时间" />
+  <sample sid="30000010" key="30000010" rule="53007701|53007702" isCheckBox="0" defaultIndex="1" show="1" text="小结算方式(飘分|弹窗)" />
+  <sample sid="30000011" key="30000011" rule="53007801|53007802" isCheckBox="0" defaultIndex="0" show="1" text="参与者方式进入|观战者方式进入" />
+  <sample sid="30000012" key="30000012" rule="53007901|53001001|53001401" isCheckBox="1" defaultIndex="-1" show="1" text="自动化流程|25作财神|古追" />
+  <sample sid="30000013" key="30000013" rule="53001101|53001102" isCheckBox="0" defaultIndex="0" show="1" text="硬打|软打" />
+  <sample sid="30000014" key="30000014" rule="53001201|53001202|53001203|53001204|53001205" isCheckBox="0" defaultIndex="0" show="1" text="最大番数(3番不封)|最大番数(4番不封)|最大番数(3番80封)|最大番数(3番120封)|最大番数(3番150封)" />
+  <sample sid="30000015" key="30000015" rule="53001301" isCheckBox="0" defaultIndex="0" show="1" text="额外底分" />
+</objects>

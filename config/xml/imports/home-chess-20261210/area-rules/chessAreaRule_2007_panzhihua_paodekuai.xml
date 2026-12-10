@@ -1,0 +1,27 @@
+﻿<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<objects>
+  <sample sid="20070001" key="20070001" rule="52000101|52000102|52000103" isCheckBox="0" defaultIndex="0" show="1" text="局数选择  8 局|12 局|16 局二选一" />
+  <sample sid="20070002" key="20070002" rule="52000212|52000213|52000214" isCheckBox="0" defaultIndex="0" show="1" text="N人N房" />
+  <sample sid="20070003" key="20070003" rule="52006701" isCheckBox="0" defaultIndex="0" show="1" text="底注" />
+  <sample sid="20070004" key="20070004" rule="52000402|52000401" isCheckBox="0" defaultIndex="0" show="1" text="房主支付|平摊支付" />
+  <sample sid="20070005" key="20070005" rule="52007301|52007302|52007303|52007304|52007305" isCheckBox="0" defaultIndex="0" show="1" text="离线解散时间" />
+  <sample sid="20070006" key="20070006" rule="52008101|52008102" isCheckBox="0" defaultIndex="0" show="1" text="每局最大时间" />
+  <sample sid="20070007" key="20070007" rule="52007401|52007402|52007403|52007404|52007405" isCheckBox="0" defaultIndex="4" show="1" text="最大操作时间(10秒|15秒|20秒|30秒|60秒)" />
+  <sample sid="20070009" key="20070009" rule="52007701|52007702" isCheckBox="0" defaultIndex="1" show="1" text="小结算方式(飘分|弹窗)" />
+  <sample sid="20070010" key="20070010" rule="52007801|52007802" isCheckBox="0" defaultIndex="0" show="1" text="参与者方式进入|观战者方式进入" />
+  <sample sid="20070011" key="20070011" rule="52007601|52007602" isCheckBox="0" defaultIndex="0" show="1" text="手动准备|自动准备" />
+  <sample sid="20070012" key="20070012" rule="52001503" isCheckBox="0" defaultIndex="0" show="1" text="首张必出(黑桃5)" />
+  <sample sid="20070013" key="20070013" rule="52005404|52005405|52005406|52005407" isCheckBox="0" defaultIndex="1" show="1" text="炸弹(5倍|10倍|20倍|30倍)" />
+  <sample sid="20070014" key="20070014" rule="52004101|52004201|52004301|52004401|52004501|52004601|52004701|52004801" isCheckBox="1" defaultIndex="-1" show="1" text="全单|全顺子|全连对|全对|全黑|全红|全大|全小" />
+  <sample sid="20070015" key="20070015" rule="52006501" isCheckBox="0" defaultIndex="0" show="1" text="春天(2番)" />
+  <sample sid="20070016" key="20070016" rule="52003001" isCheckBox="0" defaultIndex="0" show="1" text="单" />
+  <sample sid="20070017" key="20070017" rule="52003101" isCheckBox="0" defaultIndex="0" show="1" text="对子" />
+  <sample sid="20070018" key="20070018" rule="52003501" isCheckBox="0" defaultIndex="0" show="1" text="顺子(最小3张)" />
+  <sample sid="20070019" key="20070019" rule="52003601" isCheckBox="0" defaultIndex="0" show="1" text="连对(最小2对" />
+  <sample sid="20070020" key="20070020" rule="52008001" isCheckBox="0" defaultIndex="0" show="1" text="出牌后显示方式  保留最后一次出牌" />
+  <sample sid="20070021" key="20070021" rule="52007902" isCheckBox="1" defaultIndex="-1" show="1" text="自动化流程" />
+  <sample sid="20070022" key="20070022" rule="52001301|52001302|52001303" isCheckBox="0" defaultIndex="2" show="1" text="板数" />
+  <sample sid="20070023" key="20070023" rule="52005302" isCheckBox="1" defaultIndex="-1" show="1" text="3个5-A算炸弹" />
+  <sample sid="20070024" key="20070024" rule="52007101|52007102|52007103" isCheckBox="0" defaultIndex="0" show="1" text="特殊牌型5倍" />
+  <sample sid="20070025" key="20070025" rule="52001601" isCheckBox="0" defaultIndex="0" show="1" text="下家报单时上家只能出最大牌   无论多少玩家都生效" />
+</objects>

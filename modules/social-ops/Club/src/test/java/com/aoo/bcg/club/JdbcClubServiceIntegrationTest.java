@@ -20,10 +20,10 @@ class JdbcClubServiceIntegrationTest {
         service.addInvitedMember("join-columns-753",75,750,753);
         service.update("records-columns-75",75,state->{
             var records=java.util.List.of(
-                    new JdbcClubService.MatchState("one",Map.of(750L,10,751L,-10),clock.instant()),
-                    new JdbcClubService.MatchState("two",Map.of(750L,-5,751L,5),clock.instant()),
-                    new JdbcClubService.MatchState("two-positive",Map.of(750L,20,751L,10,752L,-10,753L,-20),clock.instant()),
-                    new JdbcClubService.MatchState("tied-max",Map.of(750L,10,751L,10,752L,-10,753L,-10),clock.instant()));
+                    new JdbcClubService.MatchState("one",Map.of(750L,10L,751L,-10L),clock.instant()),
+                    new JdbcClubService.MatchState("two",Map.of(750L,-5L,751L,5L),clock.instant()),
+                    new JdbcClubService.MatchState("two-positive",Map.of(750L,20L,751L,10L,752L,-10L,753L,-20L),clock.instant()),
+                    new JdbcClubService.MatchState("tied-max",Map.of(750L,10L,751L,10L,752L,-10L,753L,-10L),clock.instant()));
             return JdbcClubService.copy(state,state.name(),state.status(),state.members(),state.templates(),state.tables(),state.invites(),records,
                     state.ledger(),state.settings(),state.applications(),state.memberExtras(),state.groupings(),state.roomBans(),state.viewedRooms());
         });

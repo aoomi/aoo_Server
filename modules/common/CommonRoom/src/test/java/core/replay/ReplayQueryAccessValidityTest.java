@@ -87,12 +87,12 @@ class ReplayQueryAccessValidityTest {
             execute("CREATE TABLE replay_participant_archive(room_id BIGINT,set_id INT,player_id BIGINT,seat_id INT)");
             execute("CREATE TABLE replay_short_code(short_code VARCHAR(16) PRIMARY KEY,room_id BIGINT,set_id INT,status VARCHAR(16),expires_at TIMESTAMP(3))");
             execute("CREATE TABLE replay_short_code_access(short_code VARCHAR(16),player_id BIGINT)");
-            String eventFields = "(room_id BIGINT,set_id INT,event_sequence BIGINT,visibility VARCHAR(32),owner_player_id BIGINT,message_id VARCHAR(128),schema_version INT,play_version VARCHAR(32),payload VARBINARY(1024),content_hash VARCHAR(64))";
+            String eventFields = "(room_id BIGINT,set_id INT,event_sequence BIGINT,visibility VARCHAR(32),owner_player_id BIGINT,message_id VARCHAR(128),schema_version INT,play_version VARCHAR(32),payload VARBINARY(1024),content_hash VARCHAR(64),created_at TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP)";
             execute("CREATE TABLE perspective_replay_event" + eventFields);
             execute("CREATE TABLE perspective_replay_event_archive" + eventFields);
             execute("INSERT INTO replay_participant VALUES(1901,0,188002,0)");
             execute("INSERT INTO replay_short_code_access VALUES('234561',188001)");
-            try (var q = keeper.prepareStatement("INSERT INTO perspective_replay_event VALUES(1901,0,1,'PUBLIC',0,'fixture.terminal',1,'fixture-v1',?,?)")) {
+            try (var q = keeper.prepareStatement("INSERT INTO perspective_replay_event VALUES(1901,0,1,'PUBLIC',0,'fixture.terminal',1,'fixture-v1',?,?,DEFAULT)")) {
                 q.setBytes(1, "{\"finished\":true}".getBytes(StandardCharsets.UTF_8));
                 q.setString(2, "0".repeat(64)); // Authorization fixture only; not an integrity proof.
                 q.executeUpdate();

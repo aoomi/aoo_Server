@@ -1,0 +1,27 @@
+﻿<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<objects>
+  <sample sid="29990001" key="29990001" rule="52990104" isCheckBox="0" defaultIndex="0" show="1" text="无限局" />
+  <sample sid="29990002" key="29990002" rule="52990201|52990202|52990203|52990204|52990205|52990206" isCheckBox="0" defaultIndex="0" show="1" text="8人房2人开始|8人房4人开始|8人房6人开始|10人房2人开始|10人房4人开始|10人房6人开始" />
+  <sample sid="29990003" key="29990003" rule="52991001|52991002|52991003" isCheckBox="0" defaultIndex="0" show="1" text="房间结算时间(30/45/60分钟)" />
+  <sample sid="29990004" key="29990004" rule="52997401|52997402|52997403" isCheckBox="0" defaultIndex="0" show="1" text="最大操作时间(10/15/30秒)" />
+  <sample sid="29990005" key="29990005" rule="52991102|52991101|52991103" isCheckBox="0" defaultIndex="0" show="1" text="输可站起|都可站起" />
+  <sample sid="29990006" key="29990006" rule="52991201|52991202|52991203|52991204|52991205|52991206" isCheckBox="0" defaultIndex="4" show="1" text="不升芒|升1芒|升2芒|升3芒|升4芒|升5芒" />
+  <sample sid="29990007" key="29990007" rule="52991301|52991401|52991501|52991601|52991701|52991801|52991901|52992001" isCheckBox="1" defaultIndex="-1" show="1" text="地九王|手手芒|防火牌|休芒|揍芒|首轮可休|挨家必挨|头大不输底" />
+  <sample sid="29990009" key="29990009" rule="52990402|52990401|52990403" isCheckBox="0" defaultIndex="2" show="1" text="房主支付|平摊支付(值)|每人支付(比例)" />
+  <sample sid="29990010" key="29990010" rule="52997301" isCheckBox="0" defaultIndex="0" show="1" text="离线解散时间" />
+  <sample sid="29990011" key="29990011" rule="52998101" isCheckBox="0" defaultIndex="0" show="1" text="每局最大时间" />
+  <sample sid="29990012" key="29990012" rule="52997701|52997702" isCheckBox="0" defaultIndex="0" show="1" text="小结算方式(飘分|弹窗)" />
+  <sample sid="29990013" key="29990013" rule="52996701" isCheckBox="0" defaultIndex="0" show="1" text="底注" />
+  <sample sid="29990014" key="29990014" rule="52997801|52997802" isCheckBox="0" defaultIndex="1" show="1" text="参与者方式进入|观战者方式进入" />
+  <sample sid="29990015" key="29990015" rule="52992301" isCheckBox="0" defaultIndex="0" show="1" text="留座时间" />
+  <sample sid="29990016" key="29990016" rule="52992401" isCheckBox="0" defaultIndex="0" show="1" text="三花牌型" />
+  <sample sid="29990017" key="29990017" rule="52992501" isCheckBox="0" defaultIndex="0" show="1" text="分牌时间(默认分牌时间(秒)|延时消耗房卡数|延时增加时间(秒))" />
+  <sample sid="29990018" key="29990018" rule="52992601" isCheckBox="0" defaultIndex="0" show="1" text="占座时间" />
+  <sample sid="29990019" key="29990019" rule="52997601|52997602" isCheckBox="0" defaultIndex="1" show="1" text="手动准备|自动准备" />
+  <sample sid="29990020" key="29990020" rule="52997001" isCheckBox="0" defaultIndex="0" show="1" text="带入分数的倍数" />
+  <sample sid="29990021" key="29990021" rule="52992101" isCheckBox="0" defaultIndex="0" show="1" text="牌型大小" />
+  <sample sid="29990022" key="29990022" rule="52992201" isCheckBox="0" defaultIndex="0" show="1" text="散牌大小" />
+  <sample sid="29990023" key="29990023" rule="52992701" isCheckBox="0" defaultIndex="0" show="1" text="补充积分生效时间(0|立即生效  1|下局生效)" />
+  <sample sid="29990024" key="29990024" rule="52992801|52992802" isCheckBox="0" defaultIndex="0" show="1" text="梯番|滚番" />
+  <sample sid="29990025" key="29990025" rule="52997901" isCheckBox="0" defaultIndex="0" show="1" text="自动化流程" />
+</objects>

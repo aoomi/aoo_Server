@@ -1,5 +1,6 @@
 package com.aoo.bcg.club;
 
+import com.aoo.bcg.gamespi.ChengduMahjongBaseScore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import javax.sql.DataSource;
@@ -14,7 +15,7 @@ public final class JdbcClubService {
     public record TemplateState(String id,String name,String game,String rules,int index) {}
     public record TableState(String id,String templateId,String displayName,String status,Instant createdAt) {}
     public record InviteState(String token,long playerId,Instant expiresAt,boolean accepted) {}
-    public record MatchState(String roomId,Map<Long,Integer> scores,Instant finishedAt) {}
+    public record MatchState(String roomId,Map<Long,Long> scores,Instant finishedAt) {}
     public record LedgerState(String businessKey,long playerId,BigDecimal amount,String reason,Instant createdAt) {}
     public record ApplicationState(long playerId,String type,String status,Instant createdAt) {}
     // Persisted club snapshots outlive individual runtime releases. Older snapshots
@@ -129,21 +130,94 @@ public final class JdbcClubService {
                 || ("23000".equals(failure.getSQLState()) && failure.getErrorCode() == 1062);
     }
 
-    public State saveTemplate(String key,long id,long actor,String templateId,String name,String game,String rules){return transaction(key,id,c->{requireManager(c,actor);List<TemplateState> copy=new ArrayList<>(c.templates());int at=-1,index=copy.size()+1;for(int i=0;i<copy.size();i++)if(copy.get(i).id().equals(templateId)){at=i;index=copy.get(i).index();break;}TemplateState value=new TemplateState(required(templateId),Objects.requireNonNullElse(name,"").strip(),required(game),Objects.requireNonNullElse(rules,"{}"),index);if(at<0)copy.add(value);else copy.set(at,value);return copy(c,c.status(),c.members(),List.copyOf(copy),c.tables(),c.invites(),c.records(),c.ledger());});}
+    public State saveTemplate(String key,long id,long actor,String templateId,String name,String game,String rules) {
+        return transaction(key,id,c->{
+            requireManager(c,actor);
+            List<TemplateState> templates=new ArrayList<>(c.templates());
+            int at=-1;
+            for(int i=0;i<templates.size();i++) if(templates.get(i).id().equals(templateId)) { at=i; break; }
+            int index=at<0 ? nextTemplateIndex(c) : templates.get(at).index();
+            TemplateState value=new TemplateState(required(templateId),Objects.requireNonNullElse(name,"").strip(),
+                    required(game),validatedTemplateRules(game,Objects.requireNonNullElse(rules,"{}")),index);
+            Map<String,Object> settings=new LinkedHashMap<>(c.settings());
+            if(at<0) {
+                templates.add(value);
+                settings.put("templateLastIndex",index);
+                settings.put("templateStatus."+index,0);
+            } else templates.set(at,value); // Editing must keep the manager's existing status.
+            return copy(c,c.name(),c.status(),c.members(),templates,c.tables(),c.invites(),c.records(),c.ledger(),
+                    settings,c.applications(),c.memberExtras(),c.groupings(),c.roomBans(),c.viewedRooms());
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    private String validatedTemplateRules(String game,String rules){
+        if(!ChengduMahjongBaseScore.GAME_CODE.equalsIgnoreCase(game)&&!Long.toString(ChengduMahjongBaseScore.GAME_ID).equals(game))
+            return rules;
+        try {
+            Map<String,Object> values=json.readValue(rules,LinkedHashMap.class);
+            if(values==null||!values.containsKey(ChengduMahjongBaseScore.REQUEST_KEY))return rules;
+            int minor=ChengduMahjongBaseScore.minorUnits(values.get(ChengduMahjongBaseScore.REQUEST_KEY));
+            BigDecimal display=BigDecimal.valueOf(minor,2);
+            values.put(ChengduMahjongBaseScore.REQUEST_KEY,display);
+            values.put("baseScore",display); // Already-consumed Club display field; Hall ignores this legacy copy.
+            return json.writeValueAsString(values);
+        } catch(com.fasterxml.jackson.core.JsonProcessingException invalid){
+            throw new IllegalArgumentException("无效的成都麻将模板规则",invalid);
+        }
+    }
+
+    private static int nextTemplateIndex(State club) {
+        int last=club.templates().stream().mapToInt(TemplateState::index).max().orElse(0);
+        last=Math.max(last,storedTemplateIndex(club.settings().get("templateLastIndex")));
+        last=Math.max(last,storedTemplateIndex(club.settings().get("unionTemplateStartIndex")));
+        // Legacy deletions could leave per-index status and scope behind. These
+        // indices are reserved even when the corresponding template is gone.
+        for(String key:club.settings().keySet()) {
+            if(key.startsWith("templateStatus.")||key.startsWith("templateScope.")) {
+                last=Math.max(last,storedTemplateIndex(key.substring(key.indexOf('.')+1)));
+            }
+        }
+        return Math.incrementExact(last);
+    }
+
+    private static int storedTemplateIndex(Object value) {
+        try { return value==null ? 0 : Integer.parseInt(value.toString()); }
+        catch(NumberFormatException ignored) { return 0; }
+    }
     public State createTable(String key,long id,long actor,String tableId,String templateId){return transaction(key,id,c->{requireManager(c,actor);TemplateState template=c.templates().stream().filter(t->t.id().equals(templateId)).findFirst().orElseThrow(()->new IllegalStateException("template missing"));if(c.tables().stream().anyMatch(t->t.id().equals(tableId)))throw new IllegalStateException("table exists");List<TableState> tables=new ArrayList<>(c.tables());tables.add(new TableState(required(tableId),templateId,template.index()+". "+template.name(),"OPEN",clock.instant()));return copy(c,c.status(),c.members(),c.templates(),List.copyOf(tables),c.invites(),c.records(),c.ledger());});}
     public State dissolve(String key,long id,long actor){return transaction(key,id,c->{requireOwner(c,actor);if(c.tables().stream().anyMatch(t->t.status().equals("PLAYING")))throw new IllegalStateException("active game");return copy(c,"DISSOLVED",c.members(),c.templates(),c.tables(),c.invites(),c.records(),c.ledger());});}
     public InviteState invite(String key,long id,long actor,long player,long ttl){State result=transaction(key,id,c->{requireManager(c,actor);if(c.members().containsKey(player)||ttl<1||ttl>604800)throw new IllegalArgumentException("invalid invite");InviteState value=new InviteState(UUID.randomUUID().toString(),player,clock.instant().plusSeconds(ttl),false);List<InviteState> invites=new ArrayList<>(c.invites());invites.add(value);return copy(c,c.status(),c.members(),c.templates(),c.tables(),List.copyOf(invites),c.records(),c.ledger());});return result.invites().stream().filter(i->i.playerId()==player).reduce((a,b)->b).orElseThrow();}
-    public State addInvitedMember(String key,long id,long actor,long player){return transaction(key,id,c->{requireManager(c,actor);return addInvitedMember(c,actor,player);});}
-    public State addPromotionInvitedMember(String key,long id,long actor,long player){return transaction(key,id,c->{requirePromotionInvitePermission(c,actor);return addInvitedMember(c,actor,player);});}
-    public State acceptInvite(String key,long id,long player,String token){return transaction(key,id,c->{InviteState found=c.invites().stream().filter(i->i.token().equals(token)&&i.playerId()==player&&!i.accepted()&&i.expiresAt().isAfter(clock.instant())).findFirst().orElseThrow(()->new IllegalStateException("invalid invite"));Map<Long,String> members=new LinkedHashMap<>(c.members());members.put(player,"MEMBER");List<InviteState> invites=c.invites().stream().map(i->i==found?new InviteState(i.token(),i.playerId(),i.expiresAt(),true):i).toList();return copy(c,c.status(),Map.copyOf(members),c.templates(),c.tables(),invites,c.records(),c.ledger());});}
-    public State setRole(String key,long id,long actor,long player,String role){return transaction(key,id,c->{requireOwner(c,actor);if(player==actor||"OWNER".equals(role)||(!"ADMIN".equals(role)&&!"MEMBER".equals(role))||!c.members().containsKey(player))throw new IllegalArgumentException("invalid role");Map<Long,String> m=new LinkedHashMap<>(c.members());m.put(player,role);return copy(c,c.status(),Map.copyOf(m),c.templates(),c.tables(),c.invites(),c.records(),c.ledger());});}
-    public State kick(String key,long id,long actor,long player){return transaction(key,id,c->{requireManager(c,actor);String role=c.members().get(player);if("OWNER".equals(role)||("ADMIN".equals(role)&&!"OWNER".equals(c.members().get(actor))))throw new SecurityException("insufficient role");if(c.tables().stream().anyMatch(t->t.status().equals("PLAYING")))throw new IllegalStateException("active game");Map<Long,String> m=new LinkedHashMap<>(c.members());m.remove(player);return copy(c,c.status(),Map.copyOf(m),c.templates(),c.tables(),c.invites(),c.records(),c.ledger());});}
-    public State kickAfterRoomAuthority(String key,long id,long actor,long player){return transaction(key,id,c->{requireManager(c,actor);String role=c.members().get(player);if(role==null) return c;if("OWNER".equals(role)||("ADMIN".equals(role)&&!"OWNER".equals(c.members().get(actor))))throw new SecurityException("insufficient role");Map<Long,String> m=new LinkedHashMap<>(c.members());m.remove(player);return copy(c,c.status(),Map.copyOf(m),c.templates(),c.tables(),c.invites(),c.records(),c.ledger());});}
+    public State addInvitedMember(String key,long id,long actor,long player){return updateMembership(key,id,ClubMemberLifecycle.Kind.JOIN_INVITED,player,actor,c->{requireManager(c,actor);return addInvitedMember(c,actor,player);});}
+    public State addPromotionInvitedMember(String key,long id,long actor,long player){return updateMembership(key,id,ClubMemberLifecycle.Kind.JOIN_INVITED,player,actor,c->{requirePromotionInvitePermission(c,actor);return addInvitedMember(c,actor,player);});}
+    public State acceptInvite(String key,long id,long player,String token){return updateMembership(key,id,ClubMemberLifecycle.Kind.JOIN_ACCEPTED,player,player,c->{InviteState found=c.invites().stream().filter(i->i.token().equals(token)&&i.playerId()==player&&!i.accepted()&&i.expiresAt().isAfter(clock.instant())).findFirst().orElseThrow(()->new IllegalStateException("invalid invite"));Map<Long,String> members=new LinkedHashMap<>(c.members());members.putIfAbsent(player,"MEMBER");List<InviteState> invites=c.invites().stream().map(i->i==found?new InviteState(i.token(),i.playerId(),i.expiresAt(),true):i).toList();return copy(c,c.status(),Map.copyOf(members),c.templates(),c.tables(),invites,c.records(),c.ledger());});}
+    public record RoleWrite(State state, boolean changed) {}
+    public State setRole(String key,long id,long actor,long player,String role) {
+        return setRoleWithChange(key,id,actor,player,role).state();
+    }
+    public RoleWrite setRoleWithChange(String key,long id,long actor,long player,String role) {
+        // The transaction skips the mutation on an idempotent replay.
+        boolean[] changed = {false};
+        State state = transaction(key,id,c->{
+            requireOwner(c,actor);
+            if(player==actor||"OWNER".equals(role)||(!"ADMIN".equals(role)&&!"MEMBER".equals(role))||!c.members().containsKey(player))
+                throw new IllegalArgumentException("invalid role");
+            Map<Long,String> members=new LinkedHashMap<>(c.members());
+            changed[0] = !Objects.equals(members.put(player,role),role);
+            return copy(c,c.status(),Map.copyOf(members),c.templates(),c.tables(),c.invites(),c.records(),c.ledger());
+        });
+        return new RoleWrite(state,changed[0]);
+    }
+    public State kick(String key,long id,long actor,long player){return updateMembership(key,id,ClubMemberLifecycle.Kind.REMOVED,player,actor,c->{requireManager(c,actor);String role=c.members().get(player);if("OWNER".equals(role)||("ADMIN".equals(role)&&!"OWNER".equals(c.members().get(actor))))throw new SecurityException("insufficient role");if(c.tables().stream().anyMatch(t->t.status().equals("PLAYING")))throw new IllegalStateException("active game");Map<Long,String> m=new LinkedHashMap<>(c.members());m.remove(player);return copy(c,c.status(),Map.copyOf(m),c.templates(),c.tables(),c.invites(),c.records(),c.ledger());});}
+    public State kickAfterRoomAuthority(String key,long id,long actor,long player){return updateMembership(key,id,ClubMemberLifecycle.Kind.REMOVED,player,actor,c->{requireManager(c,actor);String role=c.members().get(player);if(role==null) return c;if("OWNER".equals(role)||("ADMIN".equals(role)&&!"OWNER".equals(c.members().get(actor))))throw new SecurityException("insufficient role");Map<Long,String> m=new LinkedHashMap<>(c.members());m.remove(player);return copy(c,c.status(),Map.copyOf(m),c.templates(),c.tables(),c.invites(),c.records(),c.ledger());});}
     public State transition(String key,long id,long actor,String roomId,String next){return transaction(key,id,c->{requireManager(c,actor);List<TableState> tables=new ArrayList<>(c.tables());int at=-1;for(int i=0;i<tables.size();i++)if(tables.get(i).id().equals(roomId)){at=i;break;}if(at<0)throw new IllegalStateException("room missing");TableState old=tables.get(at);boolean valid=(old.status().equals("OPEN")&&(next.equals("PLAYING")||next.equals("DISSOLVED")))||(old.status().equals("PLAYING")&&(next.equals("FINISHED")||next.equals("DISSOLVED")));if(!valid)throw new IllegalStateException("invalid room transition");tables.set(at,new TableState(old.id(),old.templateId(),old.displayName(),next,old.createdAt()));return copy(c,c.status(),c.members(),c.templates(),List.copyOf(tables),c.invites(),c.records(),c.ledger());});}
-    public State finishMatch(String key,long id,long actor,String roomId,Map<Long,Integer> scores){return transaction(key,id,c->{requireManager(c,actor);if(scores==null||scores.isEmpty()||!c.members().keySet().containsAll(scores.keySet())||scores.values().stream().mapToInt(Integer::intValue).sum()!=0)throw new IllegalArgumentException("scores must balance");List<TableState> tables=new ArrayList<>(c.tables());int at=-1;for(int i=0;i<tables.size();i++)if(tables.get(i).id().equals(roomId)){at=i;break;}if(at<0||!tables.get(at).status().equals("PLAYING"))throw new IllegalStateException("room not playing");TableState old=tables.get(at);tables.set(at,new TableState(old.id(),old.templateId(),old.displayName(),"FINISHED",old.createdAt()));List<MatchState> records=new ArrayList<>(c.records());records.add(new MatchState(roomId,Map.copyOf(scores),clock.instant()));return copy(c,c.status(),c.members(),c.templates(),List.copyOf(tables),c.invites(),List.copyOf(records),c.ledger());});}
+    public State finishMatch(String key,long id,long actor,String roomId,Map<Long,Integer> scores){return transaction(key,id,c->{requireManager(c,actor);if(scores==null||scores.isEmpty()||!c.members().keySet().containsAll(scores.keySet())||scores.values().stream().mapToLong(Integer::longValue).sum()!=0)throw new IllegalArgumentException("scores must balance");List<TableState> tables=new ArrayList<>(c.tables());int at=-1;for(int i=0;i<tables.size();i++)if(tables.get(i).id().equals(roomId)){at=i;break;}if(at<0||!tables.get(at).status().equals("PLAYING"))throw new IllegalStateException("room not playing");TableState old=tables.get(at);tables.set(at,new TableState(old.id(),old.templateId(),old.displayName(),"FINISHED",old.createdAt()));List<MatchState> records=new ArrayList<>(c.records());Map<Long,Long> widened=new LinkedHashMap<>();scores.forEach((player,score)->widened.put(player,score.longValue()));records.add(new MatchState(roomId,Map.copyOf(widened),clock.instant()));return copy(c,c.status(),c.members(),c.templates(),List.copyOf(tables),c.invites(),List.copyOf(records),c.ledger());});}
     public State postLedger(String key,long id,long actor,long player,BigDecimal amount,String reason){return transaction(key,id,c->{requireManager(c,actor);if(!c.members().containsKey(player)||amount==null||amount.signum()==0)throw new IllegalArgumentException("invalid ledger");List<LedgerState> ledger=new ArrayList<>(c.ledger());ledger.add(new LedgerState(key,player,amount,required(reason),clock.instant()));return copy(c,c.status(),c.members(),c.templates(),c.tables(),c.invites(),c.records(),List.copyOf(ledger));});}
     public State get(long id){try(Connection c=source.getConnection()){State state=load(c,id,false);if(state==null)throw new IllegalStateException("club unavailable");return state;}catch(SQLException e){throw new IllegalStateException("club read failed",e);}}
     public State update(String key,long id,StateEditor editor){return transaction(key,id,c->{active(c);State next=Objects.requireNonNull(editor.apply(c),"club state editor returned null");if(next.id()!=c.id())throw new IllegalArgumentException("club identity cannot change");return next;});}
+    State updateMembership(String key,long id,ClubMemberLifecycle.Kind kind,long target,long operator,StateEditor editor){
+        return update(key,id,current->ClubMemberLifecycle.record(current,editor.apply(current),kind,target,operator,clock.instant()));
+    }
     public List<State> list(){try(Connection c=source.getConnection();PreparedStatement q=c.prepareStatement("SELECT state_json FROM aoo_club_state ORDER BY updated_at DESC,club_id DESC")){List<State> out=new ArrayList<>();try(ResultSet rows=q.executeQuery()){while(rows.next())out.add(json.readValue(rows.getString(1),State.class));}return List.copyOf(out);}catch(Exception e){throw new IllegalStateException("club list failed",e);}}
 
     private State transaction(String key,long clubId,Mutation mutation){return transactionWithConnection(key,clubId,(connection,state)->mutation.apply(state));}

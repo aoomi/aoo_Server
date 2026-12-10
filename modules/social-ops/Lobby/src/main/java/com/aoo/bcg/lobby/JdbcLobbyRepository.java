@@ -144,6 +144,34 @@ public class JdbcLobbyRepository {
         try(Connection c=dataSource.getConnection();PreparedStatement s=c.prepareStatement(sql)){s.setLong(1,gameId);s.setString(2,region);s.setString(3,playVersion);try(ResultSet r=s.executeQuery()){if(!r.next())throw HallError.notFound("active game configuration not found");requireCompatible(clientVersion,r.getString("compatibility_floor"));RuntimeMetadataProjection.Entry bound=requireCanonicalProjectionRow(projection,gameId,r.getString("game_code"),r.getString("family_code"),playVersion,r.getString("classification_region_code"),r.getLong("release_id"),r.getLong("index_generation"),r.getString("source_hash"),r.getString("snapshot_schema_version"),r.getString("card_codec_version"),r.getString("event_interpreter_version"),r.getString("protocol_version"));Map<String,Object> ui=settlementUi(r.getString("family_code"),document(r.getString("ui_schema")));if(!bound.sourceHash().equals(String.valueOf(ui.get("roomRuleSourceHash"))))throw new HallError(503,"HALL_RUNTIME_METADATA_PROJECTION_CONFLICT","published configuration source hash is not canonical");Map<String,Object> out=row(r,"release_id","index_generation","bundle_hash","cache_epoch");out.put("gameId",gameId);out.put("classificationRegionCode",region);out.put("playVersion",playVersion);out.put("components",document(r.getString("component_chain")));out.put("rules",document(r.getString("rule_validator")));out.put("ui",ui);out.putAll(bound.fields());out.putAll(projection.manifestEnvelope());return out;}}catch(SQLException e){throw storage(e);}
     }
     public Map<String,Object> currentRuleRevision(long gameId,String playVersion,String clientVersion){Map<String,Object> configuration=configuration(gameId,playVersion,clientVersion);Object rawUi=configuration.get("ui");String sourceHash=rawUi instanceof Map<?,?> ui?String.valueOf(ui.get("roomRuleSourceHash")):"";if(sourceHash.isBlank())throw new HallError(503,"HALL_RULE_SCHEMA_UNAVAILABLE","published rule source hash is unavailable");return Map.of("classificationRegionCode",configuration.get("classificationRegionCode"),"releaseId",configuration.get("releaseId"),"indexGeneration",configuration.get("indexGeneration"),"sourceHash",sourceHash);}
+    /** Read-only reuse for an already seated player clicking the same template again. */
+    public OptionalLong joinedClubTemplateRoom(long account,long clubId,String templateCode,long gameId,String playVersion){
+        String sql="SELECT r.room_id,r.state,a.lifecycle_state,s.state_payload FROM aoo_hall_room_member m "
+                +"JOIN aoo_hall_room r ON r.room_id=m.room_id "
+                +"JOIN aoo_room_authority_route a ON a.room_id=r.room_id "
+                +"LEFT JOIN aoo_room_snapshot s ON s.room_id=r.room_id "
+                +"WHERE m.account_id=? AND m.status='JOINED' AND r.scope_type='CLUB' "
+                +"AND r.club_id=? AND r.club_template_code=? AND r.game_id=? AND r.play_version=? "
+                +"AND r.state IN ('OPEN','PLAYING') ORDER BY r.updated_at DESC,r.room_id DESC LIMIT 2";
+        try(Connection c=dataSource.getConnection();PreparedStatement q=c.prepareStatement(sql)){
+            q.setLong(1,account);q.setLong(2,clubId);q.setString(3,templateCode);
+            q.setLong(4,gameId);q.setString(5,playVersion);
+            long found=0;
+            try(ResultSet r=q.executeQuery()){
+                while(r.next()){
+                    Map<String,Object> snapshot=new LinkedHashMap<>();
+                    String raw=r.getString("state_payload");
+                    if(raw!=null&&document(raw) instanceof Map<?,?> value)
+                        value.forEach((key,item)->snapshot.put(String.valueOf(key),item));
+                    if(!LobbyActiveRoomRecoveryPolicy.isRecoverable(r.getString("state"),r.getString("lifecycle_state"),snapshot))continue;
+                    if(found>0)throw HallError.conflict("HALL_ALREADY_IN_ANOTHER_ROOM","你已有多个活动座位，请先返回原房间");
+                    found=r.getLong("room_id");
+                }
+            }
+            return found>0?OptionalLong.of(found):OptionalLong.empty();
+        }catch(SQLException failure){throw storage(failure);}
+    }
+
 public Map<String,Object> activeRoom(long account){return activeRoom(account,null);}
 private static final int ACTIVE_ROOM_SCAN_LIMIT=256;
 /** Temporary local-only diagnostic. The caller owns the enablement and redacted output. */

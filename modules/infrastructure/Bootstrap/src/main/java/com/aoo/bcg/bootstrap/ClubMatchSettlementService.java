@@ -88,8 +88,8 @@ final class ClubMatchSettlementService {
         distributePool(state, extras, ledger, businessKey, scores.keySet().stream().toList(), feeResult.roomFee());
         creditOwner(state, extras, ledger, businessKey, feeResult.guarantee(), "ENTRY_FEE_GUARANTEE");
         List<JdbcClubService.MatchState> records = new ArrayList<>(state.records());
-        Map<Long,Integer> integerScores = new LinkedHashMap<>();
-        scores.forEach((player, score) -> integerScores.put(player, score.intValueExact()));
+        Map<Long,Long> integerScores = new LinkedHashMap<>();
+        scores.forEach((player, score) -> integerScores.put(player, score.longValueExact()));
         records.add(new JdbcClubService.MatchState(String.valueOf(metadata.roomId()), Map.copyOf(integerScores), clock.instant()));
         Map<String,Object> settings = new LinkedHashMap<>(state.settings());
         settings.put("matchFee." + metadata.roomId(), Map.copyOf(fees));

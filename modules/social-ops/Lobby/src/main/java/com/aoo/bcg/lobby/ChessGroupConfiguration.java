@@ -1,6 +1,7 @@
 package com.aoo.bcg.lobby;
 
 import com.aoo.bcg.hall.http.HallError;
+import com.aoo.bcg.gamespi.ChengduMahjongBaseScore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.w3c.dom.Element;
 import java.nio.file.*;
@@ -54,31 +55,57 @@ final class ChessGroupConfiguration {
         catalog.put("releaseId",Long.parseLong(required(game,"releaseId")));catalog.put("indexGeneration",Long.parseLong(required(game,"indexGeneration")));catalog.put("configurationSource","NEWSERVER_XML");
         Map<String,Object> schema=new LinkedHashMap<>();schema.putAll(catalog);schema.put("sourceHash",hash);schema.put("fields",fields);schema.put("roomMeasureKind","ROUND_COUNT");
         Map<String,Object> ui=new LinkedHashMap<>();ui.put("fields",fields.stream().filter(f->Boolean.TRUE.equals(f.get("visible"))).toList());ui.put("configurationSource","NEWSERVER_XML");ui.put("roomRuleSourceHash",hash);ui.put("roomCardCosts",costs);ui.put("roomCardKeyFormula","players*100+rounds");ui.put("xmlGroupFormat",FORMAT);
+        if(id==ChengduMahjongBaseScore.GAME_ID
+                && greatestOptionParameter(fields,8)<=ChengduMahjongBaseScore.MAX_ROUNDS
+                && greatestOptionParameter(fields,10)<=ChengduMahjongBaseScore.MAX_PLAYERS){
+            // Advertise the separate room input without changing signed XML option content.
+            int defaultBase=fields.stream().filter(f->((Number)f.get("defaultIndex")).intValue()>=0)
+                    .map(f->map(((List<?>)f.get("options")).get(((Number)f.get("defaultIndex")).intValue())))
+                    .filter(option->Objects.equals(option.get("runtimeType"),28))
+                    .mapToInt(option->((Number)((List<?>)option.get("parameters")).getFirst()).intValue())
+                    .findFirst().orElseThrow(()->invalid("missing Chengdu base-score default"));
+            ui.put(ChengduMahjongBaseScore.UI_KEY,ChengduMahjongBaseScore.input(defaultBase));
+        }
         for(String key:List.of("bundle","scene","smallSettleTemplate","bigSettleTemplate"))ui.put(key,required(game,key));
         Map<String,Object> config=new LinkedHashMap<>(catalog);config.put("xmlGroupData",data);config.put("referenceMode",ChengduReferenceConfiguration.SOURCE);config.put("rules",schema);config.put("ui",ui);config.put("sourceHash",hash);config.put("cacheEpoch",catalog.get("indexGeneration"));config.put("components",json.readValue(required(game,"componentsJson"),Object.class));config.put("bundleHash",required(game,"bundleHash"));
         for(String key:List.of("snapshotSchemaVersion","cardCodecVersion","eventInterpreterVersion","protocolVersion"))config.put(key,required(game,key));
         return new XmlGameConfigurationRepository.Game(freeze(catalog),freeze(config),Map.of(),required(game,"endpoint"),required(game,"compatibilityFloor"),hash);
     }
     @SuppressWarnings("unchecked") static Map<String,Object> normalize(XmlGameConfigurationRepository.Game game,Map<String,Object> submitted){
-        if(submitted.containsKey("baseScore"))throw HallError.bad("HALL_RULE_UNKNOWN_FIELD","XML group rooms derive base score from XML");
-        var selected=LobbyRoomRuleSchemaValidator.validate(game.configuration().get("rules"),submitted,game.id(),game.playVersion());
+        if(submitted.containsKey("baseScore"))throw HallError.bad("HALL_RULE_UNKNOWN_FIELD","baseScore is an authoritative runtime value");
+        Map<String,Object> xmlChoices=new LinkedHashMap<>(submitted);
+        Integer customBase=null;
+        if(game.id()==ChengduMahjongBaseScore.GAME_ID
+                &&map(game.configuration().get("ui")).containsKey(ChengduMahjongBaseScore.UI_KEY)
+                &&xmlChoices.containsKey(ChengduMahjongBaseScore.REQUEST_KEY)){
+            try {customBase=ChengduMahjongBaseScore.minorUnits(xmlChoices.remove(ChengduMahjongBaseScore.REQUEST_KEY));}
+            catch(IllegalArgumentException invalid){throw HallError.bad("HALL_RULE_VALUE_INVALID",invalid.getMessage());}
+        }
+        var selected=LobbyRoomRuleSchemaValidator.validate(game.configuration().get("rules"),xmlChoices,game.id(),game.playVersion());
         var data=map(game.configuration().get("xmlGroupData"));var book=map(data.get("definitions"));Map<String,Object> types=new TreeMap<>();List<Integer> ids=new ArrayList<>();List<String> summary=new ArrayList<>();
         for(var group:(List<Map<String,Object>>)data.get("groups")){
             var candidates=(List<Integer>)group.get("ruleIds");Object raw=selected.get(String.valueOf(group.get("key")));
             for(Object index:raw instanceof Collection<?> c?c:List.of(raw)){
                 int n=((Number)index).intValue(),id=candidates.get(n);var row=map(book.get(Integer.toString(id)));String type=String.valueOf(row.get("type"));
                 Object previous=types.putIfAbsent(type,row);if(previous!=null&&!previous.equals(row))throw HallError.bad("HALL_RULE_VALUE_INVALID","同一规则类型不能同时选择不同选项："+row.get("memo"));
-                ids.add(id);if(Boolean.TRUE.equals(group.get("visible")))summary.add(String.valueOf(row.get("memo")));
+                ids.add(id);if(Boolean.TRUE.equals(group.get("visible")))
+                    summary.add(customBase!=null&&"28".equals(type)?"底分："+ChengduMahjongBaseScore.display(customBase):String.valueOf(row.get("memo")));
             }
         }
         int players=parameter(types,"10",0),rounds=parameter(types,"8",0),base=parameter(types,"28",0);
         String key=Integer.toString(Math.addExact(Math.multiplyExact(players,100),rounds));Object cost=map(data.get("roomCardCosts")).get(key);
         if(cost==null)throw HallError.bad("HALL_ROOM_CARD_PRICE_MISSING","房卡表未配置人数和局数组合："+key);
-        Map<String,Object> result=new LinkedHashMap<>();result.put("chengduReferenceRules",Map.of("source",ChengduReferenceConfiguration.SOURCE,"gameId",game.id(),"ruleIds",ids,"valuesByType",types,"definitions",book));result.put("referenceRuleSummary",summary);result.put("scoreScale",100);result.put("baseScore",Math.multiplyExact(base,100));
+        Map<String,Object> result=new LinkedHashMap<>();result.put("chengduReferenceRules",Map.of("source",ChengduReferenceConfiguration.SOURCE,"gameId",game.id(),"ruleIds",ids,"valuesByType",types,"definitions",book));result.put("referenceRuleSummary",summary);result.put("scoreScale",100);result.put("baseScore",customBase!=null?customBase:Math.multiplyExact(base,100));
         result.put(game.id()==2001?"playerCount":"playerNum",players);result.put(game.id()==2001?"roundCount":"setCount",rounds);
         result.put("autoReady",parameter(types,"54",0)==1);result.put("offlineDissolveSeconds",parameter(types,"51",0));result.put("hostingMissThreshold",types.containsKey("71")?parameter(types,"71",0):-1);
         result.put("textChatEnabled",!types.containsKey("63"));result.put("interactionEnabled",!types.containsKey("75"));result.put("gpsAdmissionRequired",types.containsKey("61"));result.put("uniqueIpRequired",types.containsKey("62"));result.put("gpsMinimumDistanceMeters",300);
         result.put("payerMode","OWNER");result.put("xmlRoomCardKey",Integer.parseInt(key));result.put("xmlRoomCardCost",cost);return freeze(result);
+    }
+    private static int greatestOptionParameter(List<Map<String,Object>> fields,int runtimeType){
+        return fields.stream().flatMap(f->((List<?>)f.get("options")).stream()).map(ChessGroupConfiguration::map)
+                .filter(option->Objects.equals(option.get("runtimeType"),runtimeType))
+                .mapToInt(option->((Number)((List<?>)option.get("parameters")).getFirst()).intValue())
+                .max().orElseThrow(()->invalid("missing runtime type "+runtimeType));
     }
     private static int parameter(Map<String,Object> types,String type,int index){var array=(List<?>)map(types.get(type)).get("array");if(array==null||index>=array.size())throw invalid("missing runtime type "+type);return ((Number)array.get(index)).intValue();}
     @SuppressWarnings("unchecked") private static Map<String,Object> map(Object x){return x instanceof Map<?,?> m?(Map<String,Object>)m:Map.of();}

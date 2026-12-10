@@ -2,16 +2,19 @@ package com.aoo.bcg.club;
 
 import com.aoo.bcg.billing.JdbcBillingService;
 import com.aoo.bcg.common.id.DistributedIdGenerator;
+import com.aoo.bcg.gamespi.ChengduMahjongBaseScore;
 import com.aoo.bcg.gamespi.GameIdentityPolicy;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import javax.sql.DataSource;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.sql.*;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.*;
+import java.util.function.Consumer;
 
 /** Bridges historical club actions onto the authoritative JDBC club aggregate. */
 public final class ClubDispatchService {
@@ -55,7 +58,16 @@ public final class ClubDispatchService {
         this.createPolicy = policy;
     }
 
+    public enum ClubRoleKind { ADMINISTRATOR, CAPTAIN }
+    public record ClubRoleChange(long clubId, long accountId, ClubRoleKind kind) {}
+
     public Object dispatch(long actor, String requestId, String action, Map<String, Object> packet) {
+        return dispatch(actor, requestId, action, packet, ignored -> {});
+    }
+
+    public Object dispatch(long actor, String requestId, String action, Map<String, Object> packet,
+            Consumer<ClubRoleChange> roleChanges) {
+        Objects.requireNonNull(roleChanges);
         String canonical = action == null ? "" : action.replaceFirst("^Club\\.", "club.");
         Map<String, Object> payload = packet == null ? Map.of() : packet;
         return switch (canonical) {
@@ -72,7 +84,8 @@ public final class ClubDispatchService {
             case "club.CClubChangeShowOnlinePlayerNum" -> changeSetting(actor, requestId, payload, "showOnlinePlayerNum", number(payload, "showOnlinePlayerNum", 1));
             case "club.CClubChangePlayerStatus" -> changePlayerStatus(actor, requestId, payload);
             case "club.CClubKickOutNeedConfirm" -> kickGate(actor, payload);
-            case "club.CClubSetMinister" -> setMinister(actor, requestId, payload);
+            case "club.CClubSetMinister" -> setMinister(actor, requestId, payload, roleChanges);
+            case "club.CClubSubordinateLevelAppoint" -> persistPromotionWrite(actor, requestId, canonical, payload, roleChanges);
             case "club.CClubSetPromotionMinister" -> setPromotionManager(actor, requestId, payload);
             case "club.CClubChangePlayerRemarkName" -> changeRemark(actor, requestId, payload);
             case "club.CClubGetUplevelPromotion" -> getPromotionParent(actor, payload);
@@ -107,6 +120,7 @@ public final class ClubDispatchService {
                     "club.CClubSubordinateLevelSportsPointUpdate", "union.CUnionClubCentUpdate" -> clubCentUpdate(actor, requestId, payload);
             case "club.CClubGetCaseSprotsChange" -> caseClubCentChange(actor, requestId, payload);
             case "club.CClubDynamic" -> dynamicRows(actor, payload);
+            case "club.CClubMemberLifecycleMessages" -> memberLifecycleMessages(actor, payload);
             case "club.CClubSportsPointDynamicByPid", "club.CClubSportsPointMemberDynamicByPid",
                     "union.CUnionSportsPointMemberDynamicByPid" -> clubCentDynamic(actor, payload);
             case "club.CClubCentDynamicByPid", "club.CClubCentMemberDynamicByPid",
@@ -190,7 +204,13 @@ public final class ClubDispatchService {
     }
 
     private Object persistPromotionWrite(long actor, String requestId, String action, Map<String, Object> payload) {
+        return persistPromotionWrite(actor, requestId, action, payload, ignored -> {});
+    }
+
+    private Object persistPromotionWrite(long actor, String requestId, String action, Map<String, Object> payload,
+            Consumer<ClubRoleChange> roleChanges) {
         long clubId = clubId(payload);
+        ClubRoleChange[] committedChange = {null};
         JdbcClubService.State state = clubs.update(key(requestId, action), clubId, current -> {
             boolean directPromotionInvite = action.endsWith("CClubPromotionPidAdd");
             boolean directLevelPromotion = action.endsWith("CClubPromotionLevelPidAdd");
@@ -255,13 +275,29 @@ public final class ClubDispatchService {
                 extras.put(pid, new JdbcClubService.MemberExtraState(old.remarkName(), promotion, up,
                         decimal(old.clubCent()), decimal(old.caseClubCent()), decimal(old.warningPoint()),
                         eliminatePoint));
+                if ("club.CClubSubordinateLevelAppoint".equals(action) && old.promotionManager() != promotion) {
+                    committedChange[0] = new ClubRoleChange(current.id(), pid, ClubRoleKind.CAPTAIN);
+                }
             }
-            return JdbcClubService.copy(current, current.name(), current.status(), Map.copyOf(members),
+            JdbcClubService.State next = JdbcClubService.copy(current, current.name(), current.status(), Map.copyOf(members),
                     current.templates(), current.tables(), current.invites(), current.records(),
                     current.ledger(), settings, current.applications(), extras, current.groupings(),
                     current.roomBans(), current.viewedRooms());
+            return (directPromotionInvite || directLevelPromotion) && pid > 0
+                    ? ClubMemberLifecycle.record(current, next, ClubMemberLifecycle.Kind.JOIN_INVITED, pid, actor, clock.instant())
+                    : next;
         });
+        if (committedChange[0] != null) notifyClubRoleChange(roleChanges, committedChange[0]);
         return Map.of("saved", true, "clubId", state.id());
+    }
+
+    private static void notifyClubRoleChange(Consumer<ClubRoleChange> listener, ClubRoleChange change) {
+        try {
+            listener.accept(change);
+        } catch (RuntimeException failure) {
+            // A best-effort UI wake-up cannot invalidate an already committed write.
+            LOG.log(System.Logger.Level.WARNING, "club role invalidation delivery failed", failure);
+        }
     }
 
     private static List<Integer> promotionColumnsForWrite(Object value, Set<Integer> allowed, String field) {
@@ -370,8 +406,8 @@ public final class ClubDispatchService {
         row.put("number", state.members().keySet().stream().filter(member -> extra(state, member).upPlayerId() == pid).count());
         row.put("setCount", state.records().stream().filter(record -> record.scores().containsKey(pid)).count());
         row.put("winner", state.records().stream().filter(record -> {
-            int score = record.scores().getOrDefault(pid, 0);
-            int roomMax = record.scores().values().stream().mapToInt(Integer::intValue).max().orElse(0);
+            long score = record.scores().getOrDefault(pid, 0L);
+            long roomMax = record.scores().values().stream().mapToLong(Long::longValue).max().orElse(0L);
             // A room may have several positive players; only the room-high score is a big winner.
             // Equal positive maxima are co-winners, matching the settled score record's only
             // authoritative information instead of inventing a tie-break rule.
@@ -578,7 +614,7 @@ public final class ClubDispatchService {
         int type = (int) number(payload, "type", 0);
         String applicationType = switch (type) { case 0 -> "JOIN"; case 1 -> "EXIT"; case 2 -> "QUIT"; case 3 -> "REMATCH"; default -> throw new IllegalArgumentException("unsupported examine type"); };
         long pid = number(payload, "opPid", 0); boolean approved = number(payload, "operate", 1) == 0;
-        JdbcClubService.State state = clubs.update(key(requestId, "union.CUnionMemberExamineOperate"), clubId(payload), current -> {
+        JdbcClubService.StateEditor edit = current -> {
             requireManager(current, actor);
             boolean found = current.applications().stream().anyMatch(app -> app.playerId() == pid && applicationType.equals(app.type()) && "PENDING".equals(app.status()));
             if (!found) throw new IllegalArgumentException("pending union application missing");
@@ -601,7 +637,16 @@ public final class ClubDispatchService {
             return JdbcClubService.copy(current, current.name(), current.status(), Map.copyOf(members), current.templates(), current.tables(),
                     current.invites(), current.records(), current.ledger(), current.settings(), applications,
                     Map.copyOf(extras), current.groupings(), current.roomBans(), current.viewedRooms());
-        });
+        };
+        ClubMemberLifecycle.Kind kind = !approved ? null : switch (applicationType) {
+            case "JOIN" -> ClubMemberLifecycle.Kind.JOIN_APPROVED;
+            case "EXIT", "QUIT" -> ClubMemberLifecycle.Kind.EXIT_APPROVED;
+            default -> null;
+        };
+        String actionKey = key(requestId, "union.CUnionMemberExamineOperate");
+        long clubId = clubId(payload);
+        JdbcClubService.State state = kind == null ? clubs.update(actionKey, clubId, edit)
+                : clubs.updateMembership(actionKey, clubId, kind, pid, actor, edit);
         return Map.of("saved", true, "clubId", state.id(), "pid", pid, "approved", approved);
     }
 
@@ -743,7 +788,8 @@ public final class ClubDispatchService {
         JdbcClubService.State target = clubs.list().stream().filter(state -> state.id() == clubSign && "ACTIVE".equals(state.status())).findFirst().orElse(null);
         if (target == null) return Map.of("joinStatus", 1);
         if (target.members().containsKey(actor)) return Map.of("joinStatus", 32, "club", clubSummary(target, actor));
-        JdbcClubService.State changed = clubs.update(key(requestId, "club.CClubJoin"), target.id(), current -> {
+        JdbcClubService.State changed = clubs.updateMembership(key(requestId, "club.CClubJoin"), target.id(),
+                ClubMemberLifecycle.Kind.JOIN_SELF, actor, actor, current -> {
             if (current.members().containsKey(actor)) return current;
             Map<Long, String> members = new LinkedHashMap<>(current.members());
             members.put(actor, "MEMBER");
@@ -890,7 +936,8 @@ public final class ClubDispatchService {
         if (pid <= 0) throw new IllegalArgumentException("pid is required");
         if (status == 8) return clubDetail(clubs.kick(key(requestId, "club.CClubChangePlayerStatus.kick"), clubId, actor, pid), actor);
         if (status != 0x40) throw new IllegalArgumentException("unsupported member status action");
-        JdbcClubService.State state = clubs.update(key(requestId, "club.CClubChangePlayerStatus." + status), clubId, current -> {
+        JdbcClubService.State state = clubs.updateMembership(key(requestId, "club.CClubChangePlayerStatus." + status), clubId,
+                ClubMemberLifecycle.Kind.EXIT_SELF, pid, actor, current -> {
             requireMember(current, actor);
             if ("OWNER".equals(current.members().get(pid))) throw new SecurityException("owner cannot leave through member status");
             Map<Long, String> members = new LinkedHashMap<>(current.members());
@@ -910,12 +957,17 @@ public final class ClubDispatchService {
         return Map.of("type", hasPoint ? 1 : 0, "clubCent", decimal(extra.clubCent()), "caseClubCent", decimal(extra.caseClubCent()));
     }
 
-    private Map<String, Object> setMinister(long actor, String requestId, Map<String, Object> payload) {
+    private Map<String, Object> setMinister(long actor, String requestId, Map<String, Object> payload,
+            Consumer<ClubRoleChange> roleChanges) {
         int minister = (int) number(payload, "minister", 0);
         if (minister != 0 && minister != 1) throw new IllegalArgumentException("unsupported club administrator role");
         String role = minister == 1 ? "ADMIN" : "MEMBER";
-        JdbcClubService.State state = clubs.setRole(key(requestId, "club.CClubSetMinister"), clubId(payload), actor, number(payload, "pid", 0), role);
-        return clubDetail(state, actor);
+        long targetAccountId = number(payload, "pid", 0);
+        var write = clubs.setRoleWithChange(key(requestId, "club.CClubSetMinister"), clubId(payload), actor, targetAccountId, role);
+        if (write.changed()) {
+            notifyClubRoleChange(roleChanges, new ClubRoleChange(write.state().id(), targetAccountId, ClubRoleKind.ADMINISTRATOR));
+        }
+        return clubDetail(write.state(), actor);
     }
 
     private Map<String, Object> setPromotionManager(long actor, String requestId, Map<String, Object> payload) {
@@ -992,7 +1044,7 @@ public final class ClubDispatchService {
                 int templateIndex = (int) number(room, "tagId",
                         number(room, "configId", number(room, "gameIndex", 0)));
                 return templateIds.contains(templateCode) || templateIndexes.contains(templateIndex);
-            }).toList();
+            }).map(room -> projectHallDeskColor(room, templates)).toList();
         }
         List<JdbcClubService.TemplateState> templates = unionTemplates(state);
         Set<String> templateIds = new HashSet<>(templates.stream().map(JdbcClubService.TemplateState::id).toList());
@@ -1005,7 +1057,23 @@ public final class ClubDispatchService {
             String templateCode = text(room, "templateCode", text(room, "clubTemplateCode", ""));
             int templateIndex = (int) number(room, "tagId", number(room, "configId", number(room, "gameIndex", 0)));
             return templateIds.contains(templateCode) || templateIndexes.contains(templateIndex);
-        }).toList());
+        }).map(room -> projectHallDeskColor(room, templates)).toList());
+    }
+
+    private Map<String, Object> projectHallDeskColor(Map<String, Object> room, List<JdbcClubService.TemplateState> templates) {
+        String templateCode = text(room, "templateCode", text(room, "clubTemplateCode", ""));
+        if (!templateCode.isBlank()) {
+            templates.stream().filter(template -> template.id().equals(templateCode)).findFirst()
+                    .ifPresent(template -> putTemplateDeskColor(room, template));
+        }
+        return room;
+    }
+
+    private void putTemplateDeskColor(Map<String, Object> row, JdbcClubService.TemplateState template) {
+        // Club presentation metadata belongs to the persisted template, not the
+        // instantiated room's gameplay configuration or another same-game desk.
+        int deskColor = ruleNumber(template.rules(), "deskColor", -1);
+        if (deskColor >= 0 && deskColor <= 3) row.put("deskColor", deskColor);
     }
 
     private List<Map<String, Object>> limitUnionRooms(JdbcClubService.State state, List<Map<String, Object>> rooms) {
@@ -1190,7 +1258,14 @@ public final class ClubDispatchService {
             row.put("name", template.name());
             row.put("roomName", template.name());
             row.put("rules", template.rules());
-            try { row.put("bRoomConfigure", json.readValue(template.rules(), Map.class)); }
+            putTemplateDeskColor(row, template);
+            try {
+                Map<?,?> config=json.readValue(template.rules(),Map.class);
+                row.put("bRoomConfigure",config);
+                if (gameNumber(gameCode)==ChengduMahjongBaseScore.GAME_ID
+                        && config.get(ChengduMahjongBaseScore.REQUEST_KEY) instanceof Number display)
+                    row.put("baseScore",display);
+            }
             catch (Exception ignored) { row.put("bRoomConfigure", Map.of()); }
             row.put("setCount", ruleNumber(template.rules(), "setCount",
                     ruleNumber(template.rules(), "roundCount", 0)));
@@ -1227,19 +1302,31 @@ public final class ClubDispatchService {
         JdbcClubService.State state = requireMember(clubId(payload), actor);
         List<Map<String, Object>> rows = clubTemplates(state).stream()
                 .map(template -> managedRoom(state, template)).toList();
-        long playing = roomList(actor, payload).stream().filter(row -> "PLAYING".equals(row.get("state"))).count();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("clubId", state.id());
         out.put("clubCreateGameSets", rows);
-        out.put("waitRoomCount", Math.max(0, roomList(actor, payload).size() - playing));
-        out.put("playingRoomCount", playing);
+        try {
+            List<Map<String, Object>> activeRooms = roomList(actor, Map.of("clubId", state.id()));
+            long playing = activeRooms.stream().filter(row -> "PLAYING".equals(row.get("state"))).count();
+            out.put("waitRoomCount", Math.max(0, activeRooms.size() - playing));
+            out.put("playingRoomCount", playing);
+        } catch (IllegalStateException failure) {
+            // Status writes have already committed when this projection is used
+            // to acknowledge a mutation. A Hall read must not turn that success
+            // into an error or blank the independent list of templates.
+            if (!"club room projection query failed".equals(failure.getMessage())) throw failure;
+        }
         return out;
     }
 
     private Map<String, Object> saveRoomConfig(long actor, String requestId, Map<String, Object> payload) {
         long clubId = clubId(payload);
         int gameIndex = (int) number(payload, "gameIndex", 0);
-        String templateId = text(payload, "templateCode", gameIndex > 0 ? "template-" + gameIndex : UUID.randomUUID().toString());
+        JdbcClubService.State current = requireMember(clubId, actor);
+        requireManager(current, actor);
+        String templateId = gameIndex > 0
+                ? clubTemplateByIndex(current, gameIndex).id()
+                : text(payload, "templateCode", UUID.randomUUID().toString());
         String name = text(payload, "roomName", text(payload, "name", "玩法配置" + (gameIndex > 0 ? gameIndex : "")));
         String game = text(payload, "gameCode",
                 text(payload, "gameType", text(payload, "gameId", "0")));
@@ -1372,18 +1459,17 @@ public final class ClubDispatchService {
 
     private Map<String, Object> changeRoomConfig(long actor, String requestId, Map<String, Object> payload) {
         int gameIndex = (int) number(payload, "gameIndex", 0);
-        int status = (int) number(payload, "status", 0);
+        int status = (int) number(payload, "status", -1);
+        if (gameIndex <= 0 || status < 0 || status > 2) throw new IllegalArgumentException("invalid club room configuration update");
         JdbcClubService.State state = clubs.update(key(requestId, "club.CClubCreateGameSetChangge"), clubId(payload), current -> {
             requireManager(current, actor);
-            JdbcClubService.TemplateState target = clubTemplates(current).stream()
-                    .filter(template -> template.index() == gameIndex).findFirst()
-                    .orElseThrow(() -> new IllegalStateException("club room configuration not found"));
+            JdbcClubService.TemplateState target = clubTemplateByIndex(current, gameIndex);
             if (status == 2 && current.tables().stream().anyMatch(table -> table.templateId().equals(target.id())
                     && "PLAYING".equals(table.status()))) {
                 throw new IllegalStateException("房间正在游戏中，不能删除该房间配置");
             }
             List<JdbcClubService.TemplateState> templates = status == 2
-                    ? current.templates().stream().filter(template -> template.index() != gameIndex).toList()
+                    ? current.templates().stream().filter(template -> !template.id().equals(target.id())).toList()
                     : current.templates();
             Map<String, Object> settings = new LinkedHashMap<>(current.settings());
             if (status != 2) settings.put("templateStatus." + gameIndex, status);
@@ -1393,6 +1479,17 @@ public final class ClubDispatchService {
                     current.roomBans(), current.viewedRooms());
         });
         return managedRoomConfigs(actor, Map.of("clubId", state.id()));
+    }
+
+    private JdbcClubService.TemplateState clubTemplateByIndex(JdbcClubService.State state, int gameIndex) {
+        // Older allocators could assign the same index twice. A blind toggle or
+        // edit would share status/scope with the other row; do not guess.
+        List<JdbcClubService.TemplateState> matches = state.templates().stream()
+                .filter(template -> template.index() == gameIndex).toList();
+        if (matches.size() > 1) throw new IllegalStateException("存在重复的玩法配置编号，请联系管理员核对");
+        return clubTemplates(state).stream()
+                .filter(template -> template.index() == gameIndex).findFirst()
+                .orElseThrow(() -> new IllegalStateException("club room configuration not found"));
     }
 
     private List<Map<String, Object>> groupingList(long actor, Map<String, Object> payload) {
@@ -1660,6 +1757,80 @@ public final class ClubDispatchService {
         return Map.of("saved", true, "clubId", state.id(), "pid", pid, "value", value);
     }
 
+    private Map<String, Object> memberLifecycleMessages(long actor, Map<String, Object> payload) {
+        // This menu is for authorized managers of the concrete Club, never the union roster.
+        long clubId = clubId(payload);
+        JdbcClubService.State state = requireMember(clubId, actor);
+        requireManager(state, actor);
+        int kind = memberLifecycleOption(payload, "kind", 0, 0, 2);
+        int date = memberLifecycleOption(payload, "getType", 0, 0, 3);
+        int page = memberLifecycleOption(payload, "pageNum", 1, 1, ClubMemberLifecycle.MAX_EVENTS / PAGE_SIZE);
+        var target = memberLifecycleFilter(text(payload, "pid", ""));
+        var operator = memberLifecycleFilter(text(payload, "execPid", ""));
+        var window = ClubMemberLifecycle.window(clock.instant(), date);
+        var events = new ArrayList<>(ClubMemberLifecycle.events(state));
+        Collections.reverse(events); // Favor latest commits when two timestamps are identical.
+        var matches = events.stream().filter(e -> (kind == 0 || e.kind().join == (kind == 1))
+                        && target.matches(state, e.target()) && operator.matches(state, e.operator())
+                        && !e.occurredAt().isBefore(window.start()) && e.occurredAt().isBefore(window.end()))
+                .sorted(Comparator.comparing(ClubMemberLifecycle.Event::occurredAt).reversed())
+                .skip((long) (page - 1) * PAGE_SIZE).limit(PAGE_SIZE + 1L).toList();
+        boolean more = matches.size() > PAGE_SIZE;
+        Map<Long, Map<String, Object>> people = new HashMap<>();
+        List<Map<String, Object>> rows = matches.stream().limit(PAGE_SIZE).map(e -> {
+            Map<String, Object> member = people.computeIfAbsent(e.target(), this::queryProfile);
+            Map<String, Object> initiator = people.computeIfAbsent(e.operator(), this::queryProfile);
+            return Map.<String, Object>of("kind", e.kind().name(), "occurredAt", e.occurredAt().toString(),
+                    "targetName", memberLifecycleName(state, e.target(), member), "targetDisplayId", text(member, "displayId", ""),
+                    "operatorName", memberLifecycleName(state, e.operator(), initiator), "operatorDisplayId", text(initiator, "displayId", ""));
+        }).toList();
+        // An over-cap window is explicitly distinguishable from a complete empty result.
+        var truncated = ClubMemberLifecycle.truncation(state);
+        boolean historyLimited = !truncated.isBefore(window.start()) && truncated.isBefore(window.end());
+        return Map.of("clubId", clubId, "items", rows, "hasMore", more, "historyLimited", historyLimited);
+    }
+
+    private String memberLifecycleName(JdbcClubService.State state, long account, Map<String, Object> profile) {
+        String remark = Objects.toString(extra(state, account).remarkName(), "").strip();
+        return remark.isEmpty() ? text(profile, "name", "") : remark;
+    }
+
+    private int memberLifecycleOption(Map<String, Object> payload, String key, int fallback, int min, int max) {
+        String value = text(payload, key, Integer.toString(fallback));
+        if (!value.matches("[0-9]{1,3}")) throw new IllegalArgumentException("无效的成员消息筛选");
+        int choice = Integer.parseInt(value);
+        if (choice < min || choice > max) throw new IllegalArgumentException("无效的成员消息筛选");
+        return choice;
+    }
+
+    private record MemberLifecycleFilter(long accountId, String remark) {
+        boolean matches(JdbcClubService.State state, long account) {
+            if (remark.isEmpty()) return accountId == 0 || accountId == account;
+            var member = state.memberExtras().get(account);
+            return member != null && Objects.toString(member.remarkName(), "").toLowerCase(Locale.ROOT).contains(remark);
+        }
+    }
+
+    private MemberLifecycleFilter memberLifecycleFilter(String input) {
+        String id = input.strip();
+        if (id.isEmpty()) return new MemberLifecycleFilter(0, "");
+        if (id.codePointCount(0, id.length()) > 32 || id.codePoints().anyMatch(Character::isISOControl))
+            throw new IllegalArgumentException("备注最多32个字");
+        if (!id.matches("[0-9]+")) return new MemberLifecycleFilter(0, id.toLowerCase(Locale.ROOT));
+        if (!id.matches("[1-9][0-9]{0,18}")) throw new IllegalArgumentException("请输入正确的成员公开ID");
+        try {
+            Long.parseLong(id);
+        } catch (NumberFormatException error) {
+            throw new IllegalArgumentException("请输入正确的成员公开ID");
+        }
+        try {
+            return new MemberLifecycleFilter(accountIdByDisplayId(id), "");
+        } catch (IllegalArgumentException unknown) {
+            // Unknown and no matching event have the same empty result.
+            return new MemberLifecycleFilter(-1, "");
+        }
+    }
+
     private List<Map<String, Object>> dynamicRows(long actor, Map<String, Object> payload) {
         JdbcClubService.State state = requireMember(clubId(payload), actor);
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -1705,13 +1876,14 @@ public final class ClubDispatchService {
     private List<Map<String, Object>> playerRecordRows(long actor, Map<String, Object> payload) {
         JdbcClubService.State state = requireMember(clubId(payload), actor);
         return selfFirst(state.members().keySet(), actor).stream().map(pid -> {
-            int sum = state.records().stream().mapToInt(record -> record.scores().getOrDefault(pid, 0)).sum();
+            BigInteger sum = state.records().stream().map(record -> BigInteger.valueOf(record.scores().getOrDefault(pid, 0L)))
+                    .reduce(BigInteger.ZERO,BigInteger::add);
             long size = state.records().stream().filter(record -> record.scores().containsKey(pid)).count();
             Map<String, Object> row = new LinkedHashMap<>(profile(pid));
             row.put("point", sum);
             row.put("clubCent", decimal(extra(state, pid).clubCent()));
             row.put("size", size);
-            row.put("winner", state.records().stream().filter(record -> record.scores().getOrDefault(pid, 0) > 0).count());
+            row.put("winner", state.records().stream().filter(record -> record.scores().getOrDefault(pid, 0L) > 0).count());
             return row;
         }).toList();
     }
@@ -1757,7 +1929,8 @@ public final class ClubDispatchService {
 
     private Map<String, Object> playerRecordCount(long actor, Map<String, Object> payload) {
         JdbcClubService.State state = requireMember(clubId(payload), actor);
-        int sum = state.records().stream().flatMap(record -> record.scores().values().stream()).mapToInt(Integer::intValue).sum();
+        BigInteger sum = state.records().stream().flatMap(record -> record.scores().values().stream())
+                .map(BigInteger::valueOf).reduce(BigInteger.ZERO,BigInteger::add);
         long winners = state.records().stream().flatMap(record -> record.scores().values().stream()).filter(value -> value > 0).count();
         return Map.of("size", state.records().size(), "winner", winners, "sumPoint", sum);
     }
@@ -1909,6 +2082,8 @@ public final class ClubDispatchService {
         row.put("gameCode", gameCode);
         row.put("gameName", gameCode);
         row.put("roomName", table.displayName());
+        row.put("templateCode", template.id());
+        putTemplateDeskColor(row, template);
         row.put("setId", 0);
         row.put("setCount", ruleNumber(template.rules(), "setCount", 0));
         row.put("playerNum", ruleNumber(template.rules(), "playerNum", 0));
@@ -1950,6 +2125,14 @@ public final class ClubDispatchService {
                         row.put("ruleDescription", text);
                     }
                     Map<String, Object> roomCfg = new LinkedHashMap<>();
+                    // A running desk retains its locked gameplay value even after the template is edited.
+                    if (rows.getLong("game_id")==ChengduMahjongBaseScore.GAME_ID
+                            && rules.get("scoreScale") instanceof Number scale && scale.intValue()==100
+                            && rules.get("baseScore") instanceof Number minor && minor.longValue()>0) {
+                        BigDecimal display=BigDecimal.valueOf(minor.longValue(),2);
+                        row.put("baseScore",display);
+                        roomCfg.put("baseScore",display);
+                    }
                     for (String field : List.of("playerCount", "playerNum", "roundCount", "setCount",
                             "paymentRoomCardType", "clubWinnerPayConsume")) {
                         Object value = rules.get(field);

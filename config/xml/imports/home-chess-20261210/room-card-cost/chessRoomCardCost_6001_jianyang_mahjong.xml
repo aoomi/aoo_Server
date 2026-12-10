@@ -1,0 +1,12 @@
+﻿<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<objects>
+  <sample sid="60010001" key="0208" roomCardNum="4" />
+  <sample sid="60010002" key="0212" roomCardNum="5" />
+  <sample sid="60010003" key="0216" roomCardNum="6" />
+  <sample sid="60010004" key="0308" roomCardNum="5" />
+  <sample sid="60010005" key="0312" roomCardNum="6" />
+  <sample sid="60010006" key="0316" roomCardNum="7" />
+  <sample sid="60010007" key="0408" roomCardNum="6" />
+  <sample sid="60010008" key="0412" roomCardNum="7" />
+  <sample sid="60010009" key="0416" roomCardNum="8" />
+</objects>

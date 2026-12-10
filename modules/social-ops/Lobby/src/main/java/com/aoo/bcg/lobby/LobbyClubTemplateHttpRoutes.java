@@ -2,6 +2,7 @@ package com.aoo.bcg.lobby;
 
 import com.aoo.bcg.hall.http.HallError;
 import com.aoo.bcg.common.error.ErrorCodeCatalog;
+import com.aoo.bcg.gamespi.ChengduMahjongBaseScore;
 import com.aoo.bcg.lobby.JdbcLobbyRepository;
 import com.aoo.bcg.lobby.LobbyRoomCreateSaga;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -57,6 +58,17 @@ public final class LobbyClubTemplateHttpRoutes {
                     .findFirst().orElseThrow(() -> new HallError(503, "HALL_GAME_UNAVAILABLE", "club template game is unavailable"));
             long gameId = positive(game, "gameId");
             String playVersion = text(game, "playVersion");
+            String templateCode = text(template, "templateCode");
+            // The player may click an idle projection of their own template
+            // while the committed desk is already full. Return the exact seat's
+            // room, rather than creating a second room or billing it again.
+            var joined = repository.joinedClubTemplateRoom(actor, clubId, templateCode, gameId, playVersion);
+            if (joined.isPresent()) {
+                long current = joined.getAsLong();
+                reply(exchange, 200, Map.of("code", "OK", "data",
+                        Map.of("roomId", current, "roomKey", current, "resumed", true), "traceId", trace), json);
+                return;
+            }
             Map<String, Object> rules = gameplayRules(repository.configuration(gameId, playVersion, "3.8.8"), template.get("rules"));
             long roomId = repository.allocateRoomId(actor, requestId);
             Map<String, Object> create = new LinkedHashMap<>();
@@ -68,7 +80,7 @@ public final class LobbyClubTemplateHttpRoutes {
             create.put("stateVersion", 1L);
             create.put("rules", rules);
             create.put("scope", Map.of("type", "CLUB", "clubId", clubId,
-                    "templateCode", text(template, "templateCode")));
+                    "templateCode", templateCode));
             create.put("_traceId", trace);
             // LobbyRoomCreateSaga registers the creator as seat 0 atomically. There is no
             // second Club/WebSocket join step and therefore no duplicate lifecycle.
@@ -91,10 +103,14 @@ public final class LobbyClubTemplateHttpRoutes {
         }
     }
 
-    private static Map<String, Object> gameplayRules(Map<String, Object> configuration, Object rawRules) {
+    static Map<String, Object> gameplayRules(Map<String, Object> configuration, Object rawRules) {
         if (!(rawRules instanceof Map<?, ?> source)) return Map.of();
         Set<String> allowed = new HashSet<>();
         Object ui = configuration.get("ui");
+        boolean chengduBaseInput = configuration.get("gameId") instanceof Number game
+                && game.longValue() == ChengduMahjongBaseScore.GAME_ID
+                && ui instanceof Map<?, ?> metadata && metadata.containsKey(ChengduMahjongBaseScore.UI_KEY);
+        if (chengduBaseInput) allowed.add(ChengduMahjongBaseScore.REQUEST_KEY);
         if (ui instanceof Map<?, ?> uiObject && uiObject.get("fields") instanceof List<?> fields) {
             for (Object rawField : fields) {
                 if (rawField instanceof Map<?, ?> field) {
@@ -106,6 +122,7 @@ public final class LobbyClubTemplateHttpRoutes {
         Map<String, Object> rules = new LinkedHashMap<>();
         source.forEach((key, value) -> {
             String name = String.valueOf(key);
+            if (chengduBaseInput && "baseScore".equals(name)) return; // old Club display value, not runtime hundredths
             if (allowed.contains(name) || TEMPLATE_POLICY_FIELDS.contains(name)) rules.put(name, value);
         });
         return Map.copyOf(rules);

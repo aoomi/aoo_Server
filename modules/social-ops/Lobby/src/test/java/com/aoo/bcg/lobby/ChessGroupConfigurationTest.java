@@ -1,5 +1,7 @@
 package com.aoo.bcg.lobby;
+import com.aoo.bcg.hall.http.HallError;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.math.BigDecimal;
 import java.nio.file.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -18,6 +20,26 @@ final class ChessGroupConfigurationTest {
  @Test void selfDrawWithoutAdditionAndZeroBasedDefaultsArePreserved(){
   var xml=repository();var game=xml.require(1001,null,"chengdu1001-v1.0.0","3.8.8");var rules=xml.normalize(game,Map.of("xmlGroup_10000006",2));
   var types=(Map<?,?>)((Map<?,?>)rules.get("chengduReferenceRules")).get("valuesByType");assertEquals(List.of(0),((Map<?,?>)types.get("2")).get("array"));
+ }
+ @Test void chengduBaseScoreIsAPerRoomInputAndNotAnXmlRuleOverride(){
+  var xml=repository();var mahjong=xml.require(1001,null,"chengdu1001-v1.0.0","3.8.8");
+  var defaults=xml.normalize(mahjong,Map.of());assertEquals(100,defaults.get("baseScore"));
+  var template=LobbyClubTemplateHttpRoutes.gameplayRules(mahjong.configuration(),Map.of(
+   "baseScoreDisplay",1.15,"baseScore",88,"xmlGroup_10000010",0,"roomName","模板"));
+  assertFalse(template.containsKey("baseScore"));
+  var custom=xml.normalize(mahjong,template);
+  assertEquals(115, custom.get("baseScore"));assertEquals(100,custom.get("scoreScale"));
+  assertEquals(defaults.get("chengduReferenceRules"),custom.get("chengduReferenceRules"));
+  assertEquals(defaults.get("xmlRoomCardCost"),custom.get("xmlRoomCardCost"));
+  assertEquals(Map.of(),LobbyClubTemplateHttpRoutes.gameplayRules(mahjong.configuration(),Map.of("baseScore",5)));
+  assertEquals(1,xml.normalize(mahjong,Map.of("baseScoreDisplay",0.01)).get("baseScore"));
+  assertEquals(32767,xml.normalize(mahjong,Map.of("baseScoreDisplay",327.67)).get("baseScore"));
+  for(Object invalid:List.of(0,-1,new BigDecimal("1.001"),new BigDecimal("327.68"),"2"))
+   assertEquals("HALL_RULE_VALUE_INVALID",assertThrows(HallError.class,
+    ()->xml.normalize(mahjong,Map.of("baseScoreDisplay",invalid))).code());
+  assertThrows(HallError.class,()->xml.normalize(mahjong,Map.of("baseScore",250)));
+  var pdk=xml.require(2001,null,"chengdu2001-v1.0.0","3.8.8");
+  assertThrows(HallError.class,()->xml.normalize(pdk,Map.of("baseScoreDisplay",2)));
  }
  @Test void hiddenGroupsStayServerSideAndCannotBeForged()throws Exception{
   var temp=Files.createTempDirectory("chess-hidden-");

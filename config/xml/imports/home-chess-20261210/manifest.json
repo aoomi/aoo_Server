@@ -1,0 +1,1331 @@
+{
+  "mode": "not-loaded",
+  "source": "Mac home directory",
+  "fileCount": 48,
+  "ruleConflicts": {
+    "52990101": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990102": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990103": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990104": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990105": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990106": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990107": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990108": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990109": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990110": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990111": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990112": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990201": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990202": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990203": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990204": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990205": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990206": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990207": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990208": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990209": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990210": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990211": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990212": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990213": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990214": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990215": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990216": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990217": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990218": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990401": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990402": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990403": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990404": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990405": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990406": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990407": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990408": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52990409": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991001": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991002": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991003": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991101": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991102": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991103": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991201": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991202": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991203": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991204": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991205": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991206": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991301": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991401": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991501": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991601": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991701": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991801": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52991901": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52992001": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52992101": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52992201": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52992301": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52992401": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52992501": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52992601": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52992701": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52992801": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52992802": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52992901": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993001": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993002": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993003": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993101": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993102": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993103": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993201": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993202": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993203": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993204": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993301": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993401": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993402": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993403": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993501": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993601": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993602": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993603": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993701": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993801": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993802": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993803": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993901": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993902": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52993903": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994001": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994002": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994003": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994004": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994101": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994102": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994103": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994104": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994201": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994202": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994203": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994301": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994302": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994303": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994401": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994402": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994403": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994501": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994601": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994701": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994702": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994801": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52994901": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52995001": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52995101": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52995102": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52995103": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52995104": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52995105": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52995106": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52995107": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52995108": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52995109": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52995110": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52995111": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52996701": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52996702": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52996703": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997001": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997301": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997302": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997303": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997401": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997402": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997403": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997404": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997405": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997406": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997407": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997408": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997409": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997410": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997411": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997412": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997413": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997601": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997602": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997603": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997604": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997605": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997606": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997701": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997702": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997703": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997704": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997705": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997706": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997801": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997802": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997803": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997804": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997805": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997806": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997901": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997902": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997903": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997904": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52997905": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52998101": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52998102": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52998103": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52999001": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52999002": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ],
+    "52999003": [
+      "chessRule_5297_jinhua.xml",
+      "chessRule_5298_niuniu.xml",
+      "chessRule_5299_5299_chexuan.xml"
+    ]
+  },
+  "files": [
+    {
+      "path": "area-rules/chessAreaRule_1000_chengdu_mahjong.xml",
+      "source": "chessAreaRule_1000_chengdu_mahjong.xml",
+      "sha256": "5ee12e0b6041cc65531a056e47e037b79a50051f46a023b9acb61b6def3a4749",
+      "bytes": 4191,
+      "rows": 26,
+      "runtimeState": "candidate-only-payment-and-release-binding-require-work",
+      "key": "1000"
+    },
+    {
+      "path": "area-rules/chessAreaRule_1001_jianyang_mahjong.xml",
+      "source": "chessAreaRule_1001_jianyang_mahjong.xml",
+      "sha256": "186d12a7d1c59d34a1738e89b4a8a81d562ce97d0ac44f50afdcbd1c3be19d4c",
+      "bytes": 4356,
+      "rows": 27,
+      "runtimeState": "staged-not-activated",
+      "key": "1001"
+    },
+    {
+      "path": "area-rules/chessAreaRule_1002_neijiang_mahjong.xml",
+      "source": "chessAreaRule_1002_neijiang_mahjong.xml",
+      "sha256": "fa9856a7ca738a0cb0562aceadde91a68af2dff446874763bd429966591d22e8",
+      "bytes": 4425,
+      "rows": 27,
+      "runtimeState": "staged-not-activated",
+      "key": "1002"
+    },
+    {
+      "path": "area-rules/chessAreaRule_1003_jintang_mahjong.xml",
+      "source": "chessAreaRule_1003_jintang_mahjong.xml",
+      "sha256": "deb47b38ff61dec20c830b51091001aaa8f9217785d342e68bc7209c4d065e8a",
+      "bytes": 4052,
+      "rows": 25,
+      "runtimeState": "staged-not-activated",
+      "key": "1003"
+    },
+    {
+      "path": "area-rules/chessAreaRule_1004_mianning_mahjong.xml",
+      "source": "chessAreaRule_1004_mianning_mahjong.xml",
+      "sha256": "a321756995dbb0967db3bb8a20929432a5b945c9ffd7b20087eea73fc91fcac4",
+      "bytes": 4052,
+      "rows": 25,
+      "runtimeState": "staged-not-activated",
+      "key": "1004"
+    },
+    {
+      "path": "area-rules/chessAreaRule_1005_longchang_mahjong.xml",
+      "source": "chessAreaRule_1005_longchang_mahjong.xml",
+      "sha256": "cacf854b09fa463d2a0b7f9d31238c29c9bea46cdf5ad773680b37218884a50e",
+      "bytes": 4425,
+      "rows": 27,
+      "runtimeState": "staged-not-activated",
+      "key": "1005"
+    },
+    {
+      "path": "area-rules/chessAreaRule_1006_panzhihua_mahjong.xml",
+      "source": "chessAreaRule_1006_panzhihua_mahjong.xml",
+      "sha256": "15c6bb3f449150df5fa8d9edf728923ad18a317f1dce62eb4a48b3598f7dfd46",
+      "bytes": 4745,
+      "rows": 30,
+      "runtimeState": "staged-not-activated",
+      "key": "1006"
+    },
+    {
+      "path": "area-rules/chessAreaRule_1007_liangshan_mahjong.xml",
+      "source": "chessAreaRule_1007_liangshan_mahjong.xml",
+      "sha256": "323a366cbe6e3a73e60309d93f0fa50bdf8017c6f638e798833aa3c738b76ff4",
+      "bytes": 4071,
+      "rows": 25,
+      "runtimeState": "staged-not-activated",
+      "key": "1007"
+    },
+    {
+      "path": "area-rules/chessAreaRule_1008_anyue_mahjong.xml",
+      "source": "chessAreaRule_1008_anyue_mahjong.xml",
+      "sha256": "68922073458f9e6b761a7861472408ac2f40c34dd8812157d4315e34842a73c9",
+      "bytes": 5094,
+      "rows": 31,
+      "runtimeState": "staged-not-activated",
+      "key": "1008"
+    },
+    {
+      "path": "area-rules/chessAreaRule_2000_chengdu_paodekuai.xml",
+      "source": "chessAreaRule_2000_chengdu_paodekuai.xml",
+      "sha256": "5651ca6b249e1867b48b42686e89bf3750d48dd06372e430a0019ffe7ced6c60",
+      "bytes": 4297,
+      "rows": 28,
+      "runtimeState": "same-after-checkbox-format-conversion",
+      "key": "2000"
+    },
+    {
+      "path": "area-rules/chessAreaRule_2001_liangshan_paodekuai.xml",
+      "source": "chessAreaRule_2001_liangshan_paodekuai.xml",
+      "sha256": "97bcd712334854725c64ebbdcc5c6727c6c54b7652d8239bb90f5aad086fcde7",
+      "bytes": 4146,
+      "rows": 28,
+      "runtimeState": "staged-not-activated",
+      "key": "2001"
+    },
+    {
+      "path": "area-rules/chessAreaRule_2005_jianyang_paodekuai.xml",
+      "source": "chessAreaRule_2005_jianyang_paodekuai.xml",
+      "sha256": "f0b15a5803fc0f3953deedad140dd90d97fa44d3f1c119f1edd7311a2ccbdf03",
+      "bytes": 4288,
+      "rows": 28,
+      "runtimeState": "staged-not-activated",
+      "key": "2005"
+    },
+    {
+      "path": "area-rules/chessAreaRule_2006_neijiang_paodekuai.xml",
+      "source": "chessAreaRule_2006_neijiang_paodekuai.xml",
+      "sha256": "a69782baed40506a5d41cb50442eeaa7e6ce13f34bda487b0784e11e85b2c2d6",
+      "bytes": 4288,
+      "rows": 28,
+      "runtimeState": "staged-not-activated",
+      "key": "2006"
+    },
+    {
+      "path": "area-rules/chessAreaRule_2007_panzhihua_paodekuai.xml",
+      "source": "chessAreaRule_2007_panzhihua_paodekuai.xml",
+      "sha256": "e6be252720c5cd29986e829af4d84f078966cea30119fb77d0a1984d1c8811dc",
+      "bytes": 3555,
+      "rows": 24,
+      "runtimeState": "staged-not-activated",
+      "key": "2007"
+    },
+    {
+      "path": "area-rules/chessAreaRule_2008_mianning_paodekuai.xml",
+      "source": "chessAreaRule_2008_mianning_paodekuai.xml",
+      "sha256": "1b93e78a6f65f4fb90df540ae6bf22bad5e4039d97945d1b87c1e91ab468570f",
+      "bytes": 4031,
+      "rows": 29,
+      "runtimeState": "staged-not-activated",
+      "key": "2008"
+    },
+    {
+      "path": "area-rules/chessAreaRule_2009_anyue_paodekuai.xml",
+      "source": "chessAreaRule_2009_anyue_paodekuai.xml",
+      "sha256": "90096681a1bcd107b410ff3be161363031bd4cf090bc103776a2ac11e537099c",
+      "bytes": 4502,
+      "rows": 29,
+      "runtimeState": "staged-not-activated",
+      "key": "2009"
+    },
+    {
+      "path": "area-rules/chessAreaRule_2997_chengdu_jinhua.xml",
+      "source": "chessAreaRule_2997_chengdu_jinhua.xml",
+      "sha256": "6fe186556d85e4ca0772b5277276f08952446d1d4a2db25bb7f6107abe89cae2",
+      "bytes": 3835,
+      "rows": 24,
+      "runtimeState": "staged-not-activated",
+      "key": "2997"
+    },
+    {
+      "path": "area-rules/chessAreaRule_2998_chengdu_niuniu.xml",
+      "source": "chessAreaRule_2998_chengdu_niuniu.xml",
+      "sha256": "6564d95b21228688d6fced545c17233b3f35d40b545d86156ffc12dd4273ae7c",
+      "bytes": 2954,
+      "rows": 19,
+      "runtimeState": "staged-not-activated",
+      "key": "2998"
+    },
+    {
+      "path": "area-rules/chessAreaRule_2999_chengdu_chexuan.xml",
+      "source": "chessAreaRule_2999_chengdu_chexuan.xml",
+      "sha256": "cc07b35726259048776270c5e18fc334ec97afecad9e03142e3bd31e1c98aeeb",
+      "bytes": 3716,
+      "rows": 24,
+      "runtimeState": "staged-not-activated",
+      "key": "2999"
+    },
+    {
+      "path": "area-rules/chessAreaRule_3000_jintang_kaokao.xml",
+      "source": "chessAreaRule_3000_jintang_kaokao.xml",
+      "sha256": "74a38a7bd963623db8e85cf885b22a2f48612829978250ebce30ac7e72248fac",
+      "bytes": 2255,
+      "rows": 14,
+      "runtimeState": "staged-not-activated",
+      "key": "3000"
+    },
+    {
+      "path": "catalog/chessGame_1_allgame.xml",
+      "source": "chessGame_1_allgame.xml",
+      "sha256": "a99e58593aadf99e0421896f9f2129b6f4802de083b3b301534f5d9fe44c48dc",
+      "bytes": 3051,
+      "rows": 20,
+      "runtimeState": "archive-catalog; active-catalog-requires-registered-platform-fields",
+      "key": "1"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_6000_chengdu_mahjong.xml",
+      "source": "chessRoomCardCost_6000_chengdu_mahjong.xml",
+      "sha256": "6183299100faffae5b458b648f3f4f336e173af55da675004ae60b12e150872c",
+      "bytes": 575,
+      "rows": 9,
+      "runtimeState": "same-as-active",
+      "key": "6000"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_6001_jianyang_mahjong.xml",
+      "source": "chessRoomCardCost_6001_jianyang_mahjong.xml",
+      "sha256": "a1b7a98c86965e1fcbfa472f87db3aa80b7c0b3b705c9b802320bc65a78c93e2",
+      "bytes": 575,
+      "rows": 9,
+      "runtimeState": "staged-not-activated",
+      "key": "6001"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_6002_neijiang_mahjong.xml",
+      "source": "chessRoomCardCost_6002_neijiang_mahjong.xml",
+      "sha256": "100b7665e46be4453903947a2d8ea97aee1faa2e756a7d2aa5d577613d9632a3",
+      "bytes": 575,
+      "rows": 9,
+      "runtimeState": "staged-not-activated",
+      "key": "6002"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_6003_jintang_mahjong.xml",
+      "source": "chessRoomCardCost_6003_jintang_mahjong.xml",
+      "sha256": "65d63da7c29bad9d0f0825b9d5b85fe82eb03b3d777f411f3bba9e30684fd39d",
+      "bytes": 575,
+      "rows": 9,
+      "runtimeState": "staged-not-activated",
+      "key": "6003"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_6004_mianning_mahjong.xml",
+      "source": "chessRoomCardCost_6004_mianning_mahjong.xml",
+      "sha256": "c77dc06298a498059f53b49b07d54b1ad87bffcd7b4484abe70c173cc89a57ca",
+      "bytes": 575,
+      "rows": 9,
+      "runtimeState": "staged-not-activated",
+      "key": "6004"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_6005_longchang_mahjong.xml",
+      "source": "chessRoomCardCost_6005_longchang_mahjong.xml",
+      "sha256": "fb2655895f78072926224de277f84a5c4137c1356f2ba985a1fef715a8abfd32",
+      "bytes": 575,
+      "rows": 9,
+      "runtimeState": "staged-not-activated",
+      "key": "6005"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_6006_panzhihua_mahjong.xml",
+      "source": "chessRoomCardCost_6006_panzhihua_mahjong.xml",
+      "sha256": "c4163e485228e10bc045750def44218fcead0401950ed539f757492846ef52aa",
+      "bytes": 575,
+      "rows": 9,
+      "runtimeState": "staged-not-activated",
+      "key": "6006"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_6007_liangshan_mahjong.xml",
+      "source": "chessRoomCardCost_6007_liangshan_mahjong.xml",
+      "sha256": "e9fed383ddc98314ea0d7aa3f4078652db7bf1cc02ddcd4d2138a30a86326bae",
+      "bytes": 575,
+      "rows": 9,
+      "runtimeState": "staged-not-activated",
+      "key": "6007"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_6008_anyue_mahjong.xml",
+      "source": "chessRoomCardCost_6008_anyue_mahjong.xml",
+      "sha256": "b179ae07c2615355f89074e59567e422a85ff16edebc2e1e963f00a4cefe372a",
+      "bytes": 575,
+      "rows": 9,
+      "runtimeState": "staged-not-activated",
+      "key": "6008"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_7000_chengdu_paodekuai.xml",
+      "source": "chessRoomCardCost_7000_chengdu_paodekuai.xml",
+      "sha256": "e8d2b6d8f76c1c77cf59ced6acada2da383671ff35ed62a37ebda5f4097f3470",
+      "bytes": 575,
+      "rows": 9,
+      "runtimeState": "same-as-active",
+      "key": "7000"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_7001_liangshan_paodekuai.xml",
+      "source": "chessRoomCardCost_7001_liangshan_paodekuai.xml",
+      "sha256": "8289e7ed46e591574151285cdbeab5033a1b1c43ddc8ddfd0fc200ab4e43de81",
+      "bytes": 575,
+      "rows": 9,
+      "runtimeState": "staged-not-activated",
+      "key": "7001"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_7005_jianyang_paodekuai.xml",
+      "source": "chessRoomCardCost_7005_jianyang_paodekuai.xml",
+      "sha256": "faf3e5302682ef40f0e29527c00fc7355e262eadbe695091b4285e53ed423eed",
+      "bytes": 575,
+      "rows": 9,
+      "runtimeState": "staged-not-activated",
+      "key": "7005"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_7006_neijiang_paodekuai.xml",
+      "source": "chessRoomCardCost_7006_neijiang_paodekuai.xml",
+      "sha256": "c601122035e7b0b4bc1fdfc32337475027fa6556cd7e897e0856726d8f6b05c9",
+      "bytes": 575,
+      "rows": 9,
+      "runtimeState": "staged-not-activated",
+      "key": "7006"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_7007_panzhihua_paodekuai.xml",
+      "source": "chessRoomCardCost_7007_panzhihua_paodekuai.xml",
+      "sha256": "93d76461dfd72846c4ca080f71a500767a1cfbab98571b254ddea8bf4a0525e6",
+      "bytes": 575,
+      "rows": 9,
+      "runtimeState": "staged-not-activated",
+      "key": "7007"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_7008_mianning_paodekuai.xml",
+      "source": "chessRoomCardCost_7008_mianning_paodekuai.xml",
+      "sha256": "7565f74cefcdb9a7dac7e288783295761e720e3fcc4ca6e3d8b46a7c48d6f269",
+      "bytes": 575,
+      "rows": 9,
+      "runtimeState": "staged-not-activated",
+      "key": "7008"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_7009_anyue_paodekuai.xml",
+      "source": "chessRoomCardCost_7009_anyue_paodekuai.xml",
+      "sha256": "c9afcda48752db6f067721228407fbcc7c68582b6210c559eb86e82df64b4305",
+      "bytes": 575,
+      "rows": 9,
+      "runtimeState": "staged-not-activated",
+      "key": "7009"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_7997_quanguo_jinhua.xml",
+      "source": "chessRoomCardCost_7997_quanguo_jinhua.xml",
+      "sha256": "ae0a31bcb96b6636bc6af9614313f769d275087ee7c07afee3f17a03192f8de8",
+      "bytes": 246,
+      "rows": 3,
+      "runtimeState": "staged-not-activated",
+      "key": "7997"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_7998_chengdu_niuniu.xml",
+      "source": "chessRoomCardCost_7998_chengdu_niuniu.xml",
+      "sha256": "7ba41199d099b97e59a258a707b33be9753e87b580321579a4b77854fc3105ea",
+      "bytes": 246,
+      "rows": 3,
+      "runtimeState": "staged-not-activated",
+      "key": "7998"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_7999_chengdu_chexuan.xml",
+      "source": "chessRoomCardCost_7999_chengdu_chexuan.xml",
+      "sha256": "7de2ec5145e3c67f1dac957598de3f7849036dcfb3f4ef261db45eb2c540b3f7",
+      "bytes": 213,
+      "rows": 1,
+      "runtimeState": "staged-not-activated",
+      "key": "7999"
+    },
+    {
+      "path": "room-card-cost/chessRoomCardCost_8000_jintang_kaokao.xml",
+      "source": "chessRoomCardCost_8000_jintang_kaokao.xml",
+      "sha256": "01dd678eef471ba7a17eec4d79251103e4710434f66aff2526c18ffcad65b1b1",
+      "bytes": 575,
+      "rows": 9,
+      "runtimeState": "staged-not-activated",
+      "key": "8000"
+    },
+    {
+      "path": "rule-books/chessRule_5000_all_game.xml",
+      "source": "chessRule_5000_all_game.xml",
+      "sha256": "c859f47d85861b3b828df9df43187c994a232fed250de3cbc0d59d74ad1027c5",
+      "bytes": 491,
+      "rows": 5,
+      "runtimeState": "same-rule-values-active-copy-retains-runtime-type",
+      "key": "5000"
+    },
+    {
+      "path": "rule-books/chessRule_5100_mahjong.xml",
+      "source": "chessRule_5100_mahjong.xml",
+      "sha256": "549e9954cdded07b22ab3ec602ba0e0ce61f466403635a460ca1bb84dd3e5274",
+      "bytes": 15270,
+      "rows": 159,
+      "runtimeState": "same-rule-values-active-copy-retains-runtime-type",
+      "key": "5100"
+    },
+    {
+      "path": "rule-books/chessRule_5200_paodekuai.xml",
+      "source": "chessRule_5200_paodekuai.xml",
+      "sha256": "cfcf92317fd08b179cc8b5b917707b7de16c101482056853749d5db81ea64ef1",
+      "bytes": 14623,
+      "rows": 130,
+      "runtimeState": "same-rule-values-active-copy-retains-runtime-type",
+      "key": "5200"
+    },
+    {
+      "path": "rule-books/chessRule_5297_jinhua.xml",
+      "source": "chessRule_5297_jinhua.xml",
+      "sha256": "3d4081d1968642e20e793155343a5bc540b754f113d1feaecfd9184e488a8348",
+      "bytes": 18552,
+      "rows": 178,
+      "runtimeState": "staged-not-activated",
+      "key": "5297"
+    },
+    {
+      "path": "rule-books/chessRule_5298_niuniu.xml",
+      "source": "chessRule_5298_niuniu.xml",
+      "sha256": "3d4081d1968642e20e793155343a5bc540b754f113d1feaecfd9184e488a8348",
+      "bytes": 18552,
+      "rows": 178,
+      "runtimeState": "staged-not-activated",
+      "key": "5298"
+    },
+    {
+      "path": "rule-books/chessRule_5299_5299_chexuan.xml",
+      "source": "chessRule_5299_5299_chexuan.xml",
+      "sha256": "3d4081d1968642e20e793155343a5bc540b754f113d1feaecfd9184e488a8348",
+      "bytes": 18552,
+      "rows": 178,
+      "runtimeState": "staged-not-activated",
+      "key": "5299"
+    },
+    {
+      "path": "rule-books/chessRule_5300_kaokao.xml",
+      "source": "chessRule_5300_kaokao.xml",
+      "sha256": "11f6abaa030c1d53fe8a5594adecf9f4287435072d5119d54aea2b611d333e1f",
+      "bytes": 3833,
+      "rows": 39,
+      "runtimeState": "staged-not-activated",
+      "key": "5300"
+    }
+  ]
+}

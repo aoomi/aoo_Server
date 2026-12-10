@@ -2,6 +2,7 @@ package com.aoo.bcg.bootstrap;
 
 import com.aoo.bcg.club.ClubDispatchService;
 import com.aoo.bcg.gateway.ConnectionIdentity;
+import com.aoo.bcg.gateway.GatewaySessionRegistry;
 import com.aoo.bcg.gateway.GatewayWebSocketFrameHandler;
 import com.aoo.bcg.gateway.WebSocketFrame;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -19,14 +20,15 @@ final class JdbcHallWebSocketDispatcher implements GatewayWebSocketFrameHandler.
     private final DataSource source;
     private final ObjectMapper json;
     private final ClubDispatchService clubs;
+    private final Clock clock;
     JdbcHallWebSocketDispatcher(DataSource source) { this(source,new ObjectMapper().findAndRegisterModules(),Clock.systemUTC()); }
     JdbcHallWebSocketDispatcher(DataSource source,ObjectMapper json,Clock clock) { this(source,json,clock,null,null); }
     JdbcHallWebSocketDispatcher(DataSource source,ObjectMapper json,Clock clock,Object ignoredHall,Object ignoredRoomCreate) {
-        this.source=Objects.requireNonNull(source);this.json=Objects.requireNonNull(json);this.clubs=new ClubDispatchService(source,json,clock);
+        this.source=Objects.requireNonNull(source);this.json=Objects.requireNonNull(json);this.clock=Objects.requireNonNull(clock);this.clubs=new ClubDispatchService(source,json,clock);
     }
     JdbcHallWebSocketDispatcher(DataSource source,ObjectMapper json,Clock clock,Object ignoredHall,Object ignoredRoomCreate,
                                com.aoo.bcg.club.ClubCreatePolicy clubCreatePolicy) {
-        this.source=Objects.requireNonNull(source);this.json=Objects.requireNonNull(json);
+        this.source=Objects.requireNonNull(source);this.json=Objects.requireNonNull(json);this.clock=Objects.requireNonNull(clock);
         this.clubs=new ClubDispatchService(source,json,clock,Objects.requireNonNull(clubCreatePolicy));
     }
     @Override public Object dispatch(ConnectionIdentity identity, WebSocketFrame frame) {
@@ -45,7 +47,10 @@ final class JdbcHallWebSocketDispatcher implements GatewayWebSocketFrameHandler.
             return Map.of("items",clubs.invitations(identity.userId()));
         if ("club.dispatch".equals(frame.msgId()) && "union.CUnionNotify".equals(action))
             return Map.of("items",unionNotifications(identity.userId()));
-        if ("club.dispatch".equals(frame.msgId())) return clubs.dispatch(identity.userId(),frame.requestId(),action,payload);
+        if ("club.dispatch".equals(frame.msgId())) return clubs.dispatch(identity.userId(),frame.requestId(),action,payload,
+                change -> GatewaySessionRegistry.global().publishClubPermissionsChanged(
+                        change.clubId(),change.accountId(),change.kind().name().toLowerCase(Locale.ROOT),
+                        frame.requestId(),frame.traceId(),json,clock));
         throw new IllegalArgumentException("unsupported hall action");
     }
     private Map<String,Object> currentRoom(long accountId) {

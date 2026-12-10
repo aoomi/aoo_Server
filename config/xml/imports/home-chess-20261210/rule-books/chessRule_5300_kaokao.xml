@@ -1,0 +1,42 @@
+﻿<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<objects>
+  <sample sid="53000101" key="53000101" type="100" array="8" memo="一场局数" />
+  <sample sid="53000102" key="53000102" type="100" array="12" memo="一场局数" />
+  <sample sid="53000103" key="53000103" type="100" array="16" memo="一场局数" />
+  <sample sid="53000201" key="53000201" type="200" array="2|15|53009001" memo="2人15张" />
+  <sample sid="53000202" key="53000202" type="200" array="3|15|53009001" memo="3人15张" />
+  <sample sid="53000203" key="53000203" type="200" array="4|15|53009001" memo="4人15张" />
+  <sample sid="53000401" key="53000401" type="400" array="0" memo="平摊支付" />
+  <sample sid="53000402" key="53000402" type="400" array="1" memo="房主支付" />
+  <sample sid="53000403" key="53000403" type="400" array="2" memo="每人支付(比例)" />
+  <sample sid="53001001" key="53001001" type="1000" array="0" memo="25作财神" />
+  <sample sid="53001101" key="53001101" type="1100" array="0" memo="硬打" />
+  <sample sid="53001102" key="53001102" type="1100" array="1" memo="软打" />
+  <sample sid="53001201" key="53001201" type="1200" array="3|-1" memo="最大番数(3番不封)" />
+  <sample sid="53001202" key="53001202" type="1200" array="4|-1" memo="最大番数(4番不封)" />
+  <sample sid="53001203" key="53001203" type="1200" array="3|80" memo="最大番数(3番80封)" />
+  <sample sid="53001204" key="53001204" type="1200" array="4|120" memo="最大番数(3番120封)" />
+  <sample sid="53001205" key="53001205" type="1200" array="4|150" memo="最大番数(3番150封)" />
+  <sample sid="53001301" key="53001301" type="1300" array="5" memo="额外底分" />
+  <sample sid="53001401" key="53001401" type="1400" array="1" memo="古追" />
+  <sample sid="53006701" key="53006701" type="6700" array="1" memo="1倍底注" />
+  <sample sid="53007001" key="53007001" type="7000" array="1|2|3|4|5" memo="带入分数的倍数" />
+  <sample sid="53007301" key="53007301" type="7300" array="60" memo="离线解散时间(60秒)" />
+  <sample sid="53007302" key="53007302" type="7300" array="90" memo="离线解散时间(90秒)" />
+  <sample sid="53007303" key="53007303" type="7300" array="120" memo="离线解散时间(120秒)" />
+  <sample sid="53007304" key="53007304" type="7300" array="180" memo="离线解散时间(180秒)" />
+  <sample sid="53007305" key="53007305" type="7300" array="360" memo="离线解散时间(360秒)" />
+  <sample sid="53007401" key="53007401" type="7400" array="10" memo="最大操作时间(10秒)" />
+  <sample sid="53007402" key="53007402" type="7400" array="15" memo="最大操作时间(15秒)" />
+  <sample sid="53007403" key="53007403" type="7400" array="20" memo="最大操作时间(20秒)" />
+  <sample sid="53007601" key="53007601" type="7600" array="0" memo="手动动准备" />
+  <sample sid="53007602" key="53007602" type="7600" array="1" memo="自动动准备" />
+  <sample sid="53007701" key="53007701" type="7700" array="0" memo="小结算方式(飘分)" />
+  <sample sid="53007702" key="53007702" type="7700" array="1" memo="小结算方式(弹窗)" />
+  <sample sid="53007801" key="53007801" type="7800" array="0" memo="参与者方式进入" />
+  <sample sid="53007802" key="53007802" type="7800" array="1" memo="观战者方式进入" />
+  <sample sid="53007901" key="53007901" type="7900" array="3" memo="自动化流程" />
+  <sample sid="53008101" key="53008101" type="8100" array="1800" memo="每局最大时间(1800秒)" />
+  <sample sid="53008102" key="53008102" type="8100" array="86400" memo="每局最大时间(86400秒)" />
+  <sample sid="53009001" key="53009001" type="9000" array="122|4|123|4|125|4|126|4|133|4|135|4|136|4|155|4|156|4|211|4|212|4|213|4|214|4|215|4|216|4|224|4|234|4|244|4|245|4|246|4|266|4|520|4|521|4" memo="所有牌" />
+</objects>

@@ -1315,6 +1315,13 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
             }
             if (seatNo < 0) return rememberLeave(receipts, command,
                     alreadyLeft(command, stored.identity(), -1));
+            // This is a voluntary seated-member exit, not disconnect cleanup
+            // or vote-driven room destruction. Keep membership intact while
+            // the game authority still owns a running match.
+            if (blocksManualSeatLeave(session.viewFor(command.accountId()))) {
+                throw new RoomAuthorityBusinessError(409, "ROOM_MATCH_IN_PROGRESS",
+                        "牌局进行中，不能退出房间");
+            }
             // Membership leave is completed by the Hall membership authority after this
             // fenced acknowledgement. It must not execute a gameplay command, advance the
             // gameplay stateVersion, persist a gameplay snapshot, or publish gameplay state.
@@ -2110,6 +2117,28 @@ public Map<String, Object> join(Map<String, Object> command) {
         value.put("eventId", result.eventId());
         value.put("commandId", result.commandId());
         return Map.copyOf(value);
+    }
+
+    private static boolean blocksManualSeatLeave(Map<String, Object> view) {
+        if (Boolean.TRUE.equals(view.get("roomFinished"))
+                || Boolean.TRUE.equals(view.get("matchFinished"))
+                || Boolean.TRUE.equals(view.get("roomTerminal"))
+                || Boolean.TRUE.equals(view.get("dissolved"))) return false;
+        Object rawPhase = view.get("phase");
+        if (!(rawPhase instanceof String) && view.get("state") instanceof String named) rawPhase = named;
+        String phase = rawPhase instanceof String named ? named.strip().toUpperCase(java.util.Locale.ROOT) : "";
+        long round = view.get("roundNo") instanceof Number number ? number.longValue()
+                : view.get("round") instanceof Number number ? number.longValue() : 0;
+        long limit = view.get("totalRounds") instanceof Number number ? number.longValue()
+                : view.get("roundLimit") instanceof Number number ? number.longValue() : 0;
+        if (phase.equals("DISSOLVED") || phase.equals("CLOSED")) return false;
+        if (phase.equals("FINISHED") && !"poker:pao-de-kuai".equals(view.get("family"))) return false;
+        boolean roundEnded = Boolean.TRUE.equals(view.get("finished"))
+                || java.util.Set.of("SETTLED", "SETTLEMENT", "FINISHED", "DIRECT_WIN", "ROUND_FINISHED", "ROUND_SETTLEMENT").contains(phase);
+        if (roundEnded && limit > 0 && round >= limit) return false;
+        if (Boolean.TRUE.equals(view.get("started")) || Boolean.TRUE.equals(view.get("cardsDealt"))) return true;
+        if (phase.isEmpty()) return false; // No new assumption for old room types without this projection.
+        return !java.util.Set.of("WAITING", "LOBBY", "NOT_STARTED", "OPEN").contains(phase);
     }
 
     private static boolean isTerminalAuthoritySession(
