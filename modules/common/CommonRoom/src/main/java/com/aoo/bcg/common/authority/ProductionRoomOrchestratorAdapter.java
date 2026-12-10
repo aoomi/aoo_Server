@@ -212,8 +212,8 @@ public final class ProductionRoomOrchestratorAdapter implements RoomOrchestrator
         }
         ExecuteResult result = requireResult(authority.execute(command), "EXECUTE");
         if (!sameGeneration(command.expectedIdentity(), result.identity())
-                || result.identity().stateVersion() != Math.addExact(
-                        command.expectedIdentity().stateVersion(), 1L)
+                || result.identity().stateVersion() != command.request().expectedResultStateVersion(
+                        command.expectedIdentity().stateVersion())
                 || !result.commandResult().requestId().equals(command.request().requestId())) {
             throw new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_IDENTITY_CONFLICT");
         }

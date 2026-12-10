@@ -367,7 +367,7 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
                 || !returned.roomInstanceId().equals(expected.roomInstanceId())
                 || returned.lifecycleEpoch() != expected.lifecycleEpoch()
                 || returned.fencingToken() != expected.fencingToken()
-                || returned.stateVersion() != Math.addExact(expected.stateVersion(), 1L)) {
+                || returned.stateVersion() != request.expectedResultStateVersion(expected.stateVersion())) {
             throw new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_RESULT_IDENTITY_CONFLICT");
         }
         return result;
@@ -787,6 +787,9 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
             IdempotencyKey key = new IdempotencyKey(command.request().authenticatedUserId(),
                     command.request().msgId(), roomId, command.request().roundNo(),
                     command.request().requestId());
+            if (command.request().isEphemeralRoomChat()) {
+                return executeRoomChat(command, route, room, stored, key);
+            }
             GameCommandResult committed = stateStore.findCommitted(room, command.request()).orElse(null);
             if (committed != null) {
                 return new RoomOrchestrator.ExecuteResult(
@@ -867,6 +870,53 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
                 else executeIdempotency.release(key);
                 throw failure;
             }
+        }
+    }
+
+    /**
+     * Quick chat uses the same room lease, runtime lock and membership checks
+     * as play, but must not advance the gameplay snapshot or run wallet/carry
+     * hooks. Preserve a retry receipt without storing the chat content.
+     */
+    private RoomOrchestrator.ExecuteResult executeRoomChat(
+            RoomOrchestrator.ExecuteCommand command, Route route, GameRoomHandle room,
+            RoomRuntimeIdentityStore.Entry stored, IdempotencyKey key) {
+        var session = room.requireAuthoritativeSession();
+        var request = command.request();
+        var currentState = session.authoritativeState();
+        requireExecutePermission(currentState, request);
+        var identity = authorityIdentity(route, stored.identity());
+        GameCommandResult previous = executeIdempotency.find(key).orElse(null);
+        if (previous != null) {
+            return new RoomOrchestrator.ExecuteResult(identity, previous, true);
+        }
+        requireNoRequestScopeConflict(key);
+        if (isTerminalAuthoritySession(session, currentState)) {
+            throw new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_ROOM_STATE_REJECTED");
+        }
+        GameProvider provider = games.require(route.gameId(), route.playVersion());
+        GameCommandHandler handler = provider.commandHandler().orElseThrow(() ->
+                new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_COMMAND_HANDLER_REQUIRED"));
+        if (!executeIdempotency.acquire(key, executeIdempotencyRetention)) {
+            throw new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_DUPLICATE_COMMAND");
+        }
+        try {
+            GameCommandResult handled = handler.handle(room, request);
+            if (handled == null || !request.requestId().equals(handled.requestId())) {
+                throw new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_RESULT_CONFLICT");
+            }
+            if (session.stateVersion() != identity.stateVersion()) {
+                throw new IllegalStateException("ROOM_CHAT_CHANGED_GAMEPLAY_STATE");
+            }
+            GameCommandResult result = handled.withTiming(clock.millis(), session.operationDeadline())
+                    .withAuthorityMetadata(identity.stateVersion(), request.sequence());
+            GameCommandResult receipt = new GameCommandResult(handled.msgId(), request.requestId(),
+                    Map.of("accepted", true, "messageId", request.requestId()));
+            executeIdempotency.save(key, receipt, executeIdempotencyRetention);
+            return new RoomOrchestrator.ExecuteResult(identity, result);
+        } catch (RuntimeException | Error failure) {
+            executeIdempotency.release(key);
+            throw failure;
         }
     }
 

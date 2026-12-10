@@ -412,14 +412,15 @@ public final class GameWebSocketRouter {
                     || !identity.roomInstanceId().equals(expected.roomInstanceId())
                     || identity.lifecycleEpoch() != expected.lifecycleEpoch()
                     || identity.fencingToken() != expected.fencingToken()
-                    || identity.stateVersion() != Math.addExact(expected.stateVersion(), 1L)) {
+                    || identity.stateVersion() != GameCommandRequest.expectedResultStateVersion(
+                        frame.msgId(), frame.body(), expected.stateVersion())) {
                 throw new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_RESULT_IDENTITY_CONFLICT");
             }
             OperationDeadline deadline = room.authoritativeSession()
                     .map(com.aoo.bcg.gamespi.AuthoritativeGameSession::operationDeadline)
                     .orElse(OperationDeadline.none());
             timeline.complete(roomId, frame.seq(), frame.requestId(), frame.msgId(), deadline);
-            return new RoutedResult(accepted, result, false, true);
+            return new RoutedResult(accepted, result, authorityResult.replayed(), !authorityResult.replayed());
         } catch (RuntimeException | Error failure) {
             timeline.fail(roomId, frame.seq(), frame.requestId(), frame.msgId(), failure);
             throw failure;

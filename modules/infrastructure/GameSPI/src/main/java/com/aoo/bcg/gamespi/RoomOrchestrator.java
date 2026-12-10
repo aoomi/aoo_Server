@@ -409,8 +409,12 @@ public interface RoomOrchestrator {
         }
     }
 
-    record ExecuteResult(RoomIdentity identity, GameCommandResult commandResult)
+    record ExecuteResult(RoomIdentity identity, GameCommandResult commandResult, boolean replayed)
             implements AuthorityResult {
+        public ExecuteResult(RoomIdentity identity, GameCommandResult commandResult) {
+            this(identity, commandResult, false);
+        }
+
         public ExecuteResult {
             Objects.requireNonNull(identity, "identity");
             Objects.requireNonNull(commandResult, "commandResult");

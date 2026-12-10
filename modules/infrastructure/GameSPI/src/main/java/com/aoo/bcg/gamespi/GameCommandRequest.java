@@ -21,6 +21,26 @@ public record GameCommandRequest(String msgId, String requestId, long sequence, 
         body = body == null ? CommandPayload.empty() : body;
     }
 
+    /**
+     * Only the authored text, preset text and face expressions use this
+     * message/action pair. Other room commands retain gameplay commit semantics.
+     */
+    public static boolean isEphemeralRoomChat(String msgId, Map<String, Object> body) {
+        return "common.room.dispatch".equals(msgId) && "quick_text".equals(body.get("action"));
+    }
+
+    public boolean isEphemeralRoomChat() {
+        return isEphemeralRoomChat(msgId, body.asMap());
+    }
+
+    public static long expectedResultStateVersion(String msgId, Map<String, Object> body, long previousVersion) {
+        return isEphemeralRoomChat(msgId, body) ? previousVersion : Math.addExact(previousVersion, 1L);
+    }
+
+    public long expectedResultStateVersion(long previousVersion) {
+        return expectedResultStateVersion(msgId, body.asMap(), previousVersion);
+    }
+
     public PlayerSeatIdentity playerSeatIdentity() {
         return new PlayerSeatIdentity(authenticatedUserId, seatId);
     }
