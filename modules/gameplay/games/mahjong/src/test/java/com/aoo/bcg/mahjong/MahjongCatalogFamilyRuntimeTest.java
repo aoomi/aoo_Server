@@ -28,6 +28,22 @@ class MahjongCatalogFamilyRuntimeTest {
         session.execute(commandRound(profile,roomId,1,0,0,10,"join",Map.of()));
         session.execute(commandRound(profile,roomId,2,0,1,20,"join",Map.of()));
         var restored=(CatalogMahjongFamilySession)provider.restoreAuthoritativeSession(session.authoritativeState()).orElseThrow();
+        for(boolean personal:List.of(false,true)) {
+            var copy=(CatalogMahjongFamilySession)provider.restoreAuthoritativeSession(session.authoritativeState()).orElseThrow();
+            copy.bindPlayerOwner(10,personal);
+            long before=copy.stateVersion();
+            assertThrows(IllegalStateException.class,()->copy.releaseWaitingSeats(Map.of(0,20L)));
+            copy.releaseWaitingSeats(Map.of(1,20L));
+            assertEquals(Map.of(0,10L),copy.waitingSeats());
+            assertEquals(before+1,copy.stateVersion());
+            assertThrows(IllegalStateException.class,()->copy.releaseWaitingSeats(Map.of(1,20L)));
+            copy.releaseWaitingSeats(Map.of(0,10L));
+            assertEquals(Map.of(),copy.authoritativeState().get("players"));
+            assertEquals(10L,copy.authoritativeState().get("ownerId"));
+            assertFalse(copy.isTerminal());
+            var empty=provider.restoreAuthoritativeSession(copy.authoritativeState()).orElseThrow();
+            assertEquals(Map.of(),empty.authoritativeState().get("players"));
+        }
         long waitingVersion=restored.stateVersion();
         restored.execute(new GameCommandRequest("common.room.join_req","reconnect-seat-1",3,
                 roomId,0,descriptor(profile).version(),"20",1,Map.of()));
@@ -58,6 +74,8 @@ class MahjongCatalogFamilyRuntimeTest {
         assertThrows(IllegalArgumentException.class,()->restored.execute(
                 commandRound(profile,roomId,12,2,0,10,"start",Map.of())));
         restored.execute(commandRound(profile,roomId,13,0,0,10,"start",Map.of()));
+        assertTrue(restored.waitingSeats().isEmpty());
+        assertThrows(IllegalStateException.class,()->restored.releaseWaitingSeats(Map.of(0,10L)));
         long startedVersion=restored.stateVersion();
         assertEquals(1,restored.viewFor(10).get("roundNo"));
         assertEquals("PLAYING",restored.authoritativeState().get("roomState"));

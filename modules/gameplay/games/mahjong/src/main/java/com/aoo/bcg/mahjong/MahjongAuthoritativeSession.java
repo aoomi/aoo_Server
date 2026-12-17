@@ -291,8 +291,7 @@ public final class MahjongAuthoritativeSession implements com.aoo.bcg.common.roo
         case "leave"->{
             if(referenceRules()==null)throw new IllegalArgumentException("unsupported Mahjong action");requireSeat(player,r.seatId());
             if(state!=null)throw new IllegalStateException("dealt room requires dissolution");
-            players.remove(r.seatId());readySeats.remove(r.seatId());admissions.remove(player);
-            referenceOfflineSince.remove(player);referencePresentAccounts.remove(player);
+            clearWaitingSeat(r.seatId(),player);
             if(hasPlayerOwner() && (player==ownerId||players.isEmpty())){referenceTerminal=true;referenceTerminalReason="OWNER_LEFT";}
             Map<String,Object> left=new LinkedHashMap<>(viewFor(player));left.put("roomMemberLeft",true);left.put("roomMemberLeftAccountId",player);body=Map.copyOf(left);
         }
@@ -318,6 +317,30 @@ public final class MahjongAuthoritativeSession implements com.aoo.bcg.common.roo
         case "dingque"->{requireSeat(player,r.seatId());requireOpeningPhase(true);MahjongSuit suit=com.aoo.bcg.gamespi.StrictEnumDecoder.byName(MahjongSuit.class,String.valueOf(r.body().get("suit")).toUpperCase(java.util.Locale.ROOT));MahjongRegionalRules.OpeningSelections selections=state.openingSelections().submitMissingSuit(r.seatId(),suit);state=state.replaceAll(state.wall(),state.hands(),state.currentSeat(),state.currentSeatHasDrawn(),state.lastDiscard(),state.lastDiscardSeat(),state.window(),false,-1,state.melds(),state.winners(),state.lastDrawnTile(),selections);body=viewFor(player);}
         default->{requireSeat(player,r.seatId());if(state==null)throw new IllegalStateException("round not started");MahjongOperation operation=com.aoo.bcg.gamespi.StrictEnumDecoder.byName(MahjongOperation.class,op.toUpperCase(java.util.Locale.ROOT));if(configured&&operation==MahjongOperation.CHI)throw new IllegalArgumentException("chengdu1001 does not allow chi");if(openingPending()){if(referenceRules()!=null)throw new IllegalStateException("opening selection required");completeOpeningByTimeout();}int tile=number(r.body(),"tile",0);int gangType=0;if(configured&&operation==MahjongOperation.GANG){if(!r.body().containsKey("stateVersion")||longValue(r.body().get("stateVersion"))!=stateVersion)throw new IllegalStateException("stale gang candidate");gangType=number(r.body(),"type",0);tile=number(r.body(),"mahjongId",0);if(!gangCandidates(r.seatId()).contains(new GangCandidate(gangType,tile)))throw new IllegalStateException("gang candidate is not available");}List<Integer> consumed=configured&&gangType==2?List.of(tile,tile,tile):numbers(r.body().get("consumedTiles"));if(operation==MahjongOperation.DISCARD&&family.ruleSet() instanceof ConfiguredMahjongRuleSet reference)reference.validateDiscard(r.seatId(),tile,state);MahjongCommand command=new MahjongCommand(r.seatId(),operation,tile,consumed,gangType);state=referenceRules()==null?new MahjongCoreEngine().execute(state,command,family.ruleSet()):executeReference(command);body=viewFor(player);}
     }if(referenceRules()!=null&&!op.equals("state")&&!op.equals("hint")&&!op.equals("trusteeship")){referenceMissedOperations.remove(r.seatId());referenceHostingSeats.remove(r.seatId());}if(!op.equals("state")&&!op.equals("hint"))stateVersion=Math.addExact(stateVersion,1);if(state!=null&&!state.finished()&&!op.equals("state")&&!op.equals("hint"))operationDeadline=OperationDeadline.open(op,state.currentSeat(),activeTimeout(),time);if(referenceRules()!=null&&state!=null&&!state.finished()&&((op.equals("exchange")||op.equals("dingque"))&&priorOpeningPhase.equals(openingPhase())||priorState!=null&&!priorState.window().isEmpty()&&!state.window().isEmpty()&&priorState.lastDiscard()==state.lastDiscard()&&priorState.lastDiscardSeat()==state.lastDiscardSeat()))operationDeadline=priorDeadline;if(state!=null&&state.finished())operationDeadline=OperationDeadline.none();return new GameCommandResult(r.msgId().replace("_req","_resp"),r.requestId(),body);}
+    synchronized Map<Integer,Long> waitingSeats() {
+        return state==null && roundNo==0 && !referenceTerminal && referenceVote==null
+                && referenceRules()!=null ? Map.copyOf(players) : Map.of();
+    }
+
+    synchronized void releaseWaitingSeats(Map<Integer,Long> departures) {
+        if(departures.isEmpty() || !waitingSeats().entrySet().containsAll(departures.entrySet()))
+            throw new IllegalStateException("WAITING_MEMBER_CONFLICT");
+        long next=Math.incrementExact(stateVersion);
+        departures.forEach(this::clearWaitingSeat);
+        stateVersion=next;
+    }
+
+    private void clearWaitingSeat(int seat,long player) {
+        players.remove(seat);
+        readySeats.remove(seat);
+        continueSeats.remove(seat);
+        admissions.remove(player);
+        referenceOfflineSince.remove(player);
+        referencePresentAccounts.remove(player);
+        referenceHostingSeats.remove(seat);
+        referenceMissedOperations.remove(seat);
+    }
+
     @Override public synchronized long stateVersion(){return stateVersion;}
     private void requireFirstRound(GameCommandRequest request){
         // A waiting room publishes round 0; legacy callers address its prospective round 1.

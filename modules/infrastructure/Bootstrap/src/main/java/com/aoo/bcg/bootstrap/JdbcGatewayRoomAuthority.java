@@ -2182,7 +2182,8 @@ public Map<String, Object> join(Map<String, Object> command) {
                         "stateVersion",fresh.runtimeIdentity().stateVersion(),"participantRole","SEATED");
             }
         }
-        if (!spectatorEntry && !(session instanceof com.aoo.bcg.gamespi.WaitingSeatAuthority)) {
+        if (!spectatorEntry && (!(session instanceof com.aoo.bcg.gamespi.WaitingSeatAuthority)
+                || DepartedFirstReady.supports(games.require(room.gameId(), room.playVersion())))) {
             room=releaseFencedDeparturesBeforeJoin(room,route,accountId,seatNo,requestId,
                     String.valueOf(command.getOrDefault("traceId",requestId)));
             session=room.requireAuthoritativeSession();
@@ -2609,6 +2610,7 @@ public Map<String, Object> join(Map<String, Object> command) {
     private void processRoomLifecycles() {
         if (maintenanceDue()) {
             try{finishInterruptedRemovals();}catch(RuntimeException failure){System.err.println("room removal recovery deferred cause="+failure.getMessage());}
+            retryWaitingDepartures();
             try{closeDurableFinalRooms();}catch(RuntimeException failure){System.err.println("final room closure recovery deferred cause="+failure.getMessage());}
             try{closeDurableInactiveRooms();}catch(RuntimeException failure){System.err.println("inactive room closure recovery deferred cause="+failure.getMessage());}
         }
@@ -2919,6 +2921,14 @@ public Map<String, Object> join(Map<String, Object> command) {
 
     private void finishAutomaticRemoval(long roomId,long fence){try(Connection c=dataSource.getConnection()){c.setAutoCommit(false);try(PreparedStatement route=c.prepareStatement("UPDATE aoo_room_authority_route SET lifecycle_state='REMOVED',updated_at=CURRENT_TIMESTAMP(3) WHERE room_id=? AND fencing_token=? AND lifecycle_state='REMOVING'");PreparedStatement snapshot=c.prepareStatement("DELETE FROM aoo_room_snapshot WHERE room_id=?")){route.setLong(1,roomId);route.setLong(2,fence);if(route.executeUpdate()!=1)throw new SecurityException("等待房间解散失去权威状态");snapshot.setLong(1,roomId);snapshot.executeUpdate();c.commit();}catch(Exception failure){c.rollback();throw failure;}}catch(Exception failure){if(failure instanceof RuntimeException runtime)throw runtime;throw new IllegalStateException("等待房间可恢复状态清理失败",failure);}}
 
+    private void finishVacatedRoom(long room,long fence,long version) {
+        String key=VacatedWaitingRoom.request(room,version);
+        hallLifecycle.close(room,key,key,"EMPTY_WAITING_ROOM");
+        rooms.remove(room);
+        transition(room,fence,"REMOVED");
+        roomLocks.remove(room);
+    }
+
     private void finishInterruptedRemovals() {
         List<Object[]> pending=new ArrayList<>();
         try(Connection connection=dataSource.getConnection();PreparedStatement statement=connection.prepareStatement("SELECT room_id,fencing_token,last_request_id FROM aoo_room_authority_route WHERE node_id=? AND lifecycle_state='REMOVING' ORDER BY room_id")) {
@@ -2936,6 +2946,11 @@ public Map<String, Object> join(Map<String, Object> command) {
             if(snapshot.fencingToken()==fence
                     && FinalSettlementExpiry.matchingRecovery(priorRequest,roomId,snapshot.authoritativeState())){
                 finishFinalSettlementExit(roomId,fence,priorRequest);
+                continue;
+            }
+            if(snapshot.fencingToken()==fence && VacatedWaitingRoom.empty(snapshot.authoritativeState())
+                    && VacatedWaitingRoom.request(roomId,snapshot.stateVersion()).equals(priorRequest)){
+                finishVacatedRoom(roomId,fence,snapshot.stateVersion());
                 continue;
             }
             if(!automaticExpiration&&!Boolean.TRUE.equals(snapshot.authoritativeState().get("dissolved")))
@@ -3600,6 +3615,26 @@ public Map<String, Object> join(Map<String, Object> command) {
         if (requested == null) releaseWaitingMembers(restored, prior);
     }
 
+    // Late Hall commits and failed transactions must not strand seats until another join.
+    private void retryWaitingDepartures() {
+        var pending=new java.util.HashSet<Long>();
+        try(var c=dataSource.getConnection();var q=c.prepareStatement("""
+                SELECT a.room_id FROM aoo_room_authority_route a
+                JOIN aoo_room_snapshot s ON s.room_id=a.room_id AND s.fencing_token=a.fencing_token
+                WHERE a.node_id=? AND a.lifecycle_state='ACTIVE' AND a.first_round_started_at IS NULL
+                  AND EXISTS(SELECT 1 FROM aoo_hall_room_member m WHERE m.room_id=a.room_id
+                    AND m.status='LEFT' AND m.left_at>=s.captured_at)
+                """)) {
+            q.setString(1,nodeId);
+            try(var r=q.executeQuery()){while(r.next())pending.add(r.getLong(1));}
+        }catch(SQLException failure){
+            System.err.println("waiting departure retry deferred");
+            return;
+        }
+        for(var room:rooms.snapshot())if(pending.contains(room.roomId()))
+            verifyWaitingDeparture(room.roomId(),room.runtimeIdentity());
+    }
+
     private void verifyWaitingDeparture(long roomId, RoomRuntimeIdentity expected) {
         try {
             RoomOrderedExecutor.global().execute(roomId, () -> {
@@ -3618,10 +3653,15 @@ public Map<String, Object> join(Map<String, Object> command) {
     private GameRoomHandle releaseWaitingMembers(GameRoomHandle room, RoomRuntimeIdentity expected) {
         if (!(room.requireAuthoritativeSession() instanceof com.aoo.bcg.gamespi.WaitingSeatAuthority seats)
                 || seats.waitingSeats().isEmpty()) return room;
-        var advanced = stateStore.reconcileWaitingMembers(room, games.require(room.gameId(), room.playVersion()), expected);
+        var advanced = stateStore.reconcileWaitingMembers(room, games.require(room.gameId(), room.playVersion()), expected, nodeId);
         if (advanced != room) {
             rooms.restoreRuntimeFromDurable(room, advanced);
             long version = advanced.runtimeIdentity().stateVersion();
+            if (VacatedWaitingRoom.empty(advanced.requireAuthoritativeSession().authoritativeState())
+                    && "REMOVING".equals(route(room.roomId()).state())) {
+                finishVacatedRoom(room.roomId(),advanced.runtimeIdentity().fencingToken(),version);
+                return advanced;
+            }
             broadcasts.publishAuthoritativeState(room.roomId(), "waiting-release-" + room.roomId() + "-" + version,
                     "waiting-release-" + room.roomId(), version);
         }
