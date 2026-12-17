@@ -2,7 +2,6 @@ package com.aoo.bcg.poker;
 
 import com.aoo.bcg.gamespi.AuthoritativeSessionCommandHandler;
 import com.aoo.bcg.gamespi.CommandPayload;
-import com.aoo.bcg.gamespi.CommandPayload;
 import com.aoo.bcg.gamespi.GameCommandHandler;
 import com.aoo.bcg.gamespi.GameCommandRequest;
 import com.aoo.bcg.gamespi.GameCommandResult;
@@ -23,15 +22,24 @@ public final class PokerDispatchCommandHandler implements GameCommandHandler {
         // envelope.  They must still carry the lifecycle completion marker; otherwise the
         // Gateway persists the vote but never invokes its terminal room-close chain.
         if (!request.msgId().startsWith("poker.")) {
+            if ("common.room.dispatch".equals(request.msgId())
+                    && room.requireAuthoritativeSession() instanceof PokerAuthoritativeSession session
+                    && session.usesFrozenWaitingRoster()) {
+                // Gameplay uses the authenticated typed routes. Only public chat uses this envelope.
+                Object action = request.body().get("action");
+                if (!request.isEphemeralRoomChat() && !"voice".equals(action))
+                    throw new IllegalArgumentException("unsupported common room dispatch action");
+            }
             logDissolve("received", room, request, request.msgId());
             GameCommandResult result = decorateTerminal(room, authority.handle(room, request));
             logDissolve("completed", room, request, result.msgId());
             return result;
         }
-        requireBusinessCode(room, request.msgId());
+        String code = requireBusinessCode(room, request.msgId());
         String action = request.body().requireString("action");
         Map<String,Object> payload = payload(request.body().get("payload"));
-        String operation = operation(action, payload);
+        String operation = code != null && PdkBusinessCodes.XML_OPENINGS.contains(code)
+                ? openingAction(action) : operation(action, payload);
         logDissolve("received", room, request, operation);
         GameCommandRequest normalized = new GameCommandRequest("poker." + operation + "_req",
                 request.requestId(), request.sequence(), request.roomId(), request.roundNo(),
@@ -78,7 +86,7 @@ public final class PokerDispatchCommandHandler implements GameCommandHandler {
                 result.serverTimeEpochMillis(), result.operationDeadline());
     }
 
-    private static void requireBusinessCode(GameRoomHandle room, String msgId) {
+    private static String requireBusinessCode(GameRoomHandle room, String msgId) {
         String expected = switch (room.gameId()) {
             case 2001 -> PdkBusinessCodes.CHENGDU;
             case 2002 -> PdkBusinessCodes.NEIJIANG;
@@ -110,10 +118,19 @@ public final class PokerDispatchCommandHandler implements GameCommandHandler {
             case 2028 -> PdkBusinessCodes.FUZHOU;
             default -> null;
         };
-        if (expected == null) return;
+        if (expected == null) return null;
         String prefix = "poker." + expected + ".";
-        if (msgId.startsWith(prefix)) return;
+        if (PdkBusinessCodes.XML_OPENINGS.contains(expected)
+                ? msgId.equals(prefix + "dispatch") : msgId.startsWith(prefix)) return expected;
         throw new SecurityException("poker business code does not match room gameId");
+    }
+
+    private static String openingAction(String action) {
+        return switch (action) {
+            case "robDealer" -> "rob_dealer";
+            case "selectCards" -> "select_cards";
+            default -> throw new IllegalArgumentException("unsupported PDK dispatch action");
+        };
     }
 
     private static String operation(String action, Map<String,Object> payload) {

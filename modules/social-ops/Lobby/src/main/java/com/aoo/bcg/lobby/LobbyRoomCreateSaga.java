@@ -12,15 +12,54 @@ public class LobbyRoomCreateSaga {
     private final Store store; private final BillingPort billing; private final RoomPort rooms; private final RuleNormalizer normalizer; private final AuthorityPort authority;
     public LobbyRoomCreateSaga(Store store,BillingPort billing,RoomPort rooms,RuleNormalizer normalizer,AuthorityPort authority){this.store=Objects.requireNonNull(store);this.billing=Objects.requireNonNull(billing);this.rooms=Objects.requireNonNull(rooms);this.normalizer=Objects.requireNonNull(normalizer);this.authority=Objects.requireNonNull(authority);}
 
-    public Map<String,Object> create(long account,String requestId,Map<String,Object> request){return create(Command.parse(account,requestId,request,CreationOrigin.PUBLIC));}
+    public Map<String,Object> create(long account,String requestId,Map<String,Object> request){rejectContinuationKey(requestId);return create(Command.parse(account,requestId,request,CreationOrigin.PUBLIC));}
     /** Trusted Bootstrap entry after ClubDispatchService resolved an existing template for this member. */
-    public Map<String,Object> createClubTemplate(long account,String requestId,Map<String,Object> request){return create(Command.parse(account,requestId,request,CreationOrigin.CLUB_TEMPLATE_ENTRY));}
-    private Map<String,Object> create(Command command){Command normalized=Objects.requireNonNull(normalizer.normalize(Objects.requireNonNull(command)),"normalized command");State initial=store.begin(normalized);
+    public Map<String,Object> createClubTemplate(long account,String requestId,Map<String,Object> request){rejectContinuationKey(requestId);return create(Command.parse(account,requestId,request,CreationOrigin.CLUB_TEMPLATE_ENTRY));}
+    static void rejectContinuationKey(String key){if(key!=null&&key.startsWith("chengdu-rematch:"))throw HallError.bad("HALL_REQUEST_ID_CONFLICT","reserved continuation key");}
+    /** Internal continuation of a verified terminal source, never the public normalize-and-create route. */
+    Map<String,Object> createVerifiedChengduContinuation(ChengduRematchPolicy.Plan plan,long targetRoom,
+            Map<String,Object> admission,String traceId) {
+        var published=GameIdentityPolicy.currentByCode("mahjong1000").orElseThrow();
+        if(targetRoom<=0||targetRoom==plan.sourceRoomId()||plan.lockedRules().isEmpty())
+            throw HallError.bad("HALL_REMATCH_INVALID_TARGET","新房间权威标识无效");
+        Map<String,Object> request=new LinkedHashMap<>(admission);
+        request.put("roomId",targetRoom);
+        request.put("gameId",published.gameId());
+        request.put("playVersion",published.playVersion());
+        request.put("clientVersion","3.8.8");
+        request.put("stateVersion",1);
+        request.put("ruleRevision",plan.revision().asMap());
+        request.put("scope",plan.origin().scope().asMap());
+        request.put("rules",plan.lockedRules());
+        request.put("_traceId",traceId);
+        Command command=Command.parse(plan.actorAccountId(),plan.operationKey(),request,plan.creationOrigin())
+                .withValidatedRules(plan.lockedRules());
+        return execute(command,command,false);
+    }
+
+    private Map<String,Object> create(Command command){
+        return execute(command,Objects.requireNonNull(normalizer.normalize(Objects.requireNonNull(command)),"normalized command"),false);
+    }
+    private volatile HallSeatCommandGate seatCommands;
+    public void installSeatCommandGate(HallSeatCommandGate gate){
+        if(seatCommands!=null)throw new IllegalStateException("seat command guard already installed");
+        seatCommands=Objects.requireNonNull(gate);
+    }
+    private Map<String,Object> execute(Command command,Command normalized,boolean finalRecovery){
+        var gate=seatCommands;
+        return gate==null?runSaga(command,normalized,finalRecovery):
+               gate.run(normalized.accountId(),normalized.requestId(),HallSeatCommandGate.Kind.CREATE,
+                       ()->runSaga(command,normalized,finalRecovery));
+    }
+    private Map<String,Object> runSaga(Command command,Command normalized,boolean finalRecovery){
+        State initial=finalRecovery?store.find(normalized.requestId()):store.begin(normalized);
         if(!initial.requestHash().equals(normalized.requestHash()))throw HallError.conflict("HALL_REQUEST_ID_CONFLICT","requestId was reused with different input");
         String token=UUID.randomUUID().toString();if(!store.acquire(normalized.requestId(),token,PROCESSING_LEASE))throw HallError.conflict("HALL_CREATE_IN_PROGRESS","room creation is already in progress");
         try{
             State state=store.find(normalized.requestId());
             if(state.step()==Step.CONFIRMED)return state.response();
+            if(finalRecovery&&state.step()!=Step.AUTHORITY_CREATED)
+                throw new FinalConfirmationRecoveryException("original final confirmation state changed",null);
             if(state.step()==Step.COMPENSATED)throw HallError.conflict("HALL_CREATE_COMPENSATED","previous room creation was compensated; use a new requestId");
             if(state.step()==Step.COMPENSATION_PENDING){
                 boolean pending=compensate(command,state,new IllegalStateException("retry compensation"));
@@ -48,11 +87,28 @@ public class LobbyRoomCreateSaga {
                 catch(RuntimeException failure){throw new FinalConfirmationRecoveryException("final room confirmation persistence requires recovery",failure);}
             }catch(AuthorityPersistenceException failure){throw failure;}
             catch(FinalConfirmationRecoveryException failure){throw failure;}
-            catch(RuntimeException failure){compensate(normalized,state,failure);throw failure;}
+            catch(RuntimeException failure){
+                if(finalRecovery)throw new FinalConfirmationRecoveryException("original final confirmation requires recovery",failure);
+                compensate(normalized,state,failure);throw failure;
+            }
         }finally{store.release(normalized.requestId(),token);}
     }
 
-    public RecoveryReport recoverPending(int limit){int completed=0,pending=0;List<String> failures=new ArrayList<>();for(Pending item:store.pending(Math.max(1,Math.min(limit,256))))try{CreationOrigin origin=CreationOrigin.persisted(item.request().get("_creationOrigin"));create(Command.parse(item.accountId(),item.requestId(),item.request(),origin));completed++;}catch(HallError error){if(!"HALL_CREATE_IN_PROGRESS".equals(error.code())){pending++;failures.add(item.requestId()+':'+error.code());}}catch(RuntimeException error){pending++;failures.add(item.requestId()+':'+error.getClass().getSimpleName());}return new RecoveryReport(completed,pending,List.copyOf(failures));}
+    public RecoveryReport recoverPending(int limit){int completed=0,pending=0;List<String> failures=new ArrayList<>();for(Pending item:store.pending(Math.max(1,Math.min(limit,256))))try{
+        var finalCommand=item.requestId().startsWith("chengdu-rematch:")
+                ? store.recoverVerifiedChengduContinuation(item)
+                : store.recoverValidatedOpenRoom(item);
+        if(finalCommand.isPresent()){
+            // This command already passed normalization on the original request.
+            // Resubmit the same identity and lease through the idempotent final step.
+            var verified=finalCommand.orElseThrow();
+            execute(verified,verified,true);
+        }else{
+            CreationOrigin origin=CreationOrigin.persisted(item.request().get("_creationOrigin"));
+            create(Command.parse(item.accountId(),item.requestId(),item.request(),origin));
+        }
+        completed++;
+    }catch(HallError error){if(!"HALL_CREATE_IN_PROGRESS".equals(error.code())){pending++;failures.add(item.requestId()+':'+error.code());}}catch(RuntimeException error){pending++;failures.add(item.requestId()+':'+error.getClass().getSimpleName());}return new RecoveryReport(completed,pending,List.copyOf(failures));}
     private boolean compensate(Command command,State state,RuntimeException failure){if(state.step()==Step.CONFIRMED||state.step()==Step.COMPENSATED)return false;Step origin=state.step()==Step.COMPENSATION_PENDING?state.compensationOrigin():state.step();if(origin==null)throw new IllegalStateException("room saga compensation origin missing",failure);boolean pending=false;if(origin.ordinal()>=Step.AUTHORITY_CREATED.ordinal())try{authority.destroy(command,state.response());}catch(RuntimeException ignored){pending=true;}if(origin.ordinal()>=Step.REGISTERED.ordinal())try{rooms.remove(command);}catch(RuntimeException ignored){pending=true;}try{billing.release(command);}catch(RuntimeException ignored){pending=true;}store.fail(command.requestId(),state.version(),pending?Step.COMPENSATION_PENDING:Step.COMPENSATED,origin,failure.getClass().getSimpleName());return pending;}
     private static boolean before(Step current,Step target){return current.ordinal()<target.ordinal();}
     private static long fencing(Map<String,Object> lease){Object value=lease.get("fencingToken");if(!(value instanceof Number number)||number.longValue()<=0)throw new IllegalStateException("authority fencing token missing");return number.longValue();}
@@ -138,7 +194,12 @@ public class LobbyRoomCreateSaga {
     public record Pending(long accountId,String requestId,Map<String,Object>request){}
     public record RecoveryReport(int completed,int pending,List<String>failures){}
     @FunctionalInterface public interface RuleNormalizer{Command normalize(Command command);}
-    public interface Store{State begin(Command command);State find(String requestId);State advance(String requestId,long expectedVersion,Step step,Map<String,Object>response);void fail(String requestId,long expectedVersion,Step step,Step compensationOrigin,String reason);default boolean acquire(String requestId,String token,Duration lease){return true;}default void release(String requestId,String token){}default List<Pending>pending(int limit){return List.of();}}
+    public interface Store{State begin(Command command);State find(String requestId);State advance(String requestId,long expectedVersion,Step step,Map<String,Object>response);void fail(String requestId,long expectedVersion,Step step,Step compensationOrigin,String reason);default boolean acquire(String requestId,String token,Duration lease){return true;}default void release(String requestId,String token){}default List<Pending>pending(int limit){return List.of();}
+        default Optional<Command> recoverValidatedOpenRoom(Pending pending){return Optional.empty();}
+        default Optional<Command> recoverVerifiedChengduContinuation(Pending pending){
+            throw HallError.conflict("HALL_REMATCH_RECOVERY_PENDING","续开需要原请求和权限确认");
+        }
+    }
     public interface BillingPort{void reserve(Command command);void confirm(Command command);void release(Command command);}
     public record RoomConfirmation(Map<String,Object> response,boolean previouslyConfirmed){public RoomConfirmation{response=Map.copyOf(Objects.requireNonNull(response));}}
     /** A final confirmation or its durable recovery is uncertain; never compensate a confirmed room. */

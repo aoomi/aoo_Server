@@ -32,6 +32,7 @@ public final class GatewayWebSocketFrameHandler extends SimpleChannelInboundHand
         Iterable<Broadcast> publish(ConnectionSession session, WebSocketFrame request, GameCommandResult result);
         default void connected(ChannelHandlerContext context,ConnectionIdentity identity,ConnectionSession session){}
         default void disconnected(ChannelHandlerContext context){}
+        default int scopedMagicAudienceVersion(ChannelHandlerContext context,ConnectionSession session){return 0;}
         static BroadcastSink none() { return (session, request, result) -> java.util.List.of(); }
     }
     public record Broadcast(String msgId,String requestId,Map<String,Object> body) {
@@ -54,6 +55,14 @@ public final class GatewayWebSocketFrameHandler extends SimpleChannelInboundHand
         static HandoffOwnerRegistrar none() { return (identity, session) -> { }; }
     }
 
+    /** Optional scoped continuation hook. Ordinary heartbeats and READY traffic do not use it. */
+    public interface RoomContinuation {
+        default boolean summary(ConnectionIdentity identity,ConnectionSession session){return false;}
+        default void summaryClosed(ConnectionIdentity identity,ConnectionSession session){}
+        default boolean permitsFirstReady(ConnectionIdentity identity,ConnectionSession session,String requestId){return false;}
+        static RoomContinuation disabled(){return new RoomContinuation(){};}
+    }
+
     private static final TypeReference<Map<String,Object>> MAP = new TypeReference<>() { };
     private final ConnectionIdentity identity;
     private final GameWebSocketRouter router;
@@ -61,6 +70,25 @@ public final class GatewayWebSocketFrameHandler extends SimpleChannelInboundHand
     private final BroadcastSink broadcasts;
     private final NonRoomDispatcher nonRoom;
     private final HandoffOwnerRegistrar handoffOwnerRegistrar;
+    private final RoomContinuation continuation;
+    private RoomPortraitLease portraits;
+    @FunctionalInterface
+    public interface RoomMaskedPlayerIds {
+        String read(ConnectionIdentity viewer, ConnectionSession binding, int targetSeat, long expectedOccupant);
+    }
+    private RoomMaskedPlayerIds maskedPlayerIds;
+    public GatewayWebSocketFrameHandler roomMaskedPlayerIds(RoomMaskedPlayerIds reader) {
+        if (session != null) throw new IllegalStateException("scope already active");
+        maskedPlayerIds = reader;
+        return this;
+    }
+    /** Opt in only after the production authority has wired a read-only album port. */
+    public GatewayWebSocketFrameHandler roomPortraits(RoomPortraitLease scoped) {
+        if (session != null) throw new IllegalStateException("scope already active");
+        portraits = scoped;
+        return this;
+    }
+    private boolean summaryReported;
     private final ObjectMapper json;
     private final Clock clock;
     private ConnectionSession session;
@@ -93,10 +121,17 @@ public final class GatewayWebSocketFrameHandler extends SimpleChannelInboundHand
     public GatewayWebSocketFrameHandler(ConnectionIdentity identity, GameWebSocketRouter router,
             SessionResolver sessions, BroadcastSink broadcasts, NonRoomDispatcher nonRoom,
             HandoffOwnerRegistrar handoffOwnerRegistrar, ObjectMapper json, Clock clock) {
+        this(identity,router,sessions,broadcasts,nonRoom,handoffOwnerRegistrar,json,clock,RoomContinuation.disabled());
+    }
+
+    public GatewayWebSocketFrameHandler(ConnectionIdentity identity, GameWebSocketRouter router,
+            SessionResolver sessions, BroadcastSink broadcasts, NonRoomDispatcher nonRoom,
+            HandoffOwnerRegistrar handoffOwnerRegistrar, ObjectMapper json, Clock clock,RoomContinuation continuation) {
         this.identity=Objects.requireNonNull(identity);this.router=Objects.requireNonNull(router);
         this.sessions=Objects.requireNonNull(sessions);this.broadcasts=Objects.requireNonNull(broadcasts);
         this.nonRoom=Objects.requireNonNull(nonRoom);
         this.handoffOwnerRegistrar=Objects.requireNonNull(handoffOwnerRegistrar);
+        this.continuation=Objects.requireNonNull(continuation);
         this.json=Objects.requireNonNull(json);this.clock=Objects.requireNonNull(clock);
     }
 
@@ -123,6 +158,11 @@ public final class GatewayWebSocketFrameHandler extends SimpleChannelInboundHand
             }
             if(session==null){SessionBinding binding=sessions.resolve(identity,request);session=bindAuthenticatedRoomSession(binding);broadcasts.connected(ctx,identity,session);}
             session=withLastSequence(session,request.seq()-1);
+            if(request.requestId().startsWith("chengdu-rematch-ready:")
+                    && (!"common.room.ready_req".equals(request.msgId()) || request.roundNo()!=0
+                    || !sameTicketScope() || !session.roomId().equals(request.roomId())
+                    || !session.playVersion().equals(request.playVersion()) || !continuation.permitsFirstReady(identity,session,request.requestId())))
+                throw new IllegalArgumentException("ROOM_REMATCH_FIRST_READY_NOT_AUTHORIZED");
             GameWebSocketRouter.RoutedResult routed=router.route(session,request);session=routed.session();
             GameCommandResult result=routed.result();
             Map<String,Object> response=new LinkedHashMap<>();
@@ -202,9 +242,106 @@ public final class GatewayWebSocketFrameHandler extends SimpleChannelInboundHand
     }
 
     @Override public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) { close(ctx,WebSocketCloseStatus.INTERNAL_SERVER_ERROR,"gateway failure"); }
-    @Override public void channelInactive(ChannelHandlerContext ctx){GatewaySessionRegistry.global().disconnected(ctx.channel());broadcasts.disconnected(ctx);}
+    @Override public void channelInactive(ChannelHandlerContext ctx){
+        try { if(summaryReported && session!=null)continuation.summaryClosed(identity,session); }
+        catch(RuntimeException ignored) { /* The summary lease expires if close cannot be recorded. */ }
+        finally { GatewaySessionRegistry.global().disconnected(ctx.channel());broadcasts.disconnected(ctx); }
+    }
+
+    private boolean sameTicketScope(){
+        return identity.roomScoped() && session!=null && session.seatId()==identity.seatId()
+                && Long.toString(identity.roomId()).equals(session.roomId())
+                && Long.toString(identity.userId()).equals(session.userId())
+                && identity.playVersion().equals(session.playVersion());
+    }
 
     private void heartbeat(ChannelHandlerContext ctx, WebSocketFrame request) throws Exception {
+        Object raw=request.body().get("payload");
+        if (raw instanceof Map<?,?> target && target.containsKey("roomSeatIdProbe")) {
+            Map<String,Object> reply = Map.of("serverTime", clock.millis());
+            if (maskedPlayerIds != null && ctx.channel().isActive() && sameTicketScope()
+                    && session.seatId() >= 0 && target.size() == 3
+                    && Integer.valueOf(1).equals(target.get("roomSeatIdProbe"))
+                    && target.get("targetSeatId") instanceof Integer seat && seat >= 0 && seat < 10
+                    && seat != session.seatId()) {
+                Object rawPlayer = target.get("expectedTargetPlayerId");
+                if ((rawPlayer instanceof Integer || rawPlayer instanceof Long)
+                        && ((Number)rawPlayer).longValue() > 0) {
+                    var bound = session;
+                    try {
+                        var value = maskedPlayerIds.read(identity,bound,seat,((Number)rawPlayer).longValue());
+                        if (value != null && value.matches("[1-9][0-9]\\*{2,251}[0-9]{2}")
+                                && session == bound && ctx.channel().isActive()) {
+                            reply = Map.of("serverTime",clock.millis(),"roomSeatIdVersion",1,
+                                    "roomId",bound.roomId(),"playVersion",bound.playVersion(),
+                                    "viewerSeatId",bound.seatId(),"targetSeatId",seat,"maskedDisplayId",value);
+                        }
+                    } catch (RuntimeException unavailable) { /* no fallback to an internal or unmasked ID */ }
+                }
+            }
+            if (ctx.channel().isActive()) success(ctx,request,reply,false);
+            return;
+        }
+        if (raw instanceof Map<?,?> profile && Integer.valueOf(1).equals(profile.get("roomPortraitProbe"))) {
+            if(portraits==null || !sameTicketScope()){
+                success(ctx,request,Map.of("serverTime",clock.millis()),false);
+                return;
+            }
+            var verified=session;
+            try {
+                RoomPortraitLease.execute(()->{
+                    Map<String,Object> response=new LinkedHashMap<>();
+                    response.put("serverTime",clock.millis());
+                    try {
+                        var lease=portraits.issue(ctx.channel(),identity,verified);
+                        response.put("roomPortraitLease",lease.token());
+                        response.put("roomPortraitLeaseMs",lease.remainingMs());
+                    } catch(RuntimeException denied) {
+                        System.getLogger(GatewayWebSocketFrameHandler.class.getName()).log(System.Logger.Level.DEBUG, "Optional room portrait lease unavailable: {0}", denied.getClass().getSimpleName());
+                    }
+                    ctx.executor().execute(()->{
+                        if(!ctx.channel().isActive())return;
+                        try {
+                            if(session==null || !session.connectionId().equals(verified.connectionId())
+                                    || session.generation()!=verified.generation() || session.seatId()!=verified.seatId())
+                                success(ctx,request,Map.of("serverTime",clock.millis()),false);
+                            else success(ctx,request,response,false);
+                        }catch(Exception ignored){/* connection already closing */}
+                    });
+                });
+            } catch(java.util.concurrent.RejectedExecutionException busy) {
+                success(ctx,request,Map.of("serverTime",clock.millis()),false);
+            }
+            return;
+        }
+        if(raw instanceof Map<?,?> summary && summary.get("rematchSummaryRoomId") instanceof Number room){
+            boolean available=false;
+            if(sameTicketScope() && Long.toString(room.longValue()).equals(session.roomId())){
+                try{
+                    if(Boolean.TRUE.equals(summary.get("rematchSummaryClose"))){
+                        if(summaryReported)continuation.summaryClosed(identity,session);
+                        summaryReported=false;
+                    }else{
+                        available=continuation.summary(identity,session);
+                        summaryReported|=available;
+                    }
+                }catch(RuntimeException ignored){/* A pending final commit never blocks ordinary heartbeats. */}
+            }
+            success(ctx,request,Map.of("serverTime",clock.millis(),"rematchSummaryAvailable",available),false);
+            return;
+        }
+        if (raw instanceof Map<?,?> probe && Integer.valueOf(GatewayRoomBroadcastHub.SCOPED_MAGIC_VERSION)
+                .equals(probe.get("magicAudienceProbe")) && identity.roomScoped() && session!=null
+                && Long.toString(identity.roomId()).equals(session.roomId())
+                && identity.playVersion().equals(session.playVersion())
+                && Long.toString(identity.userId()).equals(session.userId())) {
+            int capability=broadcasts.scopedMagicAudienceVersion(ctx,session);
+            if (capability==GatewayRoomBroadcastHub.SCOPED_MAGIC_VERSION) {
+                success(ctx,request,Map.of("serverTime",clock.millis(),"magicAudienceVersion",capability,
+                        "roomId",session.roomId(),"playVersion",session.playVersion()),false);
+                return;
+            }
+        }
         success(ctx, request, Map.of("serverTime",clock.millis()), false);
     }
 

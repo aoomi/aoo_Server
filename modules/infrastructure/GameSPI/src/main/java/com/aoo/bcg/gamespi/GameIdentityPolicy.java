@@ -36,9 +36,14 @@ public final class GameIdentityPolicy {
 
     private GameIdentityPolicy() { }
 
+    // Retired ID, independent of provider metadata or a legacy version prefix.
+    static boolean isRetiredProviderId(int gameId) {
+        return gameId == 516;
+    }
+
     public static boolean isCompatibilityOnly(GameDescriptor descriptor) {
         if (descriptor == null) return true;
-        if (descriptor.gameId() == 516) return true;
+        if (isRetiredProviderId(descriptor.gameId())) return true;
         CompatibilityIdentity compatibility = COMPATIBILITY_IDENTITIES.get(descriptor.gameId());
         if (compatibility != null && compatibility.matches(descriptor)) return true;
         if (descriptor.category() == GameCategory.WORD_CARD) return true;

@@ -2,7 +2,6 @@ package com.aoo.bcg.lobby;
 
 import com.aoo.bcg.hall.http.HallError;
 import com.aoo.bcg.common.error.ErrorCodeCatalog;
-import com.aoo.bcg.gamespi.ChengduMahjongBaseScore;
 import com.aoo.bcg.lobby.JdbcLobbyRepository;
 import com.aoo.bcg.lobby.LobbyRoomCreateSaga;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -107,10 +106,15 @@ public final class LobbyClubTemplateHttpRoutes {
         if (!(rawRules instanceof Map<?, ?> source)) return Map.of();
         Set<String> allowed = new HashSet<>();
         Object ui = configuration.get("ui");
-        boolean chengduBaseInput = configuration.get("gameId") instanceof Number game
-                && game.longValue() == ChengduMahjongBaseScore.GAME_ID
-                && ui instanceof Map<?, ?> metadata && metadata.containsKey(ChengduMahjongBaseScore.UI_KEY);
-        if (chengduBaseInput) allowed.add(ChengduMahjongBaseScore.REQUEST_KEY);
+        boolean chengduBaseInput = ChessGroupConfiguration.advertisesBaseScore(configuration);
+        boolean ordinaryPdk = LobbyPublishedPdkBaseScore.ordinaryConfiguration(configuration);
+        boolean ordinaryPdkBaseInput = LobbyPublishedPdkBaseScore.advertises(configuration);
+        if (ordinaryPdk && source.containsKey(RoomBaseScore.REQUEST_KEY)) {
+            if (!ordinaryPdkBaseInput) throw LobbyPublishedPdkBaseScore.unavailable();
+            // Unlike the Chengdu legacy fee alias, both SQL forms in one template are ambiguous.
+            RoomBaseScore.readDisplayInput(source);
+        }
+        if (chengduBaseInput || ordinaryPdkBaseInput) allowed.add(RoomBaseScore.REQUEST_KEY);
         if (ui instanceof Map<?, ?> uiObject && uiObject.get("fields") instanceof List<?> fields) {
             for (Object rawField : fields) {
                 if (rawField instanceof Map<?, ?> field) {
@@ -122,7 +126,9 @@ public final class LobbyClubTemplateHttpRoutes {
         Map<String, Object> rules = new LinkedHashMap<>();
         source.forEach((key, value) -> {
             String name = String.valueOf(key);
-            if (chengduBaseInput && "baseScore".equals(name)) return; // old Club display value, not runtime hundredths
+            // The payment form historically stores a display alias. It is never a gameplay value.
+            if (chengduBaseInput && (RoomBaseScore.RUNTIME_VALUE_KEY.equals(name)
+                    || RoomBaseScore.RUNTIME_SCALE_KEY.equals(name))) return;
             if (allowed.contains(name) || TEMPLATE_POLICY_FIELDS.contains(name)) rules.put(name, value);
         });
         return Map.copyOf(rules);

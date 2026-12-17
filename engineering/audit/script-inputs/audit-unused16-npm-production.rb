@@ -13,7 +13,13 @@ end
 production_dependencies = inventory.flat_map do |item|
   item[:dependencies].map { |name, version| { manifest: item[:manifest], name: name, version: version } }
 end
-checks = { every_manifest_scanned: manifests.size == 2,
+# Require the exact reviewed runtime source and migration fixture manifests.
+# Editor extensions are not release inputs and are rejected by UNUSED18.
+expected_manifests = %w[
+  development/migration/aoo_DFMJ-3.8.8/source-project/package.json
+  package.json
+].sort
+checks = { every_manifest_scanned: inventory.map { |item| item.fetch(:manifest) }.sort == expected_manifests,
            no_unproved_production_package: production_dependencies.empty?,
            cocos_runtime_uses_creator_modules_not_node_packages: JSON.parse(File.read(File.join(client, 'package.json'))).fetch('dependencies', {}).empty? }
 result = { task: 'UNUSED16', passed: checks.values.all?, checks: checks,

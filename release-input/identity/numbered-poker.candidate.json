@@ -1,0 +1,129 @@
+{
+  "schemaVersion": 1,
+  "kind": "poker-development-game-id-candidate",
+  "status": "UNSIGNED_SOURCE_ONLY",
+  "consumable": false,
+  "activationAllowed": false,
+  "changes": [
+    {
+      "gameId": 2998,
+      "gameCode": "quanguo2998",
+      "playVersion": "nn-v1.0.0",
+      "family": "poker:betting",
+      "regionCode": "GLOBAL",
+      "workbookPath": "Client/docs/开房规则表/牛牛/全国牛牛.xlsx",
+      "provider": "com.aoo.bcg.poker.nn.NnPokerFamilyProviderFactory",
+      "withdrawnDevelopmentId": 5,
+      "runtimeProviderKey": "nn-native",
+      "clientRuntimeEntry": "nn",
+      "webSocketEnvelope": "poker.quanguo2998.dispatch"
+    },
+    {
+      "gameId": 2997,
+      "gameCode": "quanguo2997",
+      "playVersion": "zjh-v1.0.0",
+      "family": "poker:compare-hand",
+      "regionCode": "GLOBAL",
+      "workbookPath": "Client/docs/开房规则表/金花/全国金花.xlsx",
+      "provider": "business.global.pk.zjh.ZjhPokerFamilyProviderFactory",
+      "withdrawnDevelopmentId": 9,
+      "runtimeProviderKey": "zjh-native",
+      "clientRuntimeEntry": "zjh",
+      "webSocketEnvelope": "common.room.dispatch"
+    }
+  ],
+  "unchanged": {
+    "gameId": 2999,
+    "gameCode": "chengdu2999",
+    "playVersion": "cx-v1.0.0"
+  },
+  "scope": "numeric game IDs only; no 5/9 aliases, no historical data rewrites, no rule, wire, or billing changes",
+  "sourcePatch": {
+    "path": "release-input/identity/numbered-poker.candidate.patch",
+    "sha256": "614d3a17ee9b62b61336ec9072484dd5171f9a9794225179d391764607a7e04d"
+  },
+  "sourceFiles": {
+    "modules/gameplay/games/poker/nn/src/main/java/com/aoo/bcg/poker/nn/NnPokerFamilyProviderFactory.java": {
+      "preimageSha256": "6e79c241e51b0461d8ad44240329726098e7712295d42e2c913d5c2e6955324a",
+      "candidateSha256": "be13ae22429d0e2ad1211ced2a3b8ad7b211e1ac5c6fc591154c964094010452"
+    },
+    "modules/gameplay/games/poker/nn/src/main/java/com/aoo/bcg/poker/nn/NnRules.java": {
+      "preimageSha256": "dcdd8fc5cdf0c822d709456f6ab8f5470c677e44932fb5642a5ebc357a340925",
+      "candidateSha256": "9c373ffb7f7b037f622eebe3ff8179210df2cf244ea1f6eda7f5c137a93c67c7"
+    },
+    "modules/gameplay/games/poker/nn/src/test/java/com/aoo/bcg/poker/nn/NnPokerFamilyProviderFactoryTest.java": {
+      "preimageSha256": "23cd81134bd809543af1f2df968dbf4d46484dbdf631fbf3cfb07a87df6d6466",
+      "candidateSha256": "c5b1ff158a589fa817bcf16e21678bac5ff17c509eac6c96949a4dd5d8be9877"
+    },
+    "modules/gameplay/games/poker/nn/src/test/java/com/aoo/bcg/poker/nn/NnSessionTest.java": {
+      "preimageSha256": "aed9f0e3032bac6ca33fbeb2ce3b4e5b336102cda02833cbf1d63dade9fbc564",
+      "candidateSha256": "78d6a9667ff7ecc28d14ae354850e343c747cdfca0d17c81ae2d091d618af872"
+    },
+    "modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhCommandHandler.java": {
+      "preimageSha256": "2787f314d52579d57abe4fbe2817afac241f8406376395e80e2b45f44ba9b3cd",
+      "candidateSha256": "08709a9b18c32ea28771d41f40408c21fd861ee25e203a84cd4ba92ddb0c2e3b"
+    },
+    "modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhGameProvider.java": {
+      "preimageSha256": "710e94ce5f1f95888df8b99a858ab1973be515fc323450d13236b63ee4c45c36",
+      "candidateSha256": "dc280ecdf5d4f3f0fe0b8c1772d5352ddfca9dd74fa13e8ba528e1e98c2c02dc"
+    },
+    "modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhPersistenceService.java": {
+      "preimageSha256": "4357f8f3c101a9ea12a33322eba4599116dc5869b3b300b16f34e0084ef8d0a3",
+      "candidateSha256": "cebe8bae0efe6a96922565e635d59664f910ed3ead4c450bb0f1c383d7327b3f"
+    },
+    "modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhPokerFamilyProviderFactory.java": {
+      "preimageSha256": "7bb28db9f9461a02ee2b28c3c2bf9260ab9f70231825c18075bf969db5263259",
+      "candidateSha256": "5267cd9a54ed2c4dc4e91b866a01a4fba516b6c6efa483d0261ec5221f71efbc"
+    },
+    "modules/gameplay/games/poker/zjh/test/business/global/pk/zjh/ZjhGameProviderTest.java": {
+      "preimageSha256": "28584b3ba8b3d14d9a64aae0c81d220ba4fca01bbda6523e978a20c859207cd3",
+      "candidateSha256": "c980d33c5c633786c0cc49d73d93d3bce40d39ed53d9fae2a0e3cec8fe0a9de8"
+    },
+    "modules/gameplay/games/poker/zjh/test/business/global/pk/zjh/ZjhRandomSeatTest.java": {
+      "preimageSha256": "c94b6cedbf89fc9ff328eff9f35fb46e3fe299d40fa207d6880ce7a2603d7345",
+      "candidateSha256": "db6dc25548d35858577b7a94acde811056185611d448558a5ddc222fc6b5319d"
+    },
+    "modules/gameplay/games/poker/zjh/test/business/global/pk/zjh/ZjhUnifiedProtocolTest.java": {
+      "preimageSha256": "d859df1d427d058aef7dea4cd21873c6289bb2afa91b5d1bd234371cf2023106",
+      "candidateSha256": "b7c40de353491f847bd538e54575b41dc592af913f8c5650bed4bb37b0b8c9e7"
+    },
+    "modules/infrastructure/Bootstrap/src/main/resources/game-catalog-528.tsv": {
+      "preimageSha256": "c3afe02ab65349dd9fe14e5954aa44da012e29b18c58c04a315241954f515b63",
+      "candidateSha256": "e6509edb02f81ef396202f8a6598035e9b33a7703f6042f9cfb7f46b4d78acca"
+    },
+    "modules/infrastructure/Bootstrap/src/main/resources/game-catalog-current-32.tsv": {
+      "preimageSha256": "85172e32b327e1b2df0d9f3187b48f7c035af1758f85e4d030809e2ecef6703b",
+      "candidateSha256": "283c965570589ef9ad7f4aadf08663a7c9d09629f31144b9a58687529312baa9"
+    },
+    "modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/BootstrapAPPTest.java": {
+      "preimageSha256": "c37d10ec291730f19afeb273015aa97cb20a4f32482d0b00a91daad3cd1d610e",
+      "candidateSha256": "10b6e5d9b2de800f5ad1886aee25d9345043cea70e4e530d51b93abb08260f27"
+    },
+    "modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/GameProviderServiceLoaderTest.java": {
+      "preimageSha256": "35d9f20be851792c47694503284761bc3bc581488ebccb0fc417c03c2b143995",
+      "candidateSha256": "9885b3efab959ad56d6c31bf03a1c24b55257c284f1fc14ec3bb6c9028c4c685"
+    },
+    "modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/NativePokerSharedReadinessTest.java": {
+      "preimageSha256": "888bae2e1eb8cd975dd2b7f4d59c04afe52a199a457f88e59cd73c853f24c7c1",
+      "candidateSha256": "1ffe5c66daad1f972800ed8884c36177ff7a44aa4b88e6629b76a713d528d51e"
+    },
+    "modules/infrastructure/GameSPI/src/main/resources/current-game-identities.tsv": {
+      "preimageSha256": "8f084e011f6f9963f70f8b534f13bf40e602f5b4fe7c639251dcd75bf2e47700",
+      "candidateSha256": "a3319179bdf35e035aed79790ac73ebd5c165167dd3792d7554c227f25561e8b"
+    },
+    "release-input/identity/room-rule-play-identities.json": {
+      "preimageSha256": "b1618dce0c8522e7bc6e61fe90659c39521e0253558b782a13ae68e1168773dd",
+      "candidateSha256": "8bdc46d09a49e2507166863bc1fa6c5a77faadaea723a22cb72a0309c662ed39"
+    },
+    "modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/PokerNumberedIdentityReadinessTest.java": {
+      "preimageSha256": null,
+      "candidateSha256": "d970f52ec71da908f596774eec74dc2fd5b909e540cbe013a941ac9f8eee7500"
+    }
+  },
+  "pendingBeforeRelease": [
+    "Release owner must validate ID availability in authorized target environment",
+    "Issue a new current-32 edition with updated membership, provider artifact proofs and recomputed rules/source metadata; do not reuse prior releaseId/indexGeneration/sourceHash on changed IDs",
+    "Rebuild Hall/config/payment registry/client projections from the same issued inputs before activation",
+    "Receiving release and environment-specific activation remain separate; never add these rows to a bundled signature by editing existing signed files"
+  ]
+}

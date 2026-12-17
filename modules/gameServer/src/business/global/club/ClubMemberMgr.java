@@ -6335,44 +6335,6 @@ public class ClubMemberMgr {
 
     }
 
-    /**
-     * 修改个人生存积分
-     *
-     * @param alivePointChange 推广员参数
-     * @param pid              玩家Pid
-     * @return
-     */
-    public SData_Result changeAlivePointChange(CUnion_AlivePointChange alivePointChange, long pid) {
-        SData_Result result = clubPersonalZhongZhiWarningPower(alivePointChange.getClubId(), alivePointChange.getPid(), pid);
-        if (!ErrorCode.Success.equals(result.getCode())) {
-            return result;
-        }
-        ClubMemberItem clubMemberItem = (ClubMemberItem) result.getData();
-        ClubMember exeClubMember = clubMemberItem.getToClubMember();
-        Player player = PlayerMgr.getInstance().getPlayer(clubMemberItem.getToClubMember().getClubMemberBO().getPlayerID());
-        double preValue = exeClubMember.getClubMemberBO().getAlivePoint();
-        if (alivePointChange.getAlivePointStatus() == UnionDefine.UNION_WARN_STATUS.CLOSE.ordinal()) {
-            exeClubMember.getClubMemberBO().saveAlivePointStatus(0);
-            UnionDynamicBO.insertSportsPointLogClub(exeClubMember.getClubMemberBO().getPlayerID(), alivePointChange.getClubId(), pid, CommTime.nowSecond(), UnionDefine.UNION_EXEC_TYPE.UNION_ALIVE_SPORTS_CLOSE.value(),
-                    alivePointChange.getUnionId(), String.valueOf(preValue), String.valueOf(alivePointChange.getValue()));
-        } else {
-            UnionDefine.UNION_EXEC_TYPE type = UnionDefine.UNION_EXEC_TYPE.UNION_ALIVE_SPORTS_CHANGE;
-            if (exeClubMember.getClubMemberBO().getAlivePointStatus() == UnionDefine.UNION_WARN_STATUS.CLOSE.ordinal()) {
-                type = UnionDefine.UNION_EXEC_TYPE.UNION_ALIVE_SPORTS_OPEN;
-            }
-            exeClubMember.getClubMemberBO().saveAlivePointStatus(1);
-            exeClubMember.getClubMemberBO().saveAlivePoint(alivePointChange.getValue());
-            UnionDynamicBO.insertSportsPointLogClub(exeClubMember.getClubMemberBO().getPlayerID(), alivePointChange.getClubId(), pid, CommTime.nowSecond(), type.value(),
-                    alivePointChange.getUnionId(), String.valueOf(preValue), String.valueOf(alivePointChange.getValue()));
-        }
-        Club club = ClubMgr.getInstance().getClubListMgr().findClub(alivePointChange.getClubId());
-        UnionInfo unionInfo = club.getUnionInfo(pid);
-        notify2AllMinisterAndPidByClub(alivePointChange.getClubId(), alivePointChange.getOpPid(), SClub_AlivePointChange.make(alivePointChange.getClubId(),
-                alivePointChange.getUnionId(), alivePointChange.getAlivePointStatus(), unionInfo.getOutSportsPoint(), alivePointChange.getValue()));
-        return SData_Result.make(ErrorCode.Success, new ClubPersonalSportsPointWarningItem(player.getPid(), player.getName(),
-                clubMemberItem.getToClubMember().getClubMemberBO().getPersonalWarnStatus(), clubMemberItem.getToClubMember().getClubMemberBO().getPersonalSportsPointWarning()));
-
-    }
 
     /**
      * 批量修改个人生淘汰分
@@ -6428,23 +6390,6 @@ public class ClubMemberMgr {
                 clubMemberItem.getToClubMember().getClubMemberBO().getWarnStatus(), clubMemberItem.getToClubMember().getClubMemberBO().getSportsPointWarning()));
     }
 
-    /**
-     * 获取玩家生存积分
-     *
-     * @param sportsPointWarningChange 参数
-     * @param pid                      玩家Pid
-     * @return
-     */
-    public SData_Result getAlivePointWaningInfo(CClub_SportsPointWarningChange sportsPointWarningChange, long pid) {
-        SData_Result result = clubPersonalZhongZhiWarningPower(sportsPointWarningChange.getClubId(), sportsPointWarningChange.getPid(), pid);
-        if (!ErrorCode.Success.equals(result.getCode())) {
-            return result;
-        }
-        ClubMemberItem clubMemberItem = (ClubMemberItem) result.getData();
-        Player player = PlayerMgr.getInstance().getPlayer(clubMemberItem.getToClubMember().getClubMemberBO().getPlayerID());
-        return SData_Result.make(ErrorCode.Success, new ClubSportsPointWarningItem(player.getPid(), player.getName(),
-                clubMemberItem.getToClubMember().getClubMemberBO().getAlivePointStatus(), clubMemberItem.getToClubMember().getClubMemberBO().getAlivePoint()));
-    }
 
     /**
      * 获取玩家预警信息
@@ -10361,53 +10306,6 @@ public class ClubMemberMgr {
         return SData_Result.make(ErrorCode.Success);
     }
 
-    /**
-     * 检查竞技点预警值
-     *
-     * @param clubMember
-     * @return
-     */
-    public SData_Result checkAlivePointWarning(ClubMember clubMember) {
-        //如果不是俱乐部的话 不用检测
-        if (Objects.isNull(clubMember) || clubMember.getClubMemberBO().getAlivePointStatus() == UnionDefine.UNION_WARN_STATUS.CLOSE.ordinal()) {
-            return SData_Result.make(ErrorCode.Success);
-        }
-        Club club = null;
-        if (Config.isShare()) {
-            club = ShareClubListMgr.getInstance().getClub(clubMember.getClubID());
-        } else {
-            club = ClubMgr.getInstance().getClubListMgr().getClubMap().get(clubMember.getClubID());
-        }
-        //找到这个人的上级关系
-        List<QueryUidOrPuidItem> queryUidOrPidItemList = ((ClubMemberRelationBOService) ContainerMgr.get().getComponent(ClubMemberRelationBOService.class)).findAllE(Restrictions.eq("uid", clubMember.getId()), QueryUidOrPuidItem.class, QueryUidOrPuidItem.getItemsNameId());
-        // 上级关系
-        List<Long> uidList = Lists.newArrayList();
-        if (CollectionUtils.isNotEmpty(queryUidOrPidItemList)) {
-            // 整理上级：
-            uidList.addAll(queryUidOrPidItemList.stream().sorted(Comparator.comparing(QueryUidOrPuidItem::getId)).map(k -> k.getPuid()).collect(Collectors.toList()));
-        }
-        if (clubMember.isLevelPromotion()) {
-            uidList.add(clubMember.getId());
-        }
-        for (Long uid : uidList) {
-            ClubMember promotionClubMember = null;
-            if (Config.isShare()) {
-                promotionClubMember = ShareClubMemberMgr.getInstance().getClubMember(uid);
-            } else {
-                promotionClubMember = this.getClubMemberMap().get(uid);
-            }
-            if (Objects.isNull(promotionClubMember) || promotionClubMember.isClubCreate()) {
-                continue;
-            }
-            //获取某个人的全部下级的竞技点总和
-            Double totalPoint = this.getTotalPoint(promotionClubMember);
-            if (totalPoint < promotionClubMember.getClubMemberBO().getAlivePoint()) {
-                FlowLogger.sportsPointWarningLog(clubMember.getClubMemberBO().getPlayerID(), clubMember.getClubID(), club.getClubListBO().getUnionId(), uid, promotionClubMember.getClubMemberBO().getSportsPointWarning(), totalPoint, 0);
-                return SData_Result.make(ErrorCode.CLUB_PERSONAL_ALIVE_POINT_WARN, "您所在的推广员队伍或上级队伍比赛分低于生存积分，无法加入比赛，请联系管理");
-            }
-        }
-        return SData_Result.make(ErrorCode.Success);
-    }
 
     /**
      * 检查个人竞技点预警值

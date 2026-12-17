@@ -15,7 +15,16 @@ public record MahjongRegionRuntimeProfile(
         String sourceStatus,
         String sourceEvidence,
         Set<String> allowedCreateFields,
-        String configSchemaHash) {
+        String configSchemaHash,
+        boolean usesTableSettlement) {
+    // The table flag is not an externally published rule component.
+    public MahjongRegionRuntimeProfile(int gameId, String code, String family, String archetype,
+            String region, Set<String> rules, Set<String> lifecycle, String status, String evidence,
+            Set<String> fields, String hash) {
+        this(gameId, code, family, archetype, region,
+                rules.stream().filter(id -> !id.equals("table-settlement")).collect(java.util.stream.Collectors.toSet()),
+                lifecycle, status, evidence, fields, hash, rules.contains("table-settlement"));
+    }
     public MahjongRegionRuntimeProfile {
         if (gameId < 0 || code == null || code.isBlank() || family == null || family.isBlank()
                 || archetype == null || archetype.isBlank() || sourceStatus == null || sourceStatus.isBlank())

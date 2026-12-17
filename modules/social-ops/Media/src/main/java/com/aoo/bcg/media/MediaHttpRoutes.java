@@ -11,7 +11,39 @@ public final class MediaHttpRoutes {
     private static final int MAX_JSON=32*1024,MAX_PART=5*1024*1024;
     private final MediaUploadService service;private final MediaAuthenticator auth;private final ObjectMapper json;private final byte[] cleanupToken,roomToken;
     public MediaHttpRoutes(MediaUploadService service,MediaAuthenticator auth,ObjectMapper json,String cleanupToken,String roomToken){this.service=Objects.requireNonNull(service);this.auth=Objects.requireNonNull(auth);this.json=Objects.requireNonNull(json);if(cleanupToken==null||cleanupToken.length()<32)throw new IllegalArgumentException("cleanup token must be at least 32 characters");if(roomToken==null||roomToken.length()<32)throw new IllegalArgumentException("room token must be at least 32 characters");this.cleanupToken=cleanupToken.getBytes(StandardCharsets.UTF_8);this.roomToken=roomToken.getBytes(StandardCharsets.UTF_8);}
-    public void mount(HttpServer server){server.createContext("/health/media",e->reply(e,200,Map.of("status","UP","persistence","jdbc","objectStorage","s3","apiVersion","1")));server.createContext("/v1/media/uploads",this::uploads);server.createContext("/v1/media/assets",this::assets);server.createContext("/internal/media/cleanup",this::cleanup);server.createContext("/internal/media/voice/authorize",this::authorizeVoice);}
+    private PublishedRoomAvatar portraits;
+    public MediaHttpRoutes roomPortraits(javax.sql.DataSource source) {
+        portraits=new PublishedRoomAvatar(source,service);
+        return this;
+    }
+    private void portrait(HttpExchange request) throws IOException {
+        try {
+            requireMethod(request,"POST");requireBearer(request,roomToken);
+            if (!"/internal/media/room-portrait".equals(request.getRequestURI().getRawPath())||request.getRequestURI().getRawQuery()!=null)
+                throw new IllegalArgumentException("invalid portrait path");
+            byte[] bytes=read(request,256);
+            Map<?,?> work=json.readValue(bytes,Map.class);
+            if(!work.containsKey("trustedOwner") || work.size()!=1 && (work.size()!=2 || !work.containsKey("expectedAsset")))
+                throw new IllegalArgumentException("invalid portrait request");
+            long owner=number((Map<String,Object>)work,"trustedOwner");
+            Long expected=null;
+            if(work.containsKey("expectedAsset")){
+                expected=Long.parseLong(String.valueOf(work.get("expectedAsset")));
+                if(expected<1)throw new IllegalArgumentException("invalid expected avatar");
+            }
+            var photo=portraits.open(owner,expected);
+            if(photo.isEmpty()){reply(request,404,Map.of("code","NOT_FOUND"));return;}
+            var result=photo.orElseThrow();
+            request.getResponseHeaders().set("Content-Type",result.mime());
+            request.getResponseHeaders().set("Cache-Control","private, no-store");
+            request.getResponseHeaders().set("X-Content-Type-Options","nosniff");
+            request.sendResponseHeaders(200,result.bytes().length);
+            try(var out=request.getResponseBody()) {out.write(result.bytes());}
+        }catch(Exception cause){error(request,cause);}
+    }
+    public void mount(HttpServer server){server.createContext("/health/media",e->reply(e,200,Map.of("status","UP","persistence","jdbc","objectStorage","s3","apiVersion","1")));server.createContext("/v1/media/uploads",this::uploads);server.createContext("/v1/media/assets",this::assets);server.createContext("/internal/media/cleanup",this::cleanup);server.createContext("/internal/media/voice/authorize",this::authorizeVoice);
+        if(portraits!=null)server.createContext("/internal/media/room-portrait",this::portrait);
+    }
     private void authorizeVoice(HttpExchange ex)throws IOException{try{requireMethod(ex,"POST");requireBearer(ex,roomToken);byte[] body=read(ex,MAX_JSON);@SuppressWarnings("unchecked") Map<String,Object> f=json.readValue(body,Map.class);@SuppressWarnings("unchecked") List<Object> raw=f.get("memberIds") instanceof List<?> l?(List<Object>)l:throwInvalid("memberIds required");List<Long> members=raw.stream().map(v->{if(!(v instanceof Number n))throw new IllegalArgumentException("memberIds must be numeric");return n.longValue();}).toList();var a=service.authorizeVoice(number(f,"senderId"),number(f,"assetId"),members);reply(ex,200,Map.of("code","OK","data",Map.of("assetId",a.id(),"durationMillis",a.durationMillis(),"mimeType",a.mime(),"state","READY")));}catch(Exception e){error(ex,e);}}
     private void uploads(HttpExchange ex)throws IOException{try{requireVersion(ex);String path=ex.getRequestURI().getPath();String tail=path.substring("/v1/media/uploads".length());if(tail.isEmpty()||tail.equals("/")){requireMethod(ex,"POST");byte[] body=read(ex,MAX_JSON);long owner=auth.authenticate(ex,body);@SuppressWarnings("unchecked") Map<String,Object> f=json.readValue(body,Map.class);var result=service.initiate(owner,MediaPolicy.Kind.valueOf(text(f,"kind").toUpperCase(Locale.ROOT)),text(f,"mimeType"),number(f,"byteSize"),numberOr(f,"durationMillis",0),text(f,"sha256"));reply(ex,result.deduplicated()?200:201,Map.of("code","OK","data",result));return;}String[] p=tail.substring(1).split("/");if(p.length==2&&p[1].equals("complete")){requireMethod(ex,"POST");byte[] body=read(ex,0);long owner=auth.authenticate(ex,body);reply(ex,200,Map.of("code","OK","data",service.complete(owner,p[0])));return;}if(p.length==3&&p[1].equals("parts")){requireMethod(ex,"PUT");byte[] body=read(ex,MAX_PART);long owner=auth.authenticate(ex,body);service.upload(owner,p[0],Integer.parseInt(p[2]),body);reply(ex,200,Map.of("code","OK","data",Map.of("partNumber",Integer.parseInt(p[2]))));return;}throw new Api(404,"NOT_FOUND","media route not found");}catch(Exception e){error(ex,e);}}
     private void assets(HttpExchange ex)throws IOException{try{requireVersion(ex);requireMethod(ex,"GET");byte[] body=new byte[0];long owner=auth.authenticate(ex,body);String tail=ex.getRequestURI().getPath().substring("/v1/media/assets".length());String[] p=tail.startsWith("/")?tail.substring(1).split("/"):new String[0];if(p.length<1||p.length>2)throw new Api(404,"NOT_FOUND","media route not found");var asset=service.authorizeRead(owner,Long.parseLong(p[0]));if(p.length==1){reply(ex,200,Map.of("code","OK","data",Map.of("assetId",asset.id(),"durationMillis",asset.durationMillis(),"mimeType",asset.mime(),"state","READY")));return;}if(!p[1].equals("content"))throw new Api(404,"NOT_FOUND","media route not found");ex.getResponseHeaders().set("Content-Type",asset.mime());ex.getResponseHeaders().set("Content-Length",String.valueOf(asset.size()));ex.getResponseHeaders().set("Cache-Control","private, no-store");ex.sendResponseHeaders(200,asset.size());try(var in=service.open(asset);var out=ex.getResponseBody()){in.transferTo(out);}}catch(Exception e){error(ex,e);}}

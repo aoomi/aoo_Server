@@ -1,9 +1,9 @@
 #!/usr/bin/env ruby
 require 'json'; require 'fileutils'
 root=File.expand_path('../../..',__dir__)
-path=File.expand_path('../Client/assets/Common/Code/Runtime/network/LegacyWebSocketClient.ts',root)
+path=File.expand_path('../Client/assets/Common/Code/Net/LegacyWebSocketClient.ts',root)
 source=File.read(path)
-coordinator_path=File.expand_path('../Client/assets/Common/Code/Runtime/network/ReconnectCoordinator.ts',root)
+coordinator_path=File.expand_path('../Client/assets/Common/Code/Net/ReconnectCoordinator.ts',root)
 coordinator=File.read(coordinator_path)
 checks={
   'bounded_attempts'=>coordinator.match?(/maxAttempts\s*=\s*\d+/) && coordinator.match?(/attempt\s*<\s*maxAttempts/),

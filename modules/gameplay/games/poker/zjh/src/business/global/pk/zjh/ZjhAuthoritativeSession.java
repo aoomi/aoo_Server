@@ -1,6 +1,8 @@
 package business.global.pk.zjh;
 
 import com.aoo.bcg.gamespi.AuthoritativeGameSession;
+import com.aoo.bcg.gamespi.CommonRoomPublicView;
+import com.aoo.bcg.gamespi.CommonRoomPublicViewProvider;
 import com.aoo.bcg.gamespi.GameCommandRequest;
 import com.aoo.bcg.gamespi.GameCommandResult;
 import com.aoo.bcg.gamespi.GameRoomHandle;
@@ -21,8 +23,11 @@ import java.util.Map;
  * <p>This is an adapter, not a shadow game state: legacy ZJH services and the
  * framework snapshot/settlement path read and mutate the same {@link ZjhTable}.</p>
  */
-final class ZjhAuthoritativeSession implements AuthoritativeGameSession, LegacyCompatibleRoom {
+final class ZjhAuthoritativeSession implements AuthoritativeGameSession, com.aoo.bcg.common.room.RoomOwnerBinding.Bound, LegacyCompatibleRoom, CommonRoomPublicViewProvider {
     private final ZjhTable table;
+    @Override public com.aoo.bcg.common.room.RoomOwnerBinding.Scope roomScope() { return table.scopeBinding; }
+    @Override public long roomCreator() { return table.creatorAccount(); }
+
     private final OperationDeadlineArbiter deadlineArbiter = new OperationDeadlineArbiter();
 
     ZjhAuthoritativeSession(ZjhTable table) {
@@ -44,6 +49,9 @@ final class ZjhAuthoritativeSession implements AuthoritativeGameSession, LegacyC
     }
 
     @Override public Map<String, Object> viewFor(long viewerPlayerId) { return table.viewFor(viewerPlayerId); }
+    @Override public CommonRoomPublicView commonRoomPublicView(long viewerPlayerId) {
+        return table.commonRoomPublicView(viewerPlayerId);
+    }
 
     @Override public Map<String, Object> authoritativeState() {
         Map<String, Object> snapshot = new java.util.LinkedHashMap<>(table.authoritativeState());
@@ -55,6 +63,11 @@ final class ZjhAuthoritativeSession implements AuthoritativeGameSession, LegacyC
         snapshot.put("phase", table.state().name());
         snapshot.put("started", table.roundNo() > 0 || table.state() != ZjhTable.State.WAITING);
         return Map.copyOf(snapshot);
+    }
+
+    @Override public java.util.Optional<com.aoo.bcg.gamespi.AutomaticNextRoundAuthority> automaticNextRound() {
+        return java.util.Optional.of(com.aoo.bcg.gamespi.AutomaticNextRoundAuthority.nativeSettlement(
+                now -> table.nextRoundOffer(), (expected, now) -> table.automaticReady(expected), table::nativeSettledRound));
     }
 
     @Override public long stateVersion() { return table.stateVersion(); }
@@ -88,6 +101,12 @@ final class ZjhAuthoritativeSession implements AuthoritativeGameSession, LegacyC
             }
         }
         return new HashSet<>(cards).size() == cards.size() ? List.of() : List.of("ZJH_CARD_DUPLICATED");
+    }
+
+    @Override public SettlementPayload nativeClubRound(int roundNo,String playVersion){
+        if(!ZjhGameProvider.PLAY_VERSION.equals(playVersion)||table.nativeSettledRound()!=roundNo)
+            throw new IllegalStateException("ZJH native club round mismatch");
+        return new SettlementPayload(table.roomId(),roundNo,playVersion,table.finishedRoundDeltas());
     }
 
     @Override public SettlementPayload settlement(int roundNo, String playVersion) {

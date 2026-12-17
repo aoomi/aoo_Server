@@ -28,6 +28,7 @@ class GatewayReadinessRouteTest {
         EmbeddedChannel channel = new EmbeddedChannel(ingress);
         FullHttpResponse ready = request(channel, HttpMethod.GET, "/health/gateway", null);
         assertEquals(HttpResponseStatus.OK, ready.status());
+        assertEquals("close", ready.headers().get(HttpHeaderNames.CONNECTION));
         assertEquals("no-store", ready.headers().get(HttpHeaderNames.CACHE_CONTROL));
         assertEquals("nosniff", ready.headers().get("X-Content-Type-Options"));
         assertEquals(Map.of("status", "ready", "code", "GATEWAY_READY"),
@@ -39,6 +40,7 @@ class GatewayReadinessRouteTest {
         EmbeddedChannel notReadyChannel = new EmbeddedChannel(ingress(authority));
         FullHttpResponse notReady = request(notReadyChannel, HttpMethod.GET, "/health/gateway", null);
         assertEquals(HttpResponseStatus.SERVICE_UNAVAILABLE, notReady.status());
+        assertEquals("close", notReady.headers().get(HttpHeaderNames.CONNECTION));
         notReady.release();
         notReadyChannel.finishAndReleaseAll();
     }

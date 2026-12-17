@@ -124,7 +124,7 @@ final class XmlGameConfigurationRepositoryTest {
         String payload=json.writeValueAsString(snapshot);
         String checksum=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         try(var c=source.getConnection();var s=c.createStatement()){
-            s.execute("CREATE TABLE aoo_hall_room(room_id BIGINT PRIMARY KEY,game_id INT)");s.execute("INSERT INTO aoo_hall_room VALUES(100001,2001)");s.execute("CREATE TABLE aoo_hall_room_configuration_snapshot(room_id BIGINT PRIMARY KEY,configuration_payload CLOB,content_hash VARCHAR)");
+            s.execute("CREATE TABLE aoo_hall_room(room_id BIGINT PRIMARY KEY,game_id INT,play_version VARCHAR,classification_region_code VARCHAR)");s.execute("INSERT INTO aoo_hall_room VALUES(100001,2001,'chengdu2001-v1.0.0','CN-51-01')");s.execute("CREATE TABLE aoo_hall_room_configuration_snapshot(room_id BIGINT PRIMARY KEY,configuration_payload CLOB,content_hash VARCHAR)");
             try(var q=c.prepareStatement("INSERT INTO aoo_hall_room_configuration_snapshot VALUES(100001,?,?)")){q.setString(1,payload);q.setString(2,checksum);q.executeUpdate();}
             // There are deliberately no catalog, release, or compiled-index tables in this database.
             var repository=new JdbcLobbyRepository(source,json,java.time.Clock.systemUTC(),new LobbyMembershipAuthorityPort(){
@@ -203,9 +203,12 @@ final class XmlGameConfigurationRepositoryTest {
     @Test void cutoverPreflightRejectsActiveRoomsWithoutSnapshots()throws Exception{
         var ds=new org.h2.jdbcx.JdbcDataSource();ds.setURL("jdbc:h2:mem:xml-cutover;DB_CLOSE_DELAY=-1");
         try(var c=ds.getConnection();var s=c.createStatement()){
-            s.execute("CREATE TABLE aoo_hall_room(room_id BIGINT PRIMARY KEY,game_id INT,state VARCHAR)");
+            s.execute("CREATE TABLE aoo_hall_room(room_id BIGINT PRIMARY KEY,game_id INT,state VARCHAR,play_version VARCHAR)");
             s.execute("CREATE TABLE aoo_hall_room_configuration_snapshot(room_id BIGINT PRIMARY KEY)");
-            s.execute("INSERT INTO aoo_hall_room VALUES(100001,2001,'OPEN')");
+            s.execute("INSERT INTO aoo_hall_room VALUES(100002,1001,'OPEN','jianyang1001-v1.0.0')");
+            assertDoesNotThrow(()->XmlRoomConfigurationSnapshot.requireCompleteForActiveRooms(ds),
+                    "a future Jianyang identity does not use the historical Chengdu snapshot");
+            s.execute("INSERT INTO aoo_hall_room VALUES(100001,2001,'OPEN','chengdu2001-v1.0.0')");
             assertThrows(IllegalStateException.class,()->XmlRoomConfigurationSnapshot.requireCompleteForActiveRooms(ds));
             s.execute("INSERT INTO aoo_hall_room_configuration_snapshot VALUES(100001)");
             assertDoesNotThrow(()->XmlRoomConfigurationSnapshot.requireCompleteForActiveRooms(ds));

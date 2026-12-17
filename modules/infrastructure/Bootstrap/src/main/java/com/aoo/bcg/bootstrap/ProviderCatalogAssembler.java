@@ -39,8 +39,17 @@ public final class ProviderCatalogAssembler {
 
     public static GameRegistry production(ParticipantProfileSource profileSource,
                                           RuntimeMetadataProjectionSource metadataSource) {
+        return production(profileSource, metadataSource, null);
+    }
+
+    static GameRegistry production(ParticipantProfileSource profileSource,
+            RuntimeMetadataProjectionSource metadataSource,
+            Chengdu1000RetirementPreflight.Proof retirementProof) {
         if (metadataSource == null) throw new IllegalStateException("RUNTIME_METADATA_PROJECTION_REQUIRED");
         var projection = metadataSource.projection();
+        if (retirementProof == null || !retirementProof.matches(projection)) {
+            failClosedUntilChengduRetainedRoutingIsBound(projection);
+        }
         GameRegistry[] assembled = new GameRegistry[1];
         ServiceReadinessGate readiness = new ServiceReadinessGate(List.of(
                 ServiceReadinessGate.check("gameProviderDiscovery", () ->
@@ -82,6 +91,17 @@ public final class ProviderCatalogAssembler {
             throw new IllegalStateException("no Compatibility GameProvider is available");
         }
         return registry;
+    }
+
+    static void failClosedUntilChengduRetainedRoutingIsBound(com.aoo.bcg.gamespi.RuntimeMetadataProjection projection) {
+        var candidate=com.aoo.bcg.gamespi.ChengduMahjongIdentity.NUMBERED;
+        if (projection.find(candidate.gameId(),candidate.gameCode(),
+                com.aoo.bcg.gamespi.ChengduMahjongIdentity.FAMILY,candidate.playVersion(),
+                com.aoo.bcg.gamespi.ChengduMahjongIdentity.REGION)!=null) {
+            // A release may be prepared and signed without being activated. The
+            // historical offline verifier is not a live, fenced restore route.
+            throw new IllegalStateException("CHENGDU_1000_CUTOVER_RETAINED_ROUTE_REQUIRED");
+        }
     }
 
     private static boolean isBootstrapDiscoverable(GameProvider provider) {

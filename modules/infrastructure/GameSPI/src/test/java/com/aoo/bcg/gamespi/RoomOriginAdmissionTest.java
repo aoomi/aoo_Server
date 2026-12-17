@@ -17,12 +17,12 @@ class RoomOriginAdmissionTest {
     @Test
     void exactHistoricalOriginIsImmutableAndPropagatesAcrossContextBridgeAndHandle() {
         RoomCreationContext.CompatibilityOrigin origin = legacyOrigin();
-        RoomCreationContext context = new RoomCreationContext(516001L, 10L, Map.of(), origin);
+        RoomCreationContext context = new RoomCreationContext(628001L, 10L, Map.of(), origin);
         AuthoritativeGameSession session = (AuthoritativeGameSession) Proxy.newProxyInstance(
                 AuthoritativeGameSession.class.getClassLoader(),
                 new Class<?>[]{AuthoritativeGameSession.class}, (proxy, method, args) -> null);
         BridgedGameRoom bridge = new BridgedGameRoom(new Object(), session, origin);
-        GameRoomHandle handle = new GameRoomHandle(516001L, 516, "legacy-equivalent-1", bridge, origin);
+        GameRoomHandle handle = new GameRoomHandle(628001L, 628, "legacy-equivalent-1", bridge, origin);
 
         assertSame(origin, context.requireCompatibilityOrigin());
         assertSame(origin, bridge.compatibilityOrigin());
@@ -36,14 +36,14 @@ class RoomOriginAdmissionTest {
         assertEquals("event-interpreter-v1", origin.snapshotSource().eventInterpreterVersion());
         assertEquals("protocol-v1", origin.snapshotSource().protocolVersion());
         assertEquals("index-20261006-01", origin.snapshotSource().indexGeneration());
-        assertEquals("SC/CD", origin.snapshotSource().region());
+        assertEquals("SC/JY", origin.snapshotSource().region());
         assertEquals(SOURCE_HASH, origin.snapshotSource().sourceHash());
-        assertEquals(516, origin.staticIdentity().gameId());
+        assertEquals(628, origin.staticIdentity().gameId());
     }
 
     @Test
     void missingOriginCannotBePromotedFromAPlainCreationContext() {
-        RoomCreationContext context = new RoomCreationContext(516002L, 10L, Map.of());
+        RoomCreationContext context = new RoomCreationContext(628002L, 10L, Map.of());
         assertThrows(IllegalStateException.class, context::requireCompatibilityOrigin);
     }
 
@@ -108,7 +108,7 @@ class RoomOriginAdmissionTest {
                 descriptor, descriptor.version(), "not-a-hash", COMPONENT_HASH,
                 "card-codec-v1", "event-interpreter-v1", "protocol-v1",
                 RoomCreationContext.CompatibilityOrigin.SNAPSHOT_SCHEMA_VERSION,
-                "index-20261006-01", "SC/CD", SOURCE_HASH,
+                "index-20261006-01", "SC/JY", SOURCE_HASH,
                 RoomCreationContext.CompatibilityOrigin.CONTRACT_VERSION));
         assertThrows(IllegalArgumentException.class, () -> new RoomCreationContext.CompatibilityOrigin.SnapshotMetadataSource(
                 descriptor, descriptor.version(), RULE_HASH, COMPONENT_HASH,
@@ -121,7 +121,7 @@ class RoomOriginAdmissionTest {
     @Test
     void handleRejectsOriginIdentityMismatch() {
         assertThrows(IllegalArgumentException.class, () -> new GameRoomHandle(
-                516003L, 1001, "chengdu1001-v1.0.0", Map.of(), legacyOrigin()));
+                628003L, 1001, "chengdu1001-v1.0.0", Map.of(), legacyOrigin()));
     }
 
     private static RoomCreationContext.CompatibilityOrigin legacyOrigin() {
@@ -134,8 +134,8 @@ class RoomOriginAdmissionTest {
     }
 
     private static GameDescriptor legacyDescriptor() {
-        return new GameDescriptor(516, "chengdu1001", "成都血战麻将", GameCategory.MAHJONG,
-                "mahjong-xue-zhan", RegionScope.CITY, "SC", "CD", "legacy-equivalent-1");
+        return new GameDescriptor(628, "scjymj", "简阳麻将", GameCategory.MAHJONG,
+                "mahjong-standard", RegionScope.CITY, "SC", "JY", "legacy-equivalent-1");
     }
 
     private static GameDescriptor otherAllowlistedDescriptor() {

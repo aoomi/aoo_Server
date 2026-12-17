@@ -20,6 +20,7 @@ public final class JdbcAdminSessionService {
     public record Login(long operatorId, String userName, String sessionToken, String csrfToken,
             List<String> roles, List<String> permissions) { }
     public record Session(long operatorId, String csrfHash, Instant expiresAt) { }
+    record Profile(String username, List<String> roles, List<String> permissions) { }
 
     private static final Duration TTL = Duration.ofHours(8);
     private final JdbcAdminResourceRepository.ConnectionFactory connections;
@@ -54,7 +55,7 @@ public final class JdbcAdminSessionService {
 
     public Session authenticate(String token) {
         if (token == null || token.length() < 32) return null;
-        String sql = "SELECT operator_id,csrf_hash,expires_at FROM admin_browser_session WHERE session_hash=? AND revoked_at IS NULL AND expires_at>?";
+        String sql = "SELECT s.operator_id,s.csrf_hash,s.expires_at FROM admin_browser_session s JOIN admin_operator_account a ON a.operator_id=s.operator_id AND a.enabled=1 WHERE s.session_hash=? AND s.revoked_at IS NULL AND s.expires_at>?";
         try (Connection connection = connections.open(); PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, sha256(token)); statement.setObject(2, clock.instant());
             try (ResultSet row = statement.executeQuery()) {
@@ -69,6 +70,17 @@ public final class JdbcAdminSessionService {
         try (Connection connection = connections.open(); PreparedStatement statement = connection.prepareStatement("UPDATE admin_browser_session SET revoked_at=? WHERE session_hash=? AND revoked_at IS NULL")) {
             statement.setObject(1, clock.instant()); statement.setString(2, sha256(token)); statement.executeUpdate();
         } catch (Exception error) { throw new IllegalStateException("cannot revoke admin session", error); }
+    }
+
+    Profile profile(long operatorId) throws Exception {
+        try (var connection = connections.open(); var statement = connection.prepareStatement(
+                "SELECT username FROM admin_operator_account WHERE operator_id=? AND enabled=1")) {
+            statement.setLong(1, operatorId);
+            try (var row = statement.executeQuery()) {
+                if (!row.next()) return null;
+                return new Profile(row.getString(1), roles(connection, operatorId), permissions(connection, operatorId));
+            }
+        }
     }
 
     public boolean csrfMatches(Session session, String csrf) {

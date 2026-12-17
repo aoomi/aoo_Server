@@ -1,5 +1,7 @@
 package com.aoo.bcg.lobby;
 
+import com.aoo.bcg.common.config.RuntimeConfigKey;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
@@ -12,7 +14,7 @@ final class ChessGameCatalog {
     private final List<Map<String,Object>> rows;
 
     static ChessGameCatalog configured() {
-        String directory=System.getProperty("aoo.config.xml.dir",System.getenv().getOrDefault("AOO_CONFIG_XML_DIR","config/xml"));
+        String directory=System.getProperty(RuntimeConfigKey.CONFIG_XML_DIR.canonicalName(),System.getenv().getOrDefault("AOO_CONFIG_XML_DIR","config/xml"));
         Path file=Path.of(directory).resolve("chessGame_1_allgame.xml");
         return Files.exists(file)?new ChessGameCatalog(file):null;
     }

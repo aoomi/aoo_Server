@@ -13,7 +13,7 @@
   <packaging>pom</packaging>
   <modules>
     <module>mahjong</module>
-    <module>mahjong/CDXZMJ</module>
+
     <module>mahjong/SCJYMJ</module>
     <module>poker</module>
     <module>poker/PDK</module>

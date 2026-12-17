@@ -89,8 +89,9 @@ final class ProductionJointDebuggingRobots implements AutoCloseable,JointDebuggi
     @Override public Context context(JointDebuggingRobotManager.Room room,RobotPool.Lease lease,int seat){
         var session=rooms.require(room.id()).requireAuthoritativeSession();
         Map<String,Object> planned=session instanceof DevelopmentActionPlanner planner?planner.developmentAction(lease.identity().accountId()):Map.of();
-        return new Context(lease.identity().accountId(),seat,session.stateVersion(),stringKeys(session.viewFor(lease.identity().accountId())),
-                map(json.convertValue(session.authoritativeState(),Map.class)),planned);
+        return new Context(lease.identity().accountId(),seat,session.stateVersion(),
+                RobotViewProjection.playerView(stringKeys(session.viewFor(lease.identity().accountId())),seat),
+                RobotViewProjection.ruleFlags(map(json.convertValue(session.authoritativeState(),Map.class)),seat),planned);
     }
     @Override public void execute(JointDebuggingRobotManager.Room expected,RobotPool.Lease lease,Action action){
         requireLease(expected,lease);

@@ -14,13 +14,13 @@ final class ChengduReferenceConfigurationTest {
         Path config=root.resolve("config/xml");return new XmlGameConfigurationRepository(config,config.resolve("chessGame_1_allgame.xml"),new ObjectMapper());
     }
     @SuppressWarnings("unchecked") private List<Integer> parameters(Map<String,Object> normalized,int type){
-        Map<?,?> snapshot=(Map<?,?>)normalized.get("chengduReferenceRules");Map<?,?> rows=(Map<?,?>)snapshot.get("valuesByType");return (List<Integer>)((Map<?,?>)rows.get(String.valueOf(type))).get("array");
+        Map<?,?> snapshot=(Map<?,?>)normalized.get(normalized.containsKey("_pdkOpeningV1")?"_pdkOpeningV1":"chengduReferenceRules");Map<?,?> rows=(Map<?,?>)snapshot.get("valuesByType");return (List<Integer>)((Map<?,?>)rows.get(String.valueOf(type))).get("array");
     }
     @Test void referenceDefaultsCombineClientSelectionsAndServerFixedRules()throws Exception{
         var repository=repository();var pdk=repository.require(2001,null,"chengdu2001-v1.0.0","3.8.8");
         var defaults=repository.normalize(pdk,Map.of());
-        assertEquals(List.of(2,16,30010114,30010102,30010096),parameters(defaults,10));
-        assertEquals(List.of(2,5),parameters(defaults,160));
+        assertEquals(List.of(2,16,52009004,52001404,52006904),parameters(defaults,10));
+        assertEquals(List.of(2,10),parameters(defaults,160));
         assertEquals(List.of(1),parameters(defaults,154));assertEquals(List.of(1),parameters(defaults,182));
         assertEquals(100,defaults.get("baseScore"));assertEquals(100,defaults.get("scoreScale"));
         var mj=repository.require(1001,null,"chengdu1001-v1.0.0","3.8.8");var mahjong=repository.normalize(mj,Map.of());
@@ -37,7 +37,7 @@ final class ChengduReferenceConfigurationTest {
     @Test void combinationsAndFractionalBaseAreValidated()throws Exception{
         var repository=repository();var pdk=repository.require(2001,null,"chengdu2001-v1.0.0","3.8.8");
         assertThrows(HallError.class,()->repository.normalize(pdk,Map.of("playerCount",3,"cutPoker",true)));
-        assertEquals(List.of(3,16,30010092,30010102,30010096),parameters(repository.normalize(pdk,Map.of("playerCount",3,"cutPoker",false)),10));
+        assertEquals(List.of(3,16,52009004,52001404,52006904),parameters(repository.normalize(pdk,Map.of("xmlGroup_20000002",1)),10));
         assertEquals(125,repository.normalize(pdk,Map.of("baseScoreDisplay",1.25)).get("baseScore"));
         var mj=repository.require(1001,null,"chengdu1001-v1.0.0","3.8.8");
         assertThrows(HallError.class,()->repository.normalize(mj,Map.of("playerNum",4,"suitCount",1,"cardsPerPlayer",13)));

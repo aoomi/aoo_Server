@@ -32,6 +32,10 @@ final class PdkBusinessCodes {
     static final String YIXING = "yixing2026";
     static final String XUANCHENG = "xuancheng2027";
     static final String FUZHOU = "fuzhou2028";
+    static final Set<String> SMALL_SETTLEMENT_FIELDS = Set.of(
+            "rule_" + NEIJIANG + "_0004",
+            "rule_" + MIANNING + "_0001", "rule_" + ANYUE + "_0001", "rule_" + PANZHIHUA + "_0001");
+    static final Set<String> XML_OPENINGS = Set.of(CHENGDU, LIANGSHAN);
     static final Set<String> ALL = Set.of(CHENGDU, NEIJIANG, LIANGSHAN,
             MIANNING, ANYUE, PANZHIHUA, WANNIAN, LEPING, BOZHOU, YUGAN, JIAN,
             GUSHI, XIAOGAN, NINGDU, HUAIHUA, XINXIAN, JINGDEZHEN, JIANGSU,

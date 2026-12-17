@@ -24,6 +24,7 @@
         <module>modules/social-ops/Referral</module>
         <module>modules/user-domain/Inventory</module>
         <module>modules/social-ops/Activity</module>
+        <module>modules/social-ops/RedEnvelope</module>
         <module>modules/social-ops/LuckDraw</module>
         <module>modules/social-ops/Ranking</module>
         <module>modules/social-ops/Matchmaking</module>

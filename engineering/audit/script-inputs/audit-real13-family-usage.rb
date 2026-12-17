@@ -1,5 +1,5 @@
 require 'json';require 'fileutils'
-root=File.expand_path('../../..',__dir__);game_paths={'CDXZMJ'=>'mahjong/CDXZMJ','SCJYMJ'=>'mahjong/SCJYMJ','XCPDK'=>'poker/PDK','ZJH'=>'poker/zjh','ZYPK'=>'poker/ZYPK'};games=game_paths.keys
+root=File.expand_path('../../..',__dir__);game_paths={'SCJYMJ'=>'mahjong/SCJYMJ','XCPDK'=>'poker/PDK','ZJH'=>'poker/zjh','ZYPK'=>'poker/ZYPK'};games=game_paths.keys
 providers=game_paths.to_h{|m,path|p=Dir[File.join(root,"modules/gameplay/games/#{path}/src/**/*GameProvider.java")].first;[m,p&&File.read(p)]}
 families=Dir[File.join(root,'modules/infrastructure/Families/src/main/java/**/*.java')].map{|p|File.read(p)}.join("\n");config=Dir[File.join(root,'modules/infrastructure/ConfigCenter/src/main/java/**/*.java')].map{|p|File.read(p)}.join("\n")
 checks={every_concrete_provider_has_family:providers.values.all?{|s|s&&s.match?(/(?:mahjongFamily|pokerFamily)\s*\(/)},family_module_has_runtime_implementation:families.include?('class CompiledRuleChain')&&families.include?('RuleResult execute'),family_module_used_in_production:config.include?('com.aoo.bcg.families.CompiledRuleChain'),family_codes_are_real:providers.values.all?{|s|s.match?(/Family|FAMILY/)}}

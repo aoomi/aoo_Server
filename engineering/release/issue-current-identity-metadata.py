@@ -60,8 +60,48 @@ def current32(document, key):
     return {r["gameId"]: r for r in rows}
 
 
+def validate_migration_registration(previous, current, literals, preflight):
+    require(preflight.get("mode") == "CHENGDU_1000_REPLACEMENT" and
+            preflight.get("conflicts") == [] and preflight.get("counts") == [0, 0, 0],
+            "MIGRATION_COLLISION_NOT_CLEAR")
+    for key, old in previous.items():
+        for field in ("releaseId", "indexGeneration"):
+            require(current[key][field] == old[field], "MIGRATION_STALE_PREIMAGE")
+            require(literals[1000][field] != old[field], "MIGRATION_LITERAL_REUSE")
+        if key != 1001:
+            require(all(literals[key][field] == current[key][field]
+                        for field in ("releaseId", "indexGeneration", "releaseVersion")),
+                    "MIGRATION_OTHER_LITERAL_CHANGED")
+
+
+def validate_xml_receipt(old, receipt, source_digests, binding):
+    require(old["sourceArtifact"]["configurationSource"] == "NEWSERVER_XML" and
+            receipt["previousSourceHash"] == old["sourceHash"], "XML_BASELINE_DRIFT")
+    require((receipt["gameId"], receipt["gameCode"], receipt["playVersion"]) ==
+            (1000, "mahjong1000", "mahjong1000-v1.0.0"), "XML_TARGET_DRIFT")
+    require(binding["providerClass"] == "com.aoo.bcg.mahjong.CatalogMahjongFamilyProvider" and
+            binding["artifact"]["sha256"] == receipt["providerArtifactSha256"], "XML_PROVIDER_DRIFT")
+    files = receipt["xmlFiles"]
+    require(set(files) == {"config/xml/" + name for name in (
+        "chessGame_1_allgame.xml", "chessAreaRule_1000_chengdu_mahjong.xml",
+        "chessRule_5000_all_game.xml", "chessRule_5100_mahjong.xml",
+        "chessRoomCardCost_6000_chengdu_mahjong.xml")} and
+        all(source_digests.get(path) == digest for path, digest in files.items()), "XML_FILES_DRIFT")
+    for field in ("sourceHash", "ruleContentHash"):
+        value = receipt[field]
+        require(isinstance(value, str) and len(value) == 64 and
+                all(c in "0123456789abcdef" for c in value), "XML_HASH_INVALID")
+    require(receipt["sourceHash"] != old["sourceHash"], "XML_HASH_REUSE")
+
+
+def validate_migration_approval(approval, baseline_hash, source_hash):
+    require(approval.get("identityMigration") == {"from": 1001, "to": 1000,
+            "baselineSha256": baseline_hash, "sourceHash": source_hash}, "MIGRATION_APPROVAL_REQUIRED")
+
+
 def derive(root, packet, now):
-    require(packet["mode"] in {"PREPARE_CURRENT32", "ISSUE_CURRENT32"}, "EXPLICIT_MODE_REQUIRED")
+    migration = packet["mode"] in {"PREPARE_CHENGDU_1000", "ISSUE_CHENGDU_1000"}
+    require(migration or packet["mode"] in {"PREPARE_CURRENT32", "ISSUE_CURRENT32"}, "EXPLICIT_MODE_REQUIRED")
     require(packet["contractVersion"] == "common-room-v1", "RULE_CONTRACT_VERSION_DRIFT")
     refs = packet["materials"]
     implementation = packet["hashImplementation"]
@@ -80,10 +120,20 @@ def derive(root, packet, now):
     bindings = current32(read_ref(root, refs["bindings"]), "rows")
     authority_doc = read_ref(root, refs["identityAuthority"]) if "identityAuthority" in refs else None
     authority = current32(authority_doc, "rows") if authority_doc else None
+    previous = old_rows
+    if migration:
+        require(authority is None and 1001 in previous and 1000 not in previous, "MIGRATION_BASELINE")
+        old = previous[1001]
+        require((old["gameCode"], old["playVersion"], old["regionCode"]) ==
+                ("chengdu1001", "chengdu1001-v1.0.0", "CN-51-01"), "MIGRATION_OLD_IDENTITY")
+        new = identities[1000]
+        require((new["gameCode"], new["playVersion"], new["family"], new["regionCode"]) ==
+                ("mahjong1000", "mahjong1000-v1.0.0", "mahjong:xue-zhan", "CN-51-01"), "MIGRATION_NEW_IDENTITY")
+        old_rows = {1000 if k == 1001 else k: v for k, v in previous.items()}
     require(old_rows.keys() == identities.keys() == bindings.keys(), "CURRENT32_MEMBERSHIP_DRIFT")
     require(authority is None or authority.keys() == identities.keys(), "IDENTITY_AUTHORITY_MEMBERSHIP_DRIFT")
     for game_id, identity in identities.items():
-        require(identity["gameCode"] == old_rows[game_id]["gameCode"], "BUSINESS_CODE_DRIFT")
+        require((migration and game_id == 1000) or identity["gameCode"] == old_rows[game_id]["gameCode"], "BUSINESS_CODE_DRIFT")
         require(identity["regionCode"] == old_rows[game_id]["regionCode"], "REGION_DRIFT")
         require(bindings[game_id]["gameCode"] == identity["gameCode"], "BINDING_CODE_DRIFT")
     source_doc = read_ref(root, refs["sourceMap"])
@@ -98,7 +148,7 @@ def derive(root, packet, now):
         require(sha(actual) == record["sha256"], "COMPONENT_SOURCE_DRIFT")
         require(record["logicalPath"] not in source_digests, "CURRENT_LOGICAL_PATH_DUPLICATE")
         source_digests[record["logicalPath"]] = record["sha256"]
-    workbook_receipt = read_ref(root, refs["workbooks"])["rows"]
+    workbook_receipt = [] if migration else read_ref(root, refs["workbooks"])["rows"]
     books = {r["path"]: r for r in workbook_receipt}
     require(len(books) == len(workbook_receipt), "WORKBOOK_RECEIPT_DUPLICATE")
     identity_indexes = {r["gameId"]: i for i, r in enumerate(identity_doc["plays"])}
@@ -109,10 +159,18 @@ def derive(root, packet, now):
         require(binding["playVersion"] == identity["playVersion"] and
                 binding["family"] == identity["family"] and
                 binding["regionCode"] == identity["regionCode"], "BINDING_IDENTITY_DRIFT")
+        if migration and game_id != 1000:
+            require(identity["playVersion"] == old["playVersion"] and identity["family"] == old["family"], "UNCHANGED_IDENTITY_DRIFT")
+            rows.append(copy.deepcopy(old))
+            continue
         records = []
-        for evidence in old["providerBinding"]["implementationEvidence"]:
+        evidence_paths = binding["implementationEvidence"] if migration else old["providerBinding"]["implementationEvidence"]
+        require(not migration or (isinstance(evidence_paths, list) and evidence_paths), "MIGRATION_PROVIDER_EVIDENCE")
+        for evidence in evidence_paths:
             logical = evidence.split("#", 1)[0]
             locator = by_old[logical]
+            if migration:
+                require(evidence == logical + "#sha256=" + locator["sha256"], "MIGRATION_PROVIDER_DIGEST")
             records.append({"path": locator["logicalPath"], "sha256": locator["sha256"]})
         artifact = binding["artifact"]
         artifact_path = contained(root, artifact["path"])
@@ -129,50 +187,70 @@ def derive(root, packet, now):
                 require("pokerFactory" not in binding, "NON_NATIVE_FACTORY_NOT_AUTHORIZED")
         records.append({"path": artifact["path"], "sha256": artifact["sha256"]})
         source_digests[artifact["path"]] = artifact["sha256"]
-        workbook = contained(root, identity["workbookPath"])
-        require(sha(workbook.read_bytes()) == books[identity["workbookPath"]]["sha256"], "WORKBOOK_BYTES_DRIFT")
-        with zipfile.ZipFile(workbook) as archive:
-            members = [{"member": name, "sha256": sha(archive.read(name))}
-                       for name in sorted(archive.namelist())
-                       if not name.endswith("/") and name != "docProps/core.xml"]
-        normalized_book = sha(json.dumps(members, ensure_ascii=False, separators=(",", ":")).encode())
-        rule_hash = hash_json(identity)
-        component_hash = hash_json(records)
-        revision = hash_json({"components": records, "workbook": {"path": identity["workbookPath"], "normalizedHash": normalized_book}})
-        source_binding = {"gameId": game_id, "gameCode": identity["gameCode"],
-                          "providerRoute": binding["providerRoute"], "providerClass": binding["providerClass"],
-                          "artifactVersion": binding["artifactVersion"], "ruleContentHash": rule_hash,
-                          "normalizedWorkbookHash": normalized_book, "componentContentHash": component_hash,
-                          "sourceRevision": revision, "contractVersion": packet["contractVersion"]}
-        if authority is not None:
-            authoritative = authority[game_id]
-            for field in ("gameCode", "family", "playVersion"):
-                require(authoritative[field] == identity[field], "IDENTITY_AUTHORITY_DRIFT")
-            source_binding_hash = authoritative["sourceHash"]
-        else:
-            source_binding_hash = hash_json(source_binding)
-        row = copy.deepcopy(old)
-        row.update({key: identity[key] for key in ("gameCode", "playVersion", "family", "regionCode")})
-        row.update({"sourceHash": source_binding_hash, "ruleContentHash": rule_hash,
-                    "componentContentHash": component_hash, "sourceRevision": revision,
-                    "artifactVersion": binding["artifactVersion"], "contractVersion": packet["contractVersion"],
-                    "providerBinding": {"route": binding["providerRoute"], "providerClass": binding["providerClass"],
+        if migration:
+            receipt = read_ref(root, refs["xmlCompilation"])
+            validate_xml_receipt(old, receipt, source_digests, binding)
+            row = copy.deepcopy(old)
+            row.update(gameId=1000, gameCode=identity["gameCode"], playVersion=identity["playVersion"],
+                       releaseId=None, indexGeneration=None, sourceHash=receipt["sourceHash"],
+                       ruleContentHash=receipt["ruleContentHash"], componentContentHash=hash_json(records),
+                       sourceRevision=hash_json(receipt), artifactVersion=binding["artifactVersion"],
+                       runtimeMetadataEvidence=binding["runtimeMetadataEvidence"],
+                       providerBinding={"route": binding["providerRoute"], "providerClass": binding["providerClass"],
                                         "implementationEvidence": [r["path"] + "#sha256=" + r["sha256"] for r in records]},
-                    "runtimeMetadataEvidence": binding["runtimeMetadataEvidence"],
-                    "sourceArtifact": {"normalizedIdentitySource": refs["identities"]["path"] + "#plays[" + str(identity_indexes[game_id]) + "]",
-                                       "normalizedComponentSource": "SHA-256 over ordered current source and artifact path+hash records",
-                                       "normalizedContentHash": component_hash,
-                                       "normalizedWorkbookSource": identity["workbookPath"] + "#normalized-zip-member-sha256-excluding-docProps/core.xml",
-                                       "normalizedWorkbookHash": normalized_book},
-                    "issuanceReason": "Explicit current32 source issuance with explicit literal registration; no fallback, no business identity or rules upgrade"})
+                       sourceArtifact={"configurationSource": "NEWSERVER_XML",
+                                       "sourceFile": "config/xml/chessGame_1_allgame.xml",
+                                       "sourceHash": receipt["xmlFiles"]["config/xml/chessGame_1_allgame.xml"],
+                                       "ruleContentHash": receipt["ruleContentHash"],
+                                       "componentContentHash": hash_json(records)},
+                       issuanceReason="Chengdu new-room identity migration 1001 to 1000")
+        else:
+            workbook = contained(root, identity["workbookPath"])
+            require(sha(workbook.read_bytes()) == books[identity["workbookPath"]]["sha256"], "WORKBOOK_BYTES_DRIFT")
+            with zipfile.ZipFile(workbook) as archive:
+                members = [{"member": name, "sha256": sha(archive.read(name))}
+                           for name in sorted(archive.namelist())
+                           if not name.endswith("/") and name != "docProps/core.xml"]
+            normalized_book = sha(json.dumps(members, ensure_ascii=False, separators=(",", ":")).encode())
+            rule_hash = hash_json(identity)
+            component_hash = hash_json(records)
+            revision = hash_json({"components": records, "workbook": {"path": identity["workbookPath"], "normalizedHash": normalized_book}})
+            source_binding = {"gameId": game_id, "gameCode": identity["gameCode"],
+                              "providerRoute": binding["providerRoute"], "providerClass": binding["providerClass"],
+                              "artifactVersion": binding["artifactVersion"], "ruleContentHash": rule_hash,
+                              "normalizedWorkbookHash": normalized_book, "componentContentHash": component_hash,
+                              "sourceRevision": revision, "contractVersion": packet["contractVersion"]}
+            if authority is not None:
+                authoritative = authority[game_id]
+                for field in ("gameCode", "family", "playVersion"):
+                    require(authoritative[field] == identity[field], "IDENTITY_AUTHORITY_DRIFT")
+                source_binding_hash = authoritative["sourceHash"]
+            else:
+                source_binding_hash = hash_json(source_binding)
+            row = copy.deepcopy(old)
+            row.update({key: identity[key] for key in ("gameCode", "playVersion", "family", "regionCode")})
+            row.update({"sourceHash": source_binding_hash, "ruleContentHash": rule_hash,
+                        "componentContentHash": component_hash, "sourceRevision": revision,
+                        "artifactVersion": binding["artifactVersion"], "contractVersion": packet["contractVersion"],
+                        "providerBinding": {"route": binding["providerRoute"], "providerClass": binding["providerClass"],
+                                            "implementationEvidence": [r["path"] + "#sha256=" + r["sha256"] for r in records]},
+                        "runtimeMetadataEvidence": binding["runtimeMetadataEvidence"],
+                        "sourceArtifact": {"normalizedIdentitySource": refs["identities"]["path"] + "#plays[" + str(identity_indexes[game_id]) + "]",
+                                           "normalizedComponentSource": "SHA-256 over ordered current source and artifact path+hash records",
+                                           "normalizedContentHash": component_hash,
+                                           "normalizedWorkbookSource": identity["workbookPath"] + "#normalized-zip-member-sha256-excluding-docProps/core.xml",
+                                           "normalizedWorkbookHash": normalized_book},
+                        "issuanceReason": "Explicit current32 source issuance with explicit literal registration; no fallback, no business identity or rules upgrade"})
         rows.append(row)
-    signed = packet["mode"] == "ISSUE_CURRENT32"
+    signed = packet["mode"] in {"ISSUE_CURRENT32", "ISSUE_CHENGDU_1000"}
     if signed:
         material = {k: v for k, v in packet.items() if k != "materials"}
         material["materials"] = {k: v for k, v in refs.items() if k not in {"approval", "lease"}}
         approval = read_ref(root, refs["approval"])
         require(approval["status"] == "ACCEPTED_SOURCE_ONLY" and approval["materialSha256"] == hash_json(material), "SOURCE_APPROVAL_MISMATCH")
         require(approval["issuer"] == packet["issuer"] and approval["edition"] == packet["edition"], "SOURCE_APPROVAL_OWNER_EDITION")
+        if migration:
+            validate_migration_approval(approval, refs["baseline"]["sha256"], receipt["sourceHash"])
         literals_doc = read_ref(root, refs["literals"])
         literals = current32(literals_doc, "rows")
         require(literals.keys() == identities.keys() and literals_doc["status"] == "REGISTERED", "LITERAL_REGISTRATION")
@@ -188,15 +266,19 @@ def derive(root, packet, now):
                         "IDENTITY_AUTHORITY_LITERAL_DRIFT")
         preimage = read_ref(root, refs["currentPreimage"])
         current = current32(preimage, "rows")
-        require(current.keys() == identities.keys(), "CURRENT_PREIMAGE_MEMBERSHIP")
+        require(current.keys() == previous.keys(), "CURRENT_PREIMAGE_MEMBERSHIP")
         for game_id, current_row in current.items():
-            require(current_row["gameCode"] == identities[game_id]["gameCode"], "CURRENT_PREIMAGE_CODE")
+            require(current_row["gameCode"] == previous[game_id]["gameCode"], "CURRENT_PREIMAGE_CODE")
         preflight = read_ref(root, refs["preflight"])
         require(preflight["literalSha256"] == refs["literals"]["sha256"] and
                 preflight["currentPreimageSha256"] == refs["currentPreimage"]["sha256"], "COLLISION_RECEIPT_BINDING")
         expected_pairs = [literals[game_id] for game_id in sorted(literals)]
         require(preflight["pairs"] == expected_pairs, "COLLISION_PAIR_DRIFT")
-        if authority is not None:
+        if migration:
+            require(all(receipt[field] == literals[1000][field] for field in
+                        ("releaseId", "indexGeneration")), "XML_LITERAL_DRIFT")
+            validate_migration_registration(previous, current, literals, preflight)
+        elif authority is not None:
             require(preflight.get("mode") == "IDENTITY_PRESERVING_MATCH" and
                     preflight.get("authoritySha256") == refs["identityAuthority"]["sha256"] and
                     preflight.get("conflicts") == [], "IDENTITY_PRESERVING_PREFLIGHT_INVALID")
@@ -212,12 +294,15 @@ def derive(root, packet, now):
         expiry = datetime.fromisoformat(lease["expiresAt"])
         require(acquired <= now < expiry and (expiry - acquired).total_seconds() <= 7200, "ISSUANCE_LEASE_EXPIRED")
         for row in rows:
+            if migration and row["gameId"] != 1000:
+                continue
             values = literals[row["gameId"]]
             row["releaseId"], row["indexGeneration"] = values["releaseId"], values["indexGeneration"]
             row["admission"] = "ACCEPTED"
     else:
         for row in rows:
-            row["admission"] = "PENDING_ISSUANCE"
+            if not migration or row["gameId"] == 1000:
+                row["admission"] = "PENDING_ISSUANCE"
     runtime = copy.deepcopy(baseline)
     runtime.update({"manifestStatus": "SIGNED_CANONICAL_INPUT" if signed else "UNSIGNED_PREPARATION",
                     "consumable": signed, "manifestVersion": packet["runtimeManifestVersion"],
@@ -230,6 +315,15 @@ def derive(root, packet, now):
         runtime["sourceContract"]["identityPreserving"] = True
         runtime["sourceContract"]["databaseWrite"] = False
         source_digests[refs["identityAuthority"]["path"]] = refs["identityAuthority"]["sha256"]
+    if migration:
+        runtime.pop("issuanceEvidence", None)
+        if signed:
+            runtime["issuanceEvidence"] = {k: refs[k] for k in
+                                          ("approval", "lease", "literals", "preflight", "currentPreimage")}
+        require(not baseline["sourceContract"].get("identityPreserving"), "MIGRATION_INCOMPATIBLE_CONTRACT")
+        require(all(source_digests.get(k, v) == v for k, v in baseline["sourceDigests"].items()),
+                "MIGRATION_SHARED_SOURCE_CHANGED")
+        runtime["sourceDigests"] = {**baseline["sourceDigests"], **source_digests}
     runtime_sha = sha(serialize(runtime))
     evidence_doc = read_ref(root, refs["evidence"])
     evidence = []
@@ -248,7 +342,7 @@ def derive(root, packet, now):
                 "sourceHashAlgorithm": "SHA-256(contractVersion + accepted runtime manifest digest + explicit current RoomSnapshot/Runtime evidence digests)",
                 "noFallbacks": True, "noHistoricalCompatibilityPromotion": True, "evidence": evidence,
                 "rows": [{key: r[key] for key in ("gameId", "gameCode", "contractVersion", "sourceHash", "releaseId", "indexGeneration")} for r in rows]}
-    return {"kind": "current32-source-issuance", "activationAllowed": False, "businessIdentityChanged": False,
+    return {"kind": "current32-source-issuance", "activationAllowed": False, "businessIdentityChanged": migration,
             "runtimeManifest": runtime, "runtimeManifestSha256": runtime_sha, "currentContract": contract,
             "currentContractSha256": sha(serialize(contract)),
             "literalRegistration": read_ref(root, refs["literals"]) if signed else None,

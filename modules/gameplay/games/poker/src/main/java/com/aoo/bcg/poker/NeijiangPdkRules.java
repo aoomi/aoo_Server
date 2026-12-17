@@ -16,7 +16,7 @@ final class NeijiangPdkRules implements PdkRegionRules {
     public String defaultDeckMode() { return "CUT_40"; }
     public int defaultPlayers() { return 2; }
     public int defaultCardsPerPlayer() { return 16; }
-    public PaoDeKuaiConfig defaults() { return ChengduPdkRules.defaults(); }
+    public PaoDeKuaiConfig defaults() { return PdkStandardRules.defaults(); }
 
     public Map<String,Object> authoritativeRules(Map<String,Object> published, int players) {
         if (players < 2 || players > 3)
@@ -38,7 +38,7 @@ final class NeijiangPdkRules implements PdkRegionRules {
         boolean cut = players == 2 && playRules.contains("remove_three_four");
         rules.put("cardsPerPlayer", 16);
         rules.put("deckMode", cut ? "CUT_40" : "STANDARD_48");
-        rules.put("deckCards", cut ? ChengduPdkRules.cutDeck() : ChengduPdkRules.standardDeck());
+        rules.put("deckCards", cut ? PdkStandardRules.cutDeck() : PdkStandardRules.standardDeck());
         rules.put("operationTimeoutSeconds", timeout);
         rules.put("bombScore", bombScore);
         rules.put("selectBankerEveryRound", "spade_three_first".equals(first));
@@ -52,7 +52,7 @@ final class NeijiangPdkRules implements PdkRegionRules {
         PokerRuleProfile base = new PokerRuleProfile(version, cut ? 40 : 48, 2, 3,
                 PokerRuleProfile.FirstLead.MINIMUM_CARD_HOLDER, null, 5, 2,
                 false, false, true, true, 1, 16, 2, 16,
-                cut ? ChengduPdkRules.cutDeck() : ChengduPdkRules.standardDeck());
+                cut ? PdkStandardRules.cutDeck() : PdkStandardRules.standardDeck());
         return PdkPublishedRuleOptions.profile(version, rules, config, base);
     }
 }

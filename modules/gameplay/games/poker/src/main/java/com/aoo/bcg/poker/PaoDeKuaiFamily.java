@@ -1,5 +1,6 @@
 package com.aoo.bcg.poker;
 
+import com.aoo.bcg.gamespi.RoomBaseScoreValue;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -16,7 +17,15 @@ public final class PaoDeKuaiFamily implements PokerRuleFamily {
     public static final String CODE = "poker:pao-de-kuai";
     private final PaoDeKuaiRuleSet rules;
     private final PokerRuleProfile profile;
+    private static final String HUNDREDTHS_KEY_PREFIX = "pdk-hundredths-v1:";
     private final boolean allowPassByRoomRule;
+    private final boolean publishedHundredthsBase;
+    private final boolean xmlOpening;
+    boolean usesXmlOpening(){return xmlOpening;}
+    PaoDeKuaiFamily withXmlOpening() {
+        RoomBaseScoreValue.decimal(rules.config().advancedRules().baseScore());
+        return new PaoDeKuaiFamily(rules.config(), profile, allowPassByRoomRule, true, true);
+    }
 
     public PaoDeKuaiFamily(PaoDeKuaiConfig config) {
         this(config, PokerRuleProfile.fromConfig("pdk-v1", 52, config), false);
@@ -28,9 +37,36 @@ public final class PaoDeKuaiFamily implements PokerRuleFamily {
 
     public PaoDeKuaiFamily(PaoDeKuaiConfig config, PokerRuleProfile profile,
             boolean allowPassByRoomRule) {
+        this(config, profile, allowPassByRoomRule, false);
+    }
+
+    private PaoDeKuaiFamily(PaoDeKuaiConfig config, PokerRuleProfile profile,
+            boolean allowPassByRoomRule, boolean publishedHundredthsBase) {
+        this(config,profile,allowPassByRoomRule,publishedHundredthsBase,false);
+    }
+
+    private PaoDeKuaiFamily(PaoDeKuaiConfig config, PokerRuleProfile profile,
+            boolean allowPassByRoomRule, boolean publishedHundredthsBase, boolean xmlOpening) {
+        this.xmlOpening=xmlOpening;
         this.profile = Objects.requireNonNull(profile);
         rules = new PaoDeKuaiRuleSet(config, profile);
         this.allowPassByRoomRule = allowPassByRoomRule;
+        this.publishedHundredthsBase = publishedHundredthsBase;
+    }
+
+    PaoDeKuaiFamily withPublishedHundredthsBase() {
+        // Validate the engine representation as well as the incoming display tuple.
+        RoomBaseScoreValue.decimal(rules.config().advancedRules().baseScore());
+        return new PaoDeKuaiFamily(rules.config(), profile, allowPassByRoomRule, true);
+    }
+
+    boolean hasPublishedHundredthsBase() { return publishedHundredthsBase; }
+    static boolean hasPublishedHundredthsKey(Object key) {
+        return key instanceof String text && text.startsWith(HUNDREDTHS_KEY_PREFIX);
+    }
+
+    int scoreScale() {
+        return publishedHundredthsBase ? RoomBaseScoreValue.SCALE : 1;
     }
 
     public String familyCode() { return CODE; }
@@ -44,13 +80,8 @@ public final class PaoDeKuaiFamily implements PokerRuleFamily {
      * This serializes every rule field with sorted maps and sets before hashing.
      */
     public String ruleSnapshotKey() {
-        try {
-            byte[] hash = MessageDigest.getInstance("SHA-256").digest(
-                    canonical(snapshotIdentity()).getBytes(StandardCharsets.UTF_8));
-            return java.util.HexFormat.of().formatHex(hash);
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException(exception);
-        }
+        String hash = sha256(canonical(snapshotIdentity()));
+        return publishedHundredthsBase ? HUNDREDTHS_KEY_PREFIX + (xmlOpening?"xml:":"") + hash : hash;
     }
 
     /**
@@ -59,7 +90,8 @@ public final class PaoDeKuaiFamily implements PokerRuleFamily {
      * migrated. Set order is exhaustively considered within a bounded candidate budget.
      */
     public boolean matchesLegacyRuleSnapshotKey(String persistedKey) {
-        if (persistedKey == null || persistedKey.isBlank()) return false;
+        if (publishedHundredthsBase || persistedKey == null || persistedKey.isBlank()
+                || hasPublishedHundredthsKey(persistedKey)) return false;
         if (persistedKey.equals(beforeDealerSpringCanonicalSnapshotKey())) return true;
         if (allowPassByRoomRule) return false;
         String profilePrefix = profile + "|";
@@ -196,6 +228,7 @@ public final class PaoDeKuaiFamily implements PokerRuleFamily {
     private Map<String, Object> snapshotIdentity() {
         Map<String, Object> identity = new LinkedHashMap<>();
         identity.put("allowPassByRoomRule", allowPassByRoomRule);
+        if (publishedHundredthsBase) identity.put("scoreScale", RoomBaseScoreValue.SCALE);
         identity.put("profile", profileIdentity(profile));
         identity.put("config", configIdentity(rules.config()));
         return identity;

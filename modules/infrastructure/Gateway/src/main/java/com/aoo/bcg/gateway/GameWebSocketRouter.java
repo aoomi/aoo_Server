@@ -344,7 +344,19 @@ public final class GameWebSocketRouter {
                     || result.expectedNextStateVersion() != Math.addExact(expected.stateVersion(), 1L)) {
                 throw new IllegalStateException("ROOM_ORCHESTRATOR_READY_RESULT_IDENTITY_CONFLICT");
             }
-            var authoritative = room.requireAuthoritativeSession();
+            var authoritative=room.requireAuthoritativeSession();
+            if(authoritative.stateVersion()!=result.expectedNextStateVersion()){
+                // A detached Ready draft can commit as a replacement handle. Keep the original
+                // in-place path; only re-read a replacement bound to the exact committed version.
+                var published=rooms.require(roomId);
+                var committed=published.runtimeIdentity();
+                if(published.gameId()!=room.gameId()||!published.playVersion().equals(room.playVersion())
+                        ||committed==null||!committed.sameGeneration(expected)
+                        ||committed.stateVersion()!=result.expectedNextStateVersion()) {
+                    throw new IllegalStateException("ROOM_ORCHESTRATOR_READY_PUBLICATION_IDENTITY_CONFLICT");
+                }
+                authoritative=published.requireAuthoritativeSession();
+            }
             if (authoritative.stateVersion() != result.expectedNextStateVersion()) {
                 throw new IllegalStateException("ROOM_ORCHESTRATOR_READY_STATE_VERSION_CONFLICT");
             }
@@ -412,8 +424,8 @@ public final class GameWebSocketRouter {
                     || !identity.roomInstanceId().equals(expected.roomInstanceId())
                     || identity.lifecycleEpoch() != expected.lifecycleEpoch()
                     || identity.fencingToken() != expected.fencingToken()
-                    || identity.stateVersion() != GameCommandRequest.expectedResultStateVersion(
-                        frame.msgId(), frame.body(), expected.stateVersion())) {
+                    || identity.stateVersion() != (authorityResult.replayed()?expected.stateVersion()
+                        :GameCommandRequest.expectedResultStateVersion(frame.msgId(), frame.body(), expected.stateVersion()))) {
                 throw new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_RESULT_IDENTITY_CONFLICT");
             }
             OperationDeadline deadline = room.authoritativeSession()
@@ -622,8 +634,12 @@ public final class GameWebSocketRouter {
     }
 
     private static boolean isReadOnly(WebSocketFrame frame) {
-        String action=String.valueOf(frame.body().getOrDefault("action",frame.msgId()))
-                .strip().toLowerCase(java.util.Locale.ROOT);
+        String action=frame.msgId();
+        // A native command owns its own classification. Only established dispatch
+        // envelopes decode an action; never let payload data downgrade a command.
+        if(action.endsWith(".dispatch") && frame.body().get("action") instanceof String dispatched)
+            action=dispatched;
+        action=action.strip().toLowerCase(java.util.Locale.ROOT);
         return action.endsWith(".state_req")||action.equals("state");
     }
 

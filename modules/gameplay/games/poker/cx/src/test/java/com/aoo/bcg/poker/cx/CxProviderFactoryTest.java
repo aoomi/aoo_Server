@@ -37,6 +37,26 @@ class CxProviderFactoryTest {
  @Test void createContractPublishesAndConsumesEveryWorkbookDefault(){var provider=new CxGameProvider(descriptor(74021,"chengdu2999",CxRules.FAMILY));var defaults=provider.defaultConfiguration();assertEquals("chengdu2999",defaults.get("gameCode"));assertEquals(CxRules.FAMILY,defaults.get("family"));assertEquals(CxRules.VERSION,defaults.get("playVersion"));assertEquals(CxRules.from(Map.of()).toMap().entrySet(),defaults.entrySet().stream().filter(e->CxRules.from(Map.of()).toMap().containsKey(e.getKey())).collect(java.util.stream.Collectors.toSet()));var custom=new java.util.HashMap<String,Object>(CxRules.from(Map.of()).toMap());custom.remove("roundCount");custom.put("roomDurationMinutes",60);custom.put("startPlayers",6);custom.put("operationSeconds",30);custom.put("standPolicy","NOBODY");custom.put("mangoFlipMode","ROLLING");custom.put("mangoRaise",5);custom.put("mangoScore",7);custom.put("openingBet",9);custom.put("restMango",false);custom.put("beatMango",false);custom.put("everyHandMango",false);custom.put("firstRoundCanRest",false);custom.put("eachPlayerMustFollow",true);custom.put("earthNineKing",false);custom.put("fireproofCard",false);custom.put("bigHeadKeepsBase",true);var session=provider.createAuthoritativeSession(new RoomCreationContext(9901,101,custom)).orElseThrow();assertEquals(Map.copyOf(custom),session.authoritativeState().get("rules"));}
  @Test void createContractRejectsMalformedTypedValues(){assertThrows(IllegalArgumentException.class,()->CxRules.from(Map.of("restMango","true")));assertThrows(IllegalArgumentException.class,()->CxRules.from(Map.of("mangoRaise",3.5)));assertThrows(IllegalArgumentException.class,()->CxRules.from(Map.of("standPolicy","loser_only")));}
  @Test void serviceLoaderPublishesFactoryOnly(){assertTrue(ServiceLoader.load(PokerFamilyProviderFactory.class).stream().anyMatch(p->p.type()==CxProviderFactory.class));assertTrue(ServiceLoader.load(GameProvider.class).stream().noneMatch(p->p.type()==CxGameProvider.class));}
+ @Test void socialDefaultsStayOnUnlessActualLockedRuleIsSuppliedAndRoundTrips() {
+  var provider=new CxGameProvider(descriptor(2999,"chengdu2999",CxRules.FAMILY));
+  var defaults=provider.createAuthoritativeSession(new RoomCreationContext(9001,101,Map.of())).orElseThrow();
+  assertTrue(defaults.roomSocialRoster(defaults.authoritativeState()).textChatEnabled());
+  assertTrue(defaults.roomSocialRoster(defaults.authoritativeState()).magicEnabled());
+  assertEquals(Map.of("seatCount",8,"localSeatId",-1,"seats",
+      java.util.stream.IntStream.range(0,8).mapToObj(i->Map.of("seatId",i,"occupied",false)).toList()),
+      defaults.viewFor(101).get("commonRoom"));
+  var restricted=provider.createAuthoritativeSession(new RoomCreationContext(9002,101,
+      Map.of("roundCount",10,"mute",true,"interactionDisabled",true))).orElseThrow();
+  for (var session:java.util.List.of(restricted,provider.restoreAuthoritativeSession(restricted.authoritativeState()).orElseThrow())) {
+    assertFalse(session.roomSocialRoster(session.authoritativeState()).textChatEnabled());
+    assertFalse(session.roomSocialRoster(session.authoritativeState()).magicEnabled());
+  }
+  var historic=new java.util.LinkedHashMap<>(defaults.authoritativeState());
+  historic.remove("roomSocialTextMuted");
+  var restored=provider.restoreAuthoritativeSession(historic).orElseThrow();
+  assertFalse(restored.roomSocialRoster(restored.authoritativeState()).textChatEnabled());
+  assertTrue(restored.roomSocialRoster(restored.authoritativeState()).magicEnabled());
+ }
  @Test void spectatorSitIsAtomicAutoReadyAndReconnectStable(){
   var s=new CxSession(9001,101,7,CxRules.from(Map.of()));
   assertEquals("SPECTATOR",s.viewFor(101).get("viewerRole"));

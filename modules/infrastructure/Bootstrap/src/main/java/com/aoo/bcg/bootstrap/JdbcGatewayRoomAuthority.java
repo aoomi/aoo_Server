@@ -204,7 +204,26 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
 
     @Override
     public Map<String, Object> recover(Map<String, Object> command) {
-        return legacyResponse(roomOrchestrator.recover(toRecoverCommand(command)));
+        long roomId = positive(command, "roomId");
+        synchronized (lock(roomId)) {
+            var request = toRecoverCommand(command);
+            Route original = route(roomId);
+            verifyIdentity(original, command);
+            var target = request.expectedIdentity();
+            if (positive(command,"fencingToken") != target.fencingToken()
+                    || command.containsKey("roomInstanceId") && !target.roomInstanceId().equals(command.get("roomInstanceId"))
+                    || command.containsKey("gameCode") && !target.gameCode().equals(command.get("gameCode"))
+                    || command.containsKey("lifecycleEpoch") && positive(command,"lifecycleEpoch") != target.lifecycleEpoch()
+                    || command.containsKey("stateVersion") && nonNegative(command,"stateVersion") != target.stateVersion())
+                throw new SecurityException("ROOM_RECOVERY_STALE_REQUEST");
+            boolean missing = false;
+            try { rooms.requireRuntime(roomId); } catch (IllegalArgumentException absent) { missing = true; }
+            if (missing) {
+                claimForRecovery(original, request.requireOwnerId(), request.expectedIdentity());
+                request = toRecoverCommand(command);
+            }
+            return legacyResponse(roomOrchestrator.recover(request));
+        }
     }
 
     @Override
@@ -242,6 +261,8 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
         // Only the trusted Hall membership ingress reaches this HTTP-specific entry.
         // Recheck current account-session validity before a prior room receipt can replay.
         requireHttpLeaveActor(dataSource, command);
+        if (!Boolean.TRUE.equals(command.get("explicitWaitingExit")))
+            requireUnfencedLeave(positive(command, "accountId"), positive(command, "roomId"));
         return leaveResponse(roomOrchestrator.leave(toLeaveCommand(command)));
     }
 
@@ -293,6 +314,8 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
                 requireLeaveEventIdentityFields(command);
                 RoomOrchestrator.LeaveCommand typed = toLeaveCommand(command);
                 requireTypedRuntimeIdentity(typed.expectedIdentity(), room);
+                // A socket cannot attest a Hall explicit exit, regardless of its payload.
+                requireUnfencedLeave(typed.accountId(), typed.expectedIdentity().roomId());
                 yield typedResponse(frame, leaveResponse(roomOrchestrator.leave(typed)));
             }
             case "room.dissolve_apply" -> {
@@ -367,7 +390,7 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
                 || !returned.roomInstanceId().equals(expected.roomInstanceId())
                 || returned.lifecycleEpoch() != expected.lifecycleEpoch()
                 || returned.fencingToken() != expected.fencingToken()
-                || returned.stateVersion() != request.expectedResultStateVersion(expected.stateVersion())) {
+                || returned.stateVersion() != (result.replayed()?expected.stateVersion():request.expectedResultStateVersion(expected.stateVersion()))) {
             throw new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_RESULT_IDENTITY_CONFLICT");
         }
         return result;
@@ -752,8 +775,27 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
     @Override
     public RoomOrchestrator.RecoverResult recover(RoomOrchestrator.RecoverCommand command) {
         Objects.requireNonNull(command, "command");
-        Map<String, Object> response = recoverGateway(recoverCommandMap(command));
-        return recoverResult(command, response);
+        long room = command.expectedIdentity().roomId();
+        synchronized (lock(room)) {
+            Route current = route(room);
+            verifyIdentity(current, recoverCommandMap(command));
+            var handle = rooms.requireRuntime(room);
+            var active = requireActiveRuntimeIdentity(handle);
+            if (!"ACTIVE".equals(current.state()) || !nodeId.equals(current.nodeId())
+                    || !current.leaseExpiresAt().isAfter(clock.instant())
+                    || active.fencingToken()!=current.fencingToken()
+                    || !command.expectedIdentity().equals(authorityIdentity(current,active))
+                    || nonNegative(command.snapshot().asMap(),"stateVersion")!=active.stateVersion())
+                throw new SecurityException("ROOM_RECOVERY_STALE_REQUEST");
+            try (Connection c = dataSource.getConnection()) {
+                c.setAutoCommit(false);
+                try {
+                    stateStore.lockRecoverySource(c,room,current.requestId(),command.requireOwnerId(),
+                            current.gameId(),current.playVersion(),handle.requireRoomSnapshotMetadataSource(),active);
+                } finally {c.rollback();}
+            } catch (SQLException failure) {throw new IllegalStateException("ROOM_RECOVERY_SOURCE_UNAVAILABLE",failure);}
+            return recoverResult(command, response(current));
+        }
     }
 
     /**
@@ -792,49 +834,71 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
             }
             GameCommandResult committed = stateStore.findCommitted(room, command.request()).orElse(null);
             if (committed != null) {
+                String gameCode=games.require(route.gameId(),route.playVersion()).descriptor().code();
+                boolean nativeSeatReplay=com.aoo.bcg.lobby.AllianceRoomEntryScore.spectateFirst(gameCode)
+                        && isNativeSeatEntry(gameCode,command.request()) && hasAllianceEntryPolicy(roomId);
+                if(nativeSeatReplay) {
+                    var proof=committed.committedBinding();
+                    var now=stored.identity();
+                    if(proof==null || !proof.roomInstanceId().equals(now.roomInstanceId())
+                            || proof.lifecycleEpoch()!=now.lifecycleEpoch() || proof.fencingToken()!=now.fencingToken()
+                            || proof.stateVersion()>now.stateVersion())
+                        throw new IllegalStateException("NATIVE_SEAT_REPLAY_BINDING_CONFLICT");
+                    proof.requireScope(key.userId(),key.operation(),key.roomId(),key.roundNo(),key.requestId());
+                }
                 return new RoomOrchestrator.ExecuteResult(
-                        authorityIdentity(route, stored.identity()), committed);
+                        authorityIdentity(route, stored.identity()), committed,nativeSeatReplay);
             }
             requireNoRequestScopeConflict(key);
             if (isTerminalAuthoritySession(session, session.authoritativeState())) {
                 throw new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_ROOM_STATE_REJECTED");
             }
-            requireExecutePermission(session.authoritativeState(), command.request());
-
             GameProvider provider = games.require(route.gameId(), route.playVersion());
+            GameCommandRequest gameRequest = bindNativeGameplaySeat(room, provider, command.request());
+            if(com.aoo.bcg.gamespi.ChengduMahjongIdentity.find(provider.descriptor()).isPresent()
+                    && ("start".equals(gameRequest.body().get("action")) || gameRequest.msgId().endsWith(".start_req")))
+                requireJoinedBeforeFirstDeal(route,room,gameRequest.authenticatedUserId());
             GameCommandHandler commandHandler = provider.commandHandler().orElseThrow(() ->
                     new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_COMMAND_HANDLER_REQUIRED"));
 
+            boolean freshNativeSeat=usesExplicitSeatSelection(room)&&gameRequest.seatId()<0
+                    && isNativeSeatEntry(provider.descriptor().code(),gameRequest)
+                    && hasAllianceEntryPolicy(room.roomId());
+            GameRoomHandle executionRoom=freshNativeSeat?detachedEntryRoom(room,provider):room;
+            var executionSession=executionRoom.requireAuthoritativeSession();
             if (!executeIdempotency.acquire(key, executeIdempotencyRetention)) {
                 throw new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_DUPLICATE_COMMAND");
             }
-            if(session instanceof com.aoo.bcg.gamespi.CarryBillingEffectSource carry)carry.proposeCarry(command.request());
+            if(executionSession instanceof com.aoo.bcg.gamespi.CarryBillingEffectSource carry)carry.proposeCarry(gameRequest);
             JdbcCarryParticipationPort.Checkpoint carryCheckpoint=beginCarry(room);
             boolean mutationStarted = false;
             RoomRuntimeIdentity pendingIdentity = null;
             GameRoomHandle pendingRoom = null;
             try {
                 mutationStarted = true;
-                GameCommandResult handled = commandHandler.handle(room, command.request());
+                GameCommandResult handled = commandHandler.handle(executionRoom, gameRequest);
                 if (handled == null || !command.request().requestId().equals(handled.requestId())) {
                     throw new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_RESULT_CONFLICT");
                 }
-                long nextStateVersion = session.stateVersion();
+                long nextStateVersion = executionSession.stateVersion();
                 if (nextStateVersion != Math.addExact(expectedStateVersion, 1L)) {
                     throw new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_STATE_VERSION_CONFLICT");
                 }
                 GameCommandResult result = handled.serverTimeEpochMillis() == 0
-                        ? handled.withTiming(clock.millis(), session.operationDeadline())
+                        ? handled.withTiming(clock.millis(), executionSession.operationDeadline())
                         : handled;
                 result = result.withAuthorityMetadata(nextStateVersion, command.request().sequence());
                 RoomRuntimeIdentity advanced = new RoomRuntimeIdentity(
                         stored.identity().roomInstanceId(), stored.identity().lifecycleEpoch(),
                         stored.identity().fencingToken(), nextStateVersion);
-                GameRoomHandle committedRoom = copyWithIdentity(room, advanced);
+                GameRoomHandle committedRoom = copyWithIdentity(executionRoom, advanced);
                 pendingIdentity = advanced;
                 pendingRoom = committedRoom;
+                long actor=Long.parseLong(gameRequest.authenticatedUserId());
+                Long newSeatActor=freshNativeSeat && ProductionGatewayRuntimeProvider.authoritativeSeat(
+                        executionSession.authoritativeState(),actor)!=null?actor:null;
                 GameCommandResult durable = stateStore.commitResult(
-                        committedRoom, command.request(), result, stored.identity());
+                        committedRoom, command.request(), result, stored.identity(),newSeatActor);
                 rooms.updateRuntime(committedRoom);
                 stateStore.carryPort().finish(carryCheckpoint,true);
                 return new RoomOrchestrator.ExecuteResult(
@@ -865,6 +929,12 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
                         failure.addSuppressed(resolutionFailure);
                     }
                 }
+                if(freshNativeSeat && failure instanceof RoomAuthorityBusinessError denied
+                        && (denied.code().startsWith("HALL_ALLIANCE_") || denied.code().equals("HALL_CLUB_MEMBERSHIP_REQUIRED"))) {
+                    stateStore.carryPort().finish(carryCheckpoint,true);
+                    executeIdempotency.release(key);
+                    throw denied;
+                }
                 if(carryCheckpoint!=null){boolean restored=false;try{restoreCarryDurable(room,carryCheckpoint);restored=true;}catch(RuntimeException restoreFailure){failure.addSuppressed(restoreFailure);}stateStore.carryPort().finish(carryCheckpoint,restored);}
                 if (mutationStarted) executeIdempotency.markUnknown(key);
                 else executeIdempotency.release(key);
@@ -872,6 +942,38 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
             }
         }
     }
+
+    private static boolean isNativeSeatEntry(String gameCode,GameCommandRequest request) {
+        String prefix="poker."+gameCode+".";
+        String action=request.msgId();
+        if(action.equals(prefix+"dispatch")||action.equals("common.room.dispatch"))
+            action=String.valueOf(request.body().get("action"));
+        return action.equals(prefix+"sit_req")||("quanguo2997".equals(gameCode)&&action.equals(prefix+"join_req"));
+    }
+
+    private boolean hasAllianceEntryPolicy(long roomId) {
+        try(var tx=dataSource.getConnection();var q=tx.prepareStatement(
+                "SELECT 1 FROM aoo_hall_room_entry_policy WHERE room_id=?")) {
+            q.setLong(1,roomId);
+            try(var rows=q.executeQuery()) { return rows.next(); }
+        }catch(java.sql.SQLException failure) {
+            throw new IllegalStateException("cannot read alliance seat entry policy",failure);
+        }
+    }
+
+    private GameRoomHandle detachedEntryRoom(GameRoomHandle room,GameProvider provider) {
+        var source=room.requireAuthoritativeSession();
+        var draft=provider.restoreAuthoritativeSession(source.authoritativeState())
+                .orElseThrow(()->new IllegalStateException("NATIVE_SEAT_DRAFT_RESTORE_REQUIRED"));
+        com.aoo.bcg.common.room.RoomOwnerBinding.copyVerified(source,draft);
+        if(draft==source||draft.stateVersion()!=room.runtimeIdentity().stateVersion())
+            throw new IllegalStateException("NATIVE_SEAT_DRAFT_VERSION_CONFLICT");
+        return new GameRoomHandle(room.roomId(),room.gameId(),room.playVersion(),draft,room.compatibilityOrigin(),
+                room.snapshotMetadataSource(),room.runtimeIdentity());
+    }
+
+    /** Only this paired authority can enable the Gateway's private magic capability. */
+    void advertiseScopedMagicAudience() { broadcasts.enableScopedMagicAudience(); }
 
     /**
      * Quick chat uses the same room lease, runtime lock and membership checks
@@ -882,9 +984,9 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
             RoomOrchestrator.ExecuteCommand command, Route route, GameRoomHandle room,
             RoomRuntimeIdentityStore.Entry stored, IdempotencyKey key) {
         var session = room.requireAuthoritativeSession();
-        var request = command.request();
         var currentState = session.authoritativeState();
-        requireExecutePermission(currentState, request);
+        var roster = session.roomSocialRoster(currentState);
+        var request = com.aoo.bcg.gamespi.RoomSocialDispatch.bindCurrentSeat(command.request(), roster);
         var identity = authorityIdentity(route, stored.identity());
         GameCommandResult previous = executeIdempotency.find(key).orElse(null);
         if (previous != null) {
@@ -894,17 +996,13 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
         if (isTerminalAuthoritySession(session, currentState)) {
             throw new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_ROOM_STATE_REJECTED");
         }
-        GameProvider provider = games.require(route.gameId(), route.playVersion());
-        GameCommandHandler handler = provider.commandHandler().orElseThrow(() ->
-                new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_COMMAND_HANDLER_REQUIRED"));
+        var action = com.aoo.bcg.gamespi.RoomSocialDispatch.Action.fromDispatch(request.msgId(), request.body().asMap());
         if (!executeIdempotency.acquire(key, executeIdempotencyRetention)) {
             throw new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_DUPLICATE_COMMAND");
         }
         try {
-            GameCommandResult handled = handler.handle(room, request);
-            if (handled == null || !request.requestId().equals(handled.requestId())) {
-                throw new IllegalStateException("ROOM_ORCHESTRATOR_EXECUTE_RESULT_CONFLICT");
-            }
+            GameCommandResult handled = com.aoo.bcg.gamespi.RoomSocialDispatch.accept(
+                    action, request, roster);
             if (session.stateVersion() != identity.stateVersion()) {
                 throw new IllegalStateException("ROOM_CHAT_CHANGED_GAMEPLAY_STATE");
             }
@@ -956,6 +1054,21 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
                 throw new IllegalStateException("ROOM_ORCHESTRATOR_READY_STATE_VERSION_CONFLICT");
             }
             requireReadyPermission(session.authoritativeState(), command.accountId(), command.seatNo());
+            if(usesFrozenWaitingRoster(session) && route.firstRoundStartedAt()==null
+                    && DepartedFirstReady.waiting(session,command.accountId())){
+                var roster=DepartedFirstReady.players(session);
+                var state=session.authoritativeState();
+                if(state.get("seatLimit") instanceof Number capacity && roster.size()==capacity.intValue()
+                        && state.get("readySeats") instanceof java.util.Collection<?> ready
+                        && roster.keySet().stream().allMatch(seat->seat==command.seatNo()||ready.contains(seat))){
+                    var validated=retainManualReadyWithoutDepartedConsent(room,provider,command.accountId(),command.seatNo());
+                    if(validated!=session){
+                        room=new GameRoomHandle(room.roomId(),room.gameId(),room.playVersion(),validated,
+                                room.compatibilityOrigin(),room.snapshotMetadataSource(),room.runtimeIdentity());
+                        session=validated;
+                    }
+                }
+            }
             GameCommandRequest request = new GameCommandRequest("common.room.ready_req",
                     command.commandId(), Math.addExact(session.stateVersion(), 1L), roomId, 0,
                     route.playVersion(), Long.toString(command.accountId()), command.seatNo(),
@@ -1074,21 +1187,20 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
                 throw new IllegalStateException("ROOM_ORCHESTRATOR_RECONNECT_RUNTIME_IDENTITY_CONFLICT");
             }
             var session = room.requireAuthoritativeSession();
-            if (isTerminalAuthoritySession(session, session.authoritativeState())) {
+            // The persistence snapshot may prove membership, but is never a wire view.
+            Map<String, Object> authorityState = session.authoritativeState();
+            if (isTerminalAuthoritySession(session, authorityState)) {
                 throw new IllegalStateException("ROOM_ORCHESTRATOR_RECONNECT_ROOM_STATE_REJECTED");
             }
-            requireReconnectPermission(session.authoritativeState(), command.accountId(), command.seatNo());
+            requireReconnectPermission(authorityState, command.accountId(), command.seatNo());
             if (session.stateVersion() < command.lastKnownStateVersion()
                     || session.stateVersion() < command.expectedIdentity().stateVersion()) {
                 throw new IllegalStateException("ROOM_ORCHESTRATOR_RECONNECT_STATE_VERSION_STALE");
             }
-            com.aoo.bcg.gamespi.StatePayload snapshot = statePayload(room);
-            Object rawSnapshotVersion = snapshot.asMap().get("stateVersion");
-            if (!(rawSnapshotVersion instanceof Number number)
-                    || number.longValue() < command.lastKnownStateVersion()
-                    || number.longValue() != session.stateVersion()) {
-                throw new IllegalStateException("ROOM_ORCHESTRATOR_RECONNECT_SNAPSHOT_VERSION_CONFLICT");
-            }
+            var descriptor = provider.descriptor();
+            var snapshot = ReconnectViewerSnapshot.project(session, command.accountId(), current,
+                    ProductionGatewayRuntimeProvider.requiresCommonRoomPublicView(
+                            descriptor.code(), descriptor.family()));
             RoomRuntimeIdentityStore.Entry after = roomIdentityStore.require(roomId);
             Route afterRoute = route(roomId);
             if (!after.active() || !after.identity().equals(stored.identity())
@@ -1142,7 +1254,7 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
             if (session.stateVersion() != command.expectedStateVersion()) {
                 throw new IllegalStateException("ROOM_ORCHESTRATOR_HANDOFF_STATE_VERSION_CONFLICT");
             }
-            requireHandoffOwner(session.authoritativeState(), command.ownerId());
+            requireHandoffOwner(session, command.ownerId());
 
             ConcurrentHashMap<String, HandoffReceipt> receipts = handoffReceipts.computeIfAbsent(
                     roomId, ignored -> new ConcurrentHashMap<>());
@@ -1198,7 +1310,7 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
                 throw new IllegalStateException("ROOM_ORCHESTRATOR_HANDOFF_OWNER_REGISTRATION_CONFLICT");
             }
             GameRoomHandle room = rooms.require(expectedIdentity.roomId());
-            requireHandoffOwner(room.requireAuthoritativeSession().authoritativeState(), ownerId);
+            requireHandoffOwner(room.requireAuthoritativeSession(), ownerId);
             HandoffLease replacement = new HandoffLease(current, ownerId, sessionId, connectionGeneration);
             HandoffLease prior = handoffLeases.get(expectedIdentity.roomId());
             if (!shouldReplaceHandoffLease(prior, replacement)) return;
@@ -1322,6 +1434,13 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
                 throw new RoomAuthorityBusinessError(409, "ROOM_MATCH_IN_PROGRESS",
                         "牌局进行中，不能退出房间");
             }
+            if (route.firstRoundStartedAt() == null
+                    && session instanceof com.aoo.bcg.gamespi.WaitingSeatAuthority seats
+                    && Long.valueOf(command.accountId()).equals(seats.waitingSeats().get(seatNo))) {
+                var expected = stored.identity();
+                for (long delay : new long[]{350, 1800})
+                    lifecycleWorker.schedule(() -> verifyWaitingDeparture(roomId, expected), delay, TimeUnit.MILLISECONDS);
+            }
             // Membership leave is completed by the Hall membership authority after this
             // fenced acknowledgement. It must not execute a gameplay command, advance the
             // gameplay stateVersion, persist a gameplay snapshot, or publish gameplay state.
@@ -1406,13 +1525,66 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
         }
     }
 
-    private static void requireHandoffOwner(Map<String, Object> authorityState, long ownerId) {
+    private static void requireHandoffOwner(com.aoo.bcg.gamespi.AuthoritativeGameSession session, long ownerId) {
+        if(!(session instanceof com.aoo.bcg.common.room.RoomOwnerBinding binding) || !binding.hasPlayerOwner())
+            throw new SecurityException("ROOM_ORCHESTRATOR_HANDOFF_OWNER_CONFLICT");
+        var authorityState=session.authoritativeState();
         Object rawOwner = authorityState.get("ownerId");
         if (!(rawOwner instanceof Number owner)) {
             throw new IllegalStateException("ROOM_ORCHESTRATOR_HANDOFF_OWNER_REQUIRED");
         }
         if (owner.longValue() != ownerId) {
             throw new SecurityException("ROOM_ORCHESTRATOR_HANDOFF_OWNER_CONFLICT");
+        }
+    }
+
+    /**
+     * NN/ZJH/CX use a native random chair after Hall admission. The signed Hall
+     * connection remains tied to the account; do not require that transport
+     * slot to be the poker chair, and never accept a chair from client payloads.
+     */
+    private GameCommandRequest bindNativeGameplaySeat(GameRoomHandle room, GameProvider provider,
+            GameCommandRequest request) {
+        var session = room.requireAuthoritativeSession();
+        var state = session.authoritativeState();
+        String prefix = "poker." + provider.descriptor().code() + ".";
+        String action = request.msgId();
+        if (action.equals(prefix + "dispatch") || action.equals("common.room.dispatch"))
+            action = String.valueOf(request.body().get("action"));
+        boolean nativeSelection = session.automaticNextRound()
+                .filter(value -> value.nativeSnapshotSettlement()).isPresent();
+        if (!nativeSelection || !action.startsWith(prefix)) {
+            requireExecutePermission(state, request);
+            return request;
+        }
+        long account = Long.parseLong(request.authenticatedUserId());
+        if (account <= 0 || !activeRoomAdmission(room.roomId(), account))
+            throw new SecurityException("ROOM_ORCHESTRATOR_NATIVE_ADMISSION_REQUIRED");
+        int seat = -1;
+        if (state.get("players") instanceof Map<?,?> players) {
+            for (Object raw : players.keySet()) {
+                int candidate = Integer.parseInt(String.valueOf(raw));
+                if (seatBelongsToPlayer(state, candidate, account)) {
+                    if (seat >= 0) throw new SecurityException("ROOM_ORCHESTRATOR_NATIVE_SEAT_AMBIGUOUS");
+                    seat = candidate;
+                }
+            }
+        }
+        if (seat < 0 && !action.equals(prefix + "sit_req") && !action.equals(prefix + "join_req"))
+            throw new SecurityException("ROOM_ORCHESTRATOR_EXECUTE_PERMISSION_DENIED");
+        return new GameCommandRequest(request.msgId(), request.requestId(), request.sequence(), request.roomId(),
+                request.roundNo(), request.playVersion(), request.authenticatedUserId(), seat, request.body());
+    }
+
+    private boolean activeRoomAdmission(long room, long account) {
+        try (var db = dataSource.getConnection(); var query = db.prepareStatement("""
+                SELECT 1 FROM aoo_hall_room_member WHERE room_id=? AND account_id=? AND status='JOINED'
+                """)) {
+            query.setLong(1, room);
+            query.setLong(2, account);
+            try (var rows = query.executeQuery()) { return rows.next() && !rows.next(); }
+        } catch (SQLException e) {
+            throw new IllegalStateException("cannot verify native poker room admission", e);
         }
     }
 
@@ -1499,27 +1671,6 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
         }
     }
 
-    private Map<String, Object> recoverGateway(Map<String, Object> command) {
-        long roomId = positive(command, "roomId");
-        synchronized (lock(roomId)) {
-            Route route = route(roomId);
-            verifyIdentity(route, command);
-            if ("REMOVED".equals(route.state()) || "REMOVING".equals(route.state())) {
-                throw new IllegalStateException("room authority is closed");
-            }
-            Route claimed = claimForRecovery(route);
-            if (claimed == null) throw new SecurityException("room authority is owned by another node");
-            try {
-                requireOrCreateRuntime(command, claimed);
-                transition(roomId, claimed.fencingToken(), "ACTIVE");
-                return response(claimed);
-            } catch (RuntimeException failure) {
-                failRoute(roomId, claimed.fencingToken(), failure);
-                throw failure;
-            }
-        }
-    }
-
     private RoomOrchestrator.CreateCommand toCreateCommand(Map<String, Object> command) {
         long roomId = positive(command, "roomId");
         long ownerId = positive(command, "ownerId");
@@ -1538,6 +1689,17 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
                 throw new IllegalStateException("ROOM_ORCHESTRATOR_CREATE_RULE_KEY_INVALID");
             }
             immutableRules.put(key, entry.getValue());
+        }
+        if (gameId == 2001 || gameId == 2003) {
+            HallRuleProjection frozen = loadHallRoomRuleProjection(dataSource, json, roomId,
+                    gameId, playVersion, provider.descriptor().code());
+            requireCanonicalMatchesHall(canonical, frozen);
+            requireCanonicalSourceHash(roomId, canonical);
+            if (!frozen.rules().containsKey("_pdkOpeningV1")
+                    || !sameJson(json, immutableRules, frozen.rules())) {
+                throw new SecurityException("PDK opening differs from durable Hall lock");
+            }
+            immutableRules = frozen.rules();
         }
         return new RoomOrchestrator.CreateCommand(required(command, "requestId"),
                 new RoomCreationContext(roomId, ownerId, immutableRules, null, canonical.source()),
@@ -2004,6 +2166,28 @@ public Map<String, Object> join(Map<String, Object> command) {
         // node; if expiration already won, the typed 409 is returned before any
         // membership/session state can be changed.
         touchWaitingRoomActivity(roomId, route.fencingToken());
+        if (!spectatorEntry && route.firstRoundStartedAt() == null) {
+            room = releaseWaitingMembers(room, stored.identity());
+            session = room.requireAuthoritativeSession();
+            stored = requireJoinRuntimeIdentity(room, route);
+        }
+        if(!spectatorEntry){
+            var fresh=resetConfirmedDepartedFirstReady(room,route,stored.identity(),accountId,seatNo,command.get("admission"));
+            if(fresh!=null){
+                broadcasts.publishAuthoritativeState(roomId,requestId,String.valueOf(command.getOrDefault("traceId",requestId)),
+                        fresh.runtimeIdentity().stateVersion());
+                publishWaitingRoomReadyIfFull(route,fresh.requireAuthoritativeSession().authoritativeState(),requestId,
+                        String.valueOf(command.getOrDefault("traceId",requestId)));
+                return Map.of("roomId",roomId,"accountId",accountId,"seatNo",seatNo,"playVersion",playVersion,
+                        "stateVersion",fresh.runtimeIdentity().stateVersion(),"participantRole","SEATED");
+            }
+        }
+        if (!spectatorEntry && !(session instanceof com.aoo.bcg.gamespi.WaitingSeatAuthority)) {
+            room=releaseFencedDeparturesBeforeJoin(room,route,accountId,seatNo,requestId,
+                    String.valueOf(command.getOrDefault("traceId",requestId)));
+            session=room.requireAuthoritativeSession();
+            stored=requireJoinRuntimeIdentity(room,route);
+        }
         try {
             if(!spectatorEntry)admit(session,accountId,seatNo,command.get("admission"));
         } catch (IllegalArgumentException | IllegalStateException rejected) {
@@ -2039,6 +2223,140 @@ public Map<String, Object> join(Map<String, Object> command) {
 
     }
 
+    private com.aoo.bcg.gamespi.AuthoritativeGameSession retainManualReadyWithoutDepartedConsent(GameRoomHandle room,
+            GameProvider provider,long readyPlayer,int readySeat){
+        var live=room.requireAuthoritativeSession();
+        var roster=DepartedFirstReady.players(live);
+        Set<Integer> withdrawn=new java.util.HashSet<>();
+        try(var c=dataSource.getConnection()){
+            c.setAutoCommit(false);
+            Map<Integer,Long> joined=joinedBeforeFirstDeal(c,room.roomId());
+            if(!java.util.Objects.equals(joined.get(readySeat),readyPlayer)||!roster.entrySet().containsAll(joined.entrySet()))
+                throw new IllegalStateException("ROOM_WAITING_FOR_PLAYERS");
+            for(var seat:roster.entrySet()){
+                if(java.util.Objects.equals(joined.get(seat.getKey()),seat.getValue()))continue;
+                if(DepartedFirstReady.find(c,json,room.runtimeIdentity(),room.roomId(),seat.getValue(),seat.getKey(),
+                                readyPlayer,readySeat,true,true)==null)
+                    throw new IllegalStateException("ROOM_WAITING_FOR_PLAYERS");
+                withdrawn.add(seat.getKey());
+            }
+            c.rollback();
+        }catch(IllegalStateException failure){throw failure;}
+         catch(Exception failure){throw new IllegalStateException("cannot verify first round membership",failure);}
+        return withdrawn.isEmpty()?live:DepartedFirstReady.omitDepartedReadiness(provider,live,readyPlayer,withdrawn);
+    }
+
+    private static Map<Integer,Long> joinedBeforeFirstDeal(Connection c,long room)throws SQLException{
+        Map<Integer,Long> joined=new LinkedHashMap<>();
+        try(var q=c.prepareStatement("SELECT seat_no,account_id FROM aoo_hall_room_member WHERE room_id=? AND status='JOINED'")){
+            q.setLong(1,room);
+            try(var rows=q.executeQuery()){while(rows.next())joined.put(rows.getInt(1),rows.getLong(2));}
+        }
+        return joined;
+    }
+
+    // The room only opens with the current, authenticated Hall seat roster.
+    // An absent socket does not remove the durable membership. No change after the first deal.
+    private void requireJoinedBeforeFirstDeal(Route route,GameRoomHandle room,String actor){
+        if(route.firstRoundStartedAt()!=null
+                ||!DepartedFirstReady.waiting(room.requireAuthoritativeSession(),Long.parseLong(actor)))return;
+        var roster=DepartedFirstReady.players(room.requireAuthoritativeSession());
+        if(roster.isEmpty())throw new IllegalStateException("ROOM_WAITING_FOR_PLAYERS");
+        try(var c=dataSource.getConnection()){
+            if(!roster.equals(joinedBeforeFirstDeal(c,room.roomId())))throw new IllegalStateException("ROOM_WAITING_FOR_PLAYERS");
+        }catch(SQLException failure){throw new IllegalStateException("cannot verify first round membership",failure);}
+    }
+
+    private GameRoomHandle releaseFencedDeparturesBeforeJoin(GameRoomHandle room,Route route,long claimant,
+            int targetSeat,String traceRequest,String traceId) {
+        var provider=games.require(room.gameId(),room.playVersion());
+        if(!DepartedFirstReady.supports(provider)||route.firstRoundStartedAt()!=null
+                ||!DepartedFirstReady.waiting(room.requireAuthoritativeSession(),claimant))return room;
+        var players=DepartedFirstReady.players(room.requireAuthoritativeSession());
+        var departed=new LinkedHashMap<Integer,Long>();
+        for(var entry:players.entrySet())
+            if(entry.getKey()!=targetSeat&&entry.getValue()==claimant)departed.put(entry.getKey(),claimant);
+        Long occupant=players.get(targetSeat);
+        if(occupant!=null&&occupant>0&&occupant!=claimant)departed.put(targetSeat,occupant);
+        if(departed.isEmpty())return room;
+        var proofs=new LinkedHashMap<Integer,DepartedFirstReady.Evidence>();
+        // Check the exact claims as a group; never displace an active/unproved target.
+        try(var c=dataSource.getConnection()){
+            c.setAutoCommit(false);
+            for(var old:departed.entrySet()){
+                var proof=DepartedFirstReady.find(c,json,room.runtimeIdentity(),room.roomId(),old.getValue(),
+                                  old.getKey(),claimant,targetSeat,true);
+                if(!DepartedFirstReady.permits(provider,proof)){c.rollback();return room;}
+                proofs.put(old.getKey(),proof);
+            }
+            c.rollback();
+        }catch(Exception failure){throw new IllegalStateException("cannot verify prior waiting seats",failure);}
+        for(var old:departed.entrySet()){
+            var prior=room.runtimeIdentity();
+            var proof=proofs.get(old.getKey());
+            var draft=DepartedFirstReady.release(provider,room.requireAuthoritativeSession(),room.roomId(),
+                     room.playVersion(),old.getValue(),old.getKey(),proof);
+            var next=new RoomRuntimeIdentity(prior.roomInstanceId(),prior.lifecycleEpoch(),prior.fencingToken(),draft.stateVersion());
+            var staged=new GameRoomHandle(room.roomId(),room.gameId(),room.playVersion(),draft,room.compatibilityOrigin(),
+                    room.snapshotMetadataSource(),next);
+            var marker=new GameCommandRequest(DepartedFirstReady.RELEASE,proof.leaveRequest(),1,room.roomId(),0,
+                    room.playVersion(),Long.toString(old.getValue()),old.getKey(),Map.of());
+            try{
+                stateStore.persistDepartedWaitingSeat(staged,prior,old.getValue(),old.getKey(),claimant,targetSeat,proof,true);
+            }catch(RuntimeException failure){
+                var actual=stateStore.findCommitted(room,marker).orElse(null);
+                var binding=actual==null?null:actual.committedBinding();
+                if(binding==null||!next.roomInstanceId().equals(binding.roomInstanceId())
+                    ||next.lifecycleEpoch()!=binding.lifecycleEpoch()||next.fencingToken()!=binding.fencingToken()
+                    ||next.stateVersion()!=binding.stateVersion())throw failure;
+            }
+            rooms.updateRuntime(staged);
+            room=staged;
+            broadcasts.publishAuthoritativeState(room.roomId(),traceRequest+":prior-seat:"+old.getKey(),traceId,next.stateVersion());
+        }
+        return room;
+    }
+
+    private GameRoomHandle resetConfirmedDepartedFirstReady(GameRoomHandle room,Route route,RoomRuntimeIdentity identity,
+            long account,int seat,Object admission) {
+        var provider=games.require(room.gameId(),room.playVersion());
+        if((!usesFrozenWaitingRoster(room.requireAuthoritativeSession()) && !DepartedFirstReady.supports(provider))||route.firstRoundStartedAt()!=null
+                ||!seatBelongsToPlayer(room.requireAuthoritativeSession().authoritativeState(),seat,account))return null;
+        try(var c=dataSource.getConnection()){
+            c.setAutoCommit(false);
+            DepartedFirstReady.Evidence proof=DepartedFirstReady.find(c,json,identity,room.roomId(),account,seat,seat);
+            c.rollback();
+            if(!DepartedFirstReady.permits(provider,proof))return null;
+            var marker=new GameCommandRequest(DepartedFirstReady.OP,proof.leaveRequest(),1,room.roomId(),0,
+                    room.playVersion(),Long.toString(account),seat,Map.of());
+            if(stateStore.findCommitted(room,marker).isPresent())return room;
+            var draft=DepartedFirstReady.draft(provider,room.requireAuthoritativeSession(),seat,account);
+            if(draft.isEmpty())return null;
+            var next=new RoomRuntimeIdentity(identity.roomInstanceId(),identity.lifecycleEpoch(),identity.fencingToken(),draft.get().stateVersion());
+            try{admit(draft.get(),account,seat,admission);}
+            catch(IllegalArgumentException | IllegalStateException rejected){
+                if("invalid admission identity".equals(rejected.getMessage()))
+                    throw new RoomAuthorityBusinessError(409,"ROOM_FULL","房间人数已满");
+                throw new RoomAuthorityBusinessError(409,"ROOM_JOIN_REJECTED","room rejected membership");
+            }
+            var staged=new GameRoomHandle(room.roomId(),room.gameId(),room.playVersion(),draft.get(),
+                        room.compatibilityOrigin(),room.snapshotMetadataSource(),next);
+            try {
+                stateStore.persistDepartedFirstReady(staged,identity,account,seat,proof);
+            } catch(RuntimeException failure) {
+                var committed=stateStore.findCommitted(room,marker).orElse(null);
+                if(committed==null||committed.committedBinding()==null
+                        ||!next.roomInstanceId().equals(committed.committedBinding().roomInstanceId())
+                        ||next.lifecycleEpoch()!=committed.committedBinding().lifecycleEpoch()
+                        ||next.fencingToken()!=committed.committedBinding().fencingToken()
+                        ||next.stateVersion()!=committed.committedBinding().stateVersion())throw failure;
+            }
+            rooms.updateRuntime(staged);
+            return staged;
+        } catch(RuntimeException failure){throw failure;}
+          catch(Exception failure){throw new IllegalStateException("cannot verify waiting-seat departure",failure);}
+    }
+
     /** Fresh-room membership may never mount a room whose durable generation is absent or stale. */
     private RoomRuntimeIdentityStore.Entry requireJoinRuntimeIdentity(GameRoomHandle room, Route route) {
         final RoomRuntimeIdentityStore.Entry stored;
@@ -2059,42 +2377,33 @@ public Map<String, Object> join(Map<String, Object> command) {
 
     private boolean usesExplicitSeatSelection(GameRoomHandle room) {
         String code=games.require(room.gameId(),room.playVersion()).descriptor().code();
-        return java.util.Set.of("chengdu2999","quanguo2998","quanguo2997").contains(code);
+        return com.aoo.bcg.lobby.AllianceRoomEntryScore.spectateFirst(code);
+    }
+
+    private static boolean usesFrozenWaitingRoster(com.aoo.bcg.gamespi.AuthoritativeGameSession session) {
+        return session instanceof com.aoo.bcg.gamespi.WaitingSeatAuthority seats && seats.usesFrozenWaitingRoster();
     }
 
     private void publishWaitingRoomReadyIfFull(Route route,Map<String,Object> state,
             String requestId,String traceId){
-        Object rawPlayers=state.get("players");
-        if(!(rawPlayers instanceof Map<?,?> players)||players.isEmpty())return;
-        String sql="SELECT g.game_code,CAST(JSON_UNQUOTE(JSON_EXTRACT(r.rules_json,'$.playerCount')) AS UNSIGNED) player_count "
-                + "FROM aoo_hall_room r JOIN aoo_game_catalog g ON g.game_id=r.game_id WHERE r.room_id=?";
-        if(usesXmlRoom(dataSource,route.roomId())){
-            try(var c=dataSource.getConnection()){
-                var pinned=com.aoo.bcg.lobby.XmlRoomConfigurationSnapshot.read(c,json,route.roomId());
-                if(!"liangshan2003".equals(pinned.get("gameCode")))return;
-            }catch(Exception failure){throw new IllegalStateException("cannot verify waiting-room identity",failure);}
-            sql="SELECT 'liangshan2003' game_code,CAST(JSON_UNQUOTE(JSON_EXTRACT(r.rules_json,'$.playerCount')) AS UNSIGNED) player_count FROM aoo_hall_room r WHERE r.room_id=?";
+        if (route.firstRoundStartedAt() != null || !usesFrozenWaitingRoster(rooms.require(route.roomId()).requireAuthoritativeSession())
+                || !(state.get("roundNo") instanceof Number round) || round.intValue() != 0
+                || !(state.get("players") instanceof Map<?,?> players)
+                || !(state.get("seatLimit") instanceof Number limit)
+                || limit.intValue() < 2 || players.size() != limit.intValue()) return;
+        List<Long> members=players.values().stream().map(value->Long.parseLong(String.valueOf(value))).toList();
+        // Hall confirms JOINING -> JOINED immediately after this authority call. The last
+        // joiner's HTTP commit and both lobby sockets can cross this callback, so a single
+        // edge is insufficient. Repeat the idempotent wake-up over a short bounded window;
+        // clients always re-read authoritative membership before issuing their own ticket.
+        for(long delay:new long[]{100L,500L,1500L}){
+            lifecycleWorker.schedule(()->{
+                int published=GatewaySessionRegistry.global().publishWaitingRoomReady(
+                        members,route.roomId(),requestId,traceId,json,clock);
+                System.out.println("[WaitingRoomReady] roomId="+route.roomId()
+                        +" recipients="+members.size()+" published="+published+" delayMs="+delay);
+            },delay,TimeUnit.MILLISECONDS);
         }
-        try(Connection connection=dataSource.getConnection();PreparedStatement query=connection.prepareStatement(sql)){
-            query.setLong(1,route.roomId());
-            try(ResultSet row=query.executeQuery()){
-                if(!row.next()||!"liangshan2003".equalsIgnoreCase(row.getString("game_code"))
-                        ||row.getInt("player_count")<=0||players.size()<row.getInt("player_count"))return;
-            }
-            List<Long> members=players.values().stream().map(value->Long.parseLong(String.valueOf(value))).toList();
-            // Hall confirms JOINING -> JOINED immediately after this authority call. The last
-            // joiner's HTTP commit and both lobby sockets can cross this callback, so a single
-            // edge is insufficient. Repeat the idempotent wake-up over a short bounded window;
-            // clients always re-read authoritative membership before issuing their own ticket.
-            for(long delay:new long[]{100L,500L,1500L}){
-                lifecycleWorker.schedule(()->{
-                    int published=GatewaySessionRegistry.global().publishWaitingRoomReady(
-                            members,route.roomId(),requestId,traceId,json,clock);
-                    System.out.println("[WaitingRoomReady] roomId="+route.roomId()
-                            +" recipients="+members.size()+" published="+published+" delayMs="+delay);
-                },delay,TimeUnit.MILLISECONDS);
-            }
-        }catch(SQLException failure){throw new IllegalStateException("waiting room ready lookup failed",failure);}
     }
 
     static Map<String, Object> leaveResponse(RoomOrchestrator.LeaveResult result) {
@@ -2300,6 +2609,7 @@ public Map<String, Object> join(Map<String, Object> command) {
     private void processRoomLifecycles() {
         if (maintenanceDue()) {
             try{finishInterruptedRemovals();}catch(RuntimeException failure){System.err.println("room removal recovery deferred cause="+failure.getMessage());}
+            try{closeDurableFinalRooms();}catch(RuntimeException failure){System.err.println("final room closure recovery deferred cause="+failure.getMessage());}
             try{closeDurableInactiveRooms();}catch(RuntimeException failure){System.err.println("inactive room closure recovery deferred cause="+failure.getMessage());}
         }
         for(GameRoomHandle room:rooms.snapshot())try {
@@ -2318,7 +2628,11 @@ public Map<String, Object> join(Map<String, Object> command) {
         try {
             if(expireWaitingRoom(room))return;
             if(expireInactiveRoom(room))return;
-            if(!(room.requireAuthoritativeSession() instanceof RoomLifecycleAuthority lifecycle))return;
+            if(!(room.requireAuthoritativeSession() instanceof RoomLifecycleAuthority lifecycle)) {
+                if (JdbcGatewayGameCommandCommitter.automaticReadiness(room).isPresent())
+                    tryAutomaticNextRound(room, route(room.roomId()));
+                return;
+            }
             if(room.requireAuthoritativeSession() instanceof com.aoo.bcg.gamespi.CarryBillingEffectSource){
                 var checkpoint=beginCarry(room);
                 try{boolean changed=lifecycle.tickLifecycle(clock.instant());
@@ -2331,25 +2645,21 @@ public Map<String, Object> join(Map<String, Object> command) {
             }
             boolean changed=lifecycle.tickLifecycle(clock.instant());
             Route route=route(room.roomId());
+            if (!changed && !lifecycle.isTerminal() && tryAutomaticNextRound(room, route)) return;
             if(changed){long version=room.requireAuthoritativeSession().stateVersion();
-                if(room.gameId()==1001||room.gameId()==2001){
+                // Published PDK timer actions (including a verified forced PASS)
+                // must advance the same durable snapshot fence as a player action.
+                boolean chengduMahjong = JdbcGatewayGameCommandCommitter.chengduMahjongRoom(room,room.requireAuthoritativeSession().authoritativeState());
+                if(chengduMahjong||JdbcGatewayGameCommandCommitter.publishedPdk(room)){
                     var prior=room.runtimeIdentity();
                     var next=new RoomRuntimeIdentity(prior.roomInstanceId(),prior.lifecycleEpoch(),prior.fencingToken(),version);
                     var advanced=copyWithIdentity(room,next);
                     try {
-                        stateStore.saveCarrySnapshot(advanced,prior);
+                        if (chengduMahjong) stateStore.saveChengduLifecycleSnapshot(advanced,prior);
+                        else stateStore.saveCarrySnapshot(advanced,prior);
                         rooms.updateRuntime(advanced);
                     } catch(RuntimeException failure) {
-                        try {
-                            var stored=roomIdentityStore.require(room.roomId());
-                            var snapshot=stateStore.latest(room.roomId()).orElseThrow();
-                            var restored=games.require(room.gameId(),room.playVersion())
-                                    .restoreAuthoritativeSession(snapshot.authoritativeState()).orElseThrow();
-                            if(!stored.identity().sameGeneration(prior)||restored.stateVersion()!=stored.identity().stateVersion())
-                                throw new IllegalStateException("CHENGDU_LIFECYCLE_RECOVERY_IDENTITY_CONFLICT");
-                            rooms.restoreRuntimeFromDurable(room,new GameRoomHandle(room.roomId(),room.gameId(),room.playVersion(),restored,
-                                    room.compatibilityOrigin(),room.snapshotMetadataSource(),stored.identity()));
-                        } catch(RuntimeException recoveryFailure) { failure.addSuppressed(recoveryFailure); }
+                        recoverLifecycleRuntime(room,prior,failure);
                         throw failure;
                     }
                 }else stateStore.saveSnapshot(room,route.fencingToken());
@@ -2360,6 +2670,114 @@ public Map<String, Object> join(Map<String, Object> command) {
         } catch(RuntimeException failure) {
             throw failure;
         }
+    }
+
+    private record ReadinessProbe(long roomId, RoomRuntimeIdentity identity, int round, Instant nextRead) {
+        boolean blocks(GameRoomHandle room, int settledRound, Instant now) {
+            return roomId == room.roomId() && identity.sameGeneration(room.runtimeIdentity())
+                    && round == settledRound && now.isBefore(nextRead);
+        }
+    }
+    private final Map<com.aoo.bcg.gamespi.AuthoritativeGameSession, ReadinessProbe> readinessProbes =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    private boolean tryAutomaticNextRound(GameRoomHandle room, Route route) {
+        var capability = JdbcGatewayGameCommandCommitter.automaticReadiness(room);
+        if (capability.isEmpty()) return false;
+        synchronized (lock(room.roomId())) {
+            var expected = room.runtimeIdentity();
+            Instant now = clock.instant();
+            if (rooms.requireRuntime(room.roomId()) != room || expected == null || !"ACTIVE".equals(route.state())
+                    || !nodeId.equals(route.nodeId()) || route.fencingToken() != expected.fencingToken()
+                    || !now.isBefore(route.leaseExpiresAt())) return false;
+            var offer = capability.orElseThrow().settledRoundForAutomaticReadiness(now);
+            if (offer.isEmpty()) return false;
+            var session = room.requireAuthoritativeSession();
+            int round = offer.orElseThrow().number();
+            var prior = readinessProbes.get(session);
+            if (prior != null && prior.blocks(room, round, now)) return false;
+            // Poll only for missing durable proof. Once armed, skip SQL until the exact deadline.
+            readinessProbes.put(session, new ReadinessProbe(room.roomId(), expected, round, now.plusSeconds(1)));
+            JdbcCarryParticipationPort.Checkpoint checkpoint = beginCarry(room);
+            try {
+                var result = stateStore.commitAutomaticNextRound(room, round, now,
+                        seats -> broadcasts.currentReadinessBindings(room.roomId(), room.playVersion(), seats));
+                if (result.nextUsefulRead() != null)
+                    readinessProbes.put(session, new ReadinessProbe(room.roomId(), expected, round, result.nextUsefulRead()));
+                if (result.advanced().isEmpty()) {
+                    stateStore.carryPort().finish(checkpoint, true);
+                    return false;
+                }
+                var ready = result.advanced().orElseThrow();
+                rooms.updateRuntime(ready);
+                stateStore.carryPort().finish(checkpoint, true);
+                long version = ready.runtimeIdentity().stateVersion();
+                broadcasts.publishAuthoritativeState(room.roomId(), "room-lifecycle-"+room.roomId()+"-"+version,
+                        "room-lifecycle-"+room.roomId(), version);
+                return true;
+            } catch (RuntimeException failure) {
+                if (checkpoint != null && !checkpoint.finished) {
+                    boolean restored = session.stateVersion() == expected.stateVersion();
+                    try {
+                        if (!restored) { restoreCarryDurable(room, checkpoint); restored = true; }
+                    } catch (RuntimeException restoreFailure) { failure.addSuppressed(restoreFailure); }
+                    stateStore.carryPort().finish(checkpoint, restored);
+                } else if (checkpoint == null && session.stateVersion() != expected.stateVersion()) {
+                    recoverLifecycleRuntime(room, expected, failure);
+                }
+                throw failure;
+            }
+        }
+    }
+
+    private void recoverLifecycleRuntime(GameRoomHandle room,RoomRuntimeIdentity prior,RuntimeException failure) {
+        try {
+            var stored=roomIdentityStore.require(room.roomId());
+            var snapshot=stateStore.latest(room.roomId()).orElseThrow();
+            var restored=games.require(room.gameId(),room.playVersion())
+                    .restoreAuthoritativeSession(snapshot.authoritativeState()).orElseThrow();
+            HallRoomOwnership.bind(dataSource,room.roomId(),room.gameId(),room.playVersion(),restored);
+            if(!stored.identity().sameGeneration(prior)||restored.stateVersion()!=stored.identity().stateVersion())
+                throw new IllegalStateException("CHENGDU_LIFECYCLE_RECOVERY_IDENTITY_CONFLICT");
+            rooms.restoreRuntimeFromDurable(room,new GameRoomHandle(room.roomId(),room.gameId(),room.playVersion(),restored,
+                    room.compatibilityOrigin(),room.snapshotMetadataSource(),stored.identity()));
+        }catch(RuntimeException recoveryFailure){failure.addSuppressed(recoveryFailure);}
+    }
+
+    /** A normal final settlement is not a dissolve; exactly its committed snapshot owns the deadline. */
+    private void closeDurableFinalRooms(){
+        final List<FinalSettlementExpiry.Candidate> due;
+        try{due=FinalSettlementExpiry.due(dataSource,nodeId,clock.instant());}
+        catch(SQLException failure){throw new IllegalStateException("cannot enumerate final settlements",failure);}
+        for(var candidate:due){
+            long roomId=candidate.roomId();
+            try {
+                RoomOrderedExecutor.global().execute(roomId,()->{
+                    synchronized(lock(roomId)){
+                        var snapshot=stateStore.latest(roomId).orElse(null);
+                        if(snapshot==null||snapshot.fencingToken()!=candidate.fence()
+                                ||snapshot.stateVersion()!=candidate.stateVersion()
+                                ||!snapshot.capturedAt().equals(candidate.capturedAt())
+                                ||!FinalSettlementExpiry.scoredFinal(snapshot.authoritativeState()))return null;
+                        try{
+                            if(FinalSettlementExpiry.claim(dataSource,nodeId,candidate,candidate.requestId()))
+                                finishFinalSettlementExit(roomId,candidate.fence(),candidate.requestId());
+                        }catch(SQLException failure){throw new IllegalStateException("cannot claim final settlement exit",failure);}
+                    }
+                    return null;
+                });
+            } catch(RuntimeException pending) {
+                System.err.println("[FinalSettlementExpiry] pending fenced room cleanup room="+roomId);
+            }
+        }
+    }
+
+    private void finishFinalSettlementExit(long roomId,long fence,String requestId){
+        hallLifecycle.close(roomId,requestId,requestId,FinalSettlementExpiry.REASON);
+        rooms.remove(roomId);
+        transition(roomId,fence,"REMOVED"); // Keep the durable final snapshot and replay.
+        broadcasts.publishFinalSettlementExpired(roomId,requestId,requestId);
+        roomLocks.remove(roomId);
     }
 
     /** Closes every inactive room even when a prior process lost its in-memory runtime. */
@@ -2507,7 +2925,30 @@ public Map<String, Object> join(Map<String, Object> command) {
             statement.setString(1,nodeId);
             try(ResultSet result=statement.executeQuery()){while(result.next())pending.add(new Object[]{result.getLong(1),result.getLong(2),result.getString(3)});}
         } catch(SQLException failure){throw new IllegalStateException("cannot enumerate interrupted room removals",failure);}
-        for(Object[] item:pending){long roomId=(long)item[0],fence=(long)item[1];String priorRequest=String.valueOf(item[2]);boolean waitingExpiration=priorRequest.startsWith("waiting-room-expiration-");boolean inactivityExpiration=priorRequest.startsWith("room-inactivity-expiration-");boolean automaticExpiration=waitingExpiration||inactivityExpiration;var snapshot=stateStore.latest(roomId).orElseThrow(()->new IllegalStateException("interrupted room removal has no durable snapshot: "+roomId));if(!automaticExpiration&&!Boolean.TRUE.equals(snapshot.authoritativeState().get("dissolved")))throw new IllegalStateException("interrupted room removal has no terminal authority state: "+roomId);Object version=snapshot.authoritativeState().get("stateVersion");String suffix=version instanceof Number number?String.valueOf(number.longValue()):"unknown";String requestId=automaticExpiration?priorRequest:"room-lifecycle-recover-"+roomId+"-"+suffix;String reason=waitingExpiration?"WAITING_ROOM_EXPIRED":inactivityExpiration?"ROOM_INACTIVITY_EXPIRED":"RECOVERED_ROOM_DISSOLUTION";hallLifecycle.close(roomId,requestId,requestId,reason);rooms.remove(roomId);if(automaticExpiration)finishAutomaticRemoval(roomId,fence);else transition(roomId,fence,"REMOVED");roomLocks.remove(roomId);}
+        for(Object[] item:pending){
+            long roomId=(long)item[0],fence=(long)item[1];
+            String priorRequest=String.valueOf(item[2]);
+            boolean waitingExpiration=priorRequest.startsWith("waiting-room-expiration-");
+            boolean inactivityExpiration=priorRequest.startsWith("room-inactivity-expiration-");
+            boolean automaticExpiration=waitingExpiration||inactivityExpiration;
+            var snapshot=stateStore.latest(roomId).orElseThrow(
+                    ()->new IllegalStateException("interrupted room removal has no durable snapshot: "+roomId));
+            if(snapshot.fencingToken()==fence
+                    && FinalSettlementExpiry.matchingRecovery(priorRequest,roomId,snapshot.authoritativeState())){
+                finishFinalSettlementExit(roomId,fence,priorRequest);
+                continue;
+            }
+            if(!automaticExpiration&&!Boolean.TRUE.equals(snapshot.authoritativeState().get("dissolved")))
+                throw new IllegalStateException("interrupted room removal has no terminal authority state: "+roomId);
+            Object version=snapshot.authoritativeState().get("stateVersion");
+            String suffix=version instanceof Number number?String.valueOf(number.longValue()):"unknown";
+            String requestId=automaticExpiration?priorRequest:"room-lifecycle-recover-"+roomId+"-"+suffix;
+            String reason=waitingExpiration?"WAITING_ROOM_EXPIRED":inactivityExpiration?"ROOM_INACTIVITY_EXPIRED":"RECOVERED_ROOM_DISSOLUTION";
+            hallLifecycle.close(roomId,requestId,requestId,reason);
+            rooms.remove(roomId);
+            if(automaticExpiration)finishAutomaticRemoval(roomId,fence);else transition(roomId,fence,"REMOVED");
+            roomLocks.remove(roomId);
+        }
     }
 
     private Map<String, Object> createLocked(Map<String, Object> command, long roomId) {
@@ -2548,6 +2989,7 @@ public Map<String, Object> join(Map<String, Object> command) {
             }
             var durableIdentity = roomIdentityStore.require(route.roomId());
             if (!durableIdentity.active() || existing.runtimeIdentity() == null
+                    || existing.runtimeIdentity().fencingToken() != route.fencingToken()
                     || !existing.runtimeIdentity().equals(durableIdentity.identity())) {
                 throw new IllegalStateException("ROOM_RUNTIME_IDENTITY_CONFLICT");
             }
@@ -2561,17 +3003,19 @@ public Map<String, Object> join(Map<String, Object> command) {
             var durable = snapshot.orElseThrow();
             if (durable.gameId() != route.gameId()
                     || !durable.playVersion().equals(route.playVersion())
-                    || durable.fencingToken() > route.fencingToken()) {
+                    || durable.fencingToken() != route.fencingToken()) {
                 throw new SecurityException("durable room identity conflict");
             }
             long durableStateVersion = requireStateVersion(durable.authoritativeState());
             var storedIdentity = roomIdentityStore.require(route.roomId());
             if (!storedIdentity.active()) throw new IllegalStateException("ROOM_RUNTIME_IDENTITY_DESTROYED");
-            RoomRuntimeIdentity identity = advanceIdentityIfRequired(
-                    route.roomId(), storedIdentity.identity(), durableStateVersion);
+            RoomRuntimeIdentity identity = storedIdentity.identity();
+            if (identity.fencingToken() != durable.fencingToken() || identity.stateVersion() != durableStateVersion)
+                throw new SecurityException("ROOM_RUNTIME_RESTORE_IDENTITY_CONFLICT");
             var authority = provider.restoreAuthoritativeSession(durable.authoritativeState())
                     .orElseThrow(() -> new IllegalStateException(
                             "game provider cannot restore authoritative state"));
+            HallRoomOwnership.bind(dataSource,route.roomId(),route.gameId(),route.playVersion(),authority);
             GameRoomHandle restored = rooms.bind(new GameRoomHandle(route.roomId(), route.gameId(),
                     route.playVersion(), authority, null, canonical.source(), identity));
             stateStore.saveCreateSnapshot(restored, route.fencingToken(),required(command,"requestId"),ownerId);
@@ -2589,6 +3033,7 @@ public Map<String, Object> join(Map<String, Object> command) {
         GameRoomHandle created = rooms.create(identityBoundProvider(provider, identity),
                 new RoomCreationContext(route.roomId(), ownerId, hallRules.rules(), null, canonical.source()));
         var session = created.requireAuthoritativeSession();
+        HallRoomOwnership.bind(dataSource,route.roomId(),route.gameId(),route.playVersion(),session);
         admit(session,ownerId,0,command.get("admission"));
         // Catalog Mahjong sessions begin without a seated creator. Seed
         // the creator through the same authoritative join command used for guests
@@ -2816,7 +3261,7 @@ public Map<String, Object> join(Map<String, Object> command) {
             long roomId, int expectedGameId, String expectedPlayVersion, String providerGameCode) {
         Objects.requireNonNull(dataSource, "dataSource");
         Objects.requireNonNull(json, "json");
-        if(com.aoo.bcg.lobby.XmlGameConfigurationRepository.enabled()&&com.aoo.bcg.lobby.XmlGameConfigurationRepository.migratedGame(expectedGameId))return loadXmlHallRuleProjection(dataSource,json,roomId,expectedGameId,expectedPlayVersion,providerGameCode);
+        if(com.aoo.bcg.lobby.XmlGameConfigurationRepository.enabled()&&com.aoo.bcg.lobby.XmlGameConfigurationRepository.isPinnedXmlIdentity(expectedGameId,providerGameCode,expectedPlayVersion))return loadXmlHallRuleProjection(dataSource,json,roomId,expectedGameId,expectedPlayVersion,providerGameCode);
         String sql = """
                 SELECT h.game_id,h.play_version,h.release_id,h.index_generation,
                        h.classification_region_code,h.rules_json,g.game_code,
@@ -2962,7 +3407,7 @@ public Map<String, Object> join(Map<String, Object> command) {
 
     private static String startupConfigurationSql(String sql){
         if(!com.aoo.bcg.lobby.XmlGameConfigurationRepository.enabled())return sql;
-        return sql.replace("g.game_code","CASE WHEN a.game_id IN (1001,2001) THEN JSON_UNQUOTE(JSON_EXTRACT(x.configuration_payload,'$.catalog.gameCode')) ELSE g.game_code END game_code")
+        return sql.replace("g.game_code","CASE WHEN "+com.aoo.bcg.lobby.XmlRoomConfigurationSnapshot.roomVersionSql("a")+" THEN JSON_UNQUOTE(JSON_EXTRACT(x.configuration_payload,'$.catalog.gameCode')) ELSE g.game_code END game_code")
                 .replace("JOIN aoo_game_catalog g ON g.game_id=a.game_id","LEFT JOIN aoo_game_catalog g ON g.game_id=a.game_id LEFT JOIN aoo_hall_room_configuration_snapshot x ON x.room_id=a.room_id");
     }
     private static boolean usesXmlRoom(DataSource source,long room){
@@ -3046,106 +3491,141 @@ public Map<String, Object> join(Map<String, Object> command) {
         } catch (Exception failure) {
             throw new IllegalStateException("cannot enumerate durable rooms", failure);
         }
+        RuntimeException firstFailure = null;
         List<String> failures = new ArrayList<>();
         for (StartupRoom candidate : candidates) {
             synchronized (lock(candidate.roomId())) {
-                Route route = route(candidate.roomId());
-                Route claimed = claimForRecovery(route);
-                if (claimed == null) continue;
-                Map<String, Object> command = new LinkedHashMap<>();
-                command.put("roomId", candidate.roomId());
-                command.put("gameId", candidate.gameId());
-                command.put("playVersion", candidate.playVersion());
-                command.put("requestId", candidate.requestId());
-                command.put("sessionId", candidate.requestId());
-                command.put("traceId", candidate.traceId());
-                command.put("ownerId", candidate.ownerId());
-                command.put("fencingToken", claimed.fencingToken());
-                command.put("rules", candidate.rules());
                 try {
-                    rooms.remove(candidate.roomId());
-                    requireOrCreateRuntime(command, claimed, candidate.ownerId());
-                    transition(candidate.roomId(), claimed.fencingToken(), "ACTIVE");
+                    Route route = route(candidate.roomId());
+                    if (route.gameId()!=candidate.gameId() || !route.playVersion().equals(candidate.playVersion())
+                            || !route.requestId().equals(candidate.requestId()))
+                        throw new SecurityException("ROOM_RECOVERY_CANDIDATE_CONFLICT");
+                    if (!nodeId.equals(route.nodeId()) && route.leaseExpiresAt().isAfter(clock.instant())) continue;
+                    claimForRecovery(route, candidate.ownerId(), null);
                 } catch (RuntimeException failure) {
-                    failRoute(candidate.roomId(), claimed.fencingToken(), failure);
-                    var failedSnapshot=stateStore.latest(candidate.roomId());
-                    long stateVersion=failedSnapshot.map(snapshot ->
-                            ((Number)snapshot.authoritativeState().getOrDefault("stateVersion",0)).longValue()).orElse(0L);
-                    Object roundNo=failedSnapshot.map(snapshot ->
-                            snapshot.authoritativeState().getOrDefault("roundNo",0)).orElse(0);
-                    Object phase=failedSnapshot.map(snapshot -> {
-                        Object state=snapshot.authoritativeState().get("state");
-                        return state instanceof Map<?,?> map
-                                ? (Boolean.TRUE.equals(map.get("finished"))?"FINISHED":"PLAYING")
-                                : String.valueOf(state);
-                    }).orElse("MISSING");
-                    int operationCount=failedSnapshot.map(snapshot -> {
-                        Object operations=snapshot.authoritativeState().get("tableOperations");
-                        return operations instanceof Collection<?> values?values.size():0;
-                    }).orElse(0);
-                    String reason=failure.getClass().getSimpleName()+":"+String.valueOf(failure.getMessage());
-                    String quarantineRequest="room-recovery-quarantine-"+candidate.roomId()+"-"+stateVersion;
-                    try {
-                        hallLifecycle.close(candidate.roomId(),quarantineRequest,candidate.traceId(),
-                                "UNRECOVERABLE_AUTHORITY_SNAPSHOT");
-                        rooms.remove(candidate.roomId());
-                        transition(candidate.roomId(),claimed.fencingToken(),"REMOVED");
-                        roomLocks.remove(candidate.roomId());
-                        System.err.println("gateway room recovery quarantined roomId="+candidate.roomId()
-                                +" gameCode="+candidate.gameCode()+" stateVersion="+stateVersion
-                                +" roundNo="+roundNo+" phase="+phase+" operationCount="+operationCount
-                                +" traceId="+candidate.traceId()
-                                +" reason="+reason.replace('\n',' ').replace('\r',' '));
-                    } catch (RuntimeException quarantineFailure) {
-                        failure.addSuppressed(quarantineFailure);
-                        failures.add(candidate.roomId()+":"+reason.replace(',',';'));
-                    }
+                    // A refusal, unavailable database, or failed restore is not a business dissolution.
+                    // Keep the room, original grant, snapshot and receipts. Fail readiness explicitly.
+                    failures.add(candidate.roomId()+":"+failure.getClass().getSimpleName());
+                    if (firstFailure == null) firstFailure = failure;
+                    else firstFailure.addSuppressed(failure);
+                    System.err.println("gateway recovery deferred roomId="+candidate.roomId()
+                            +" gameCode="+candidate.gameCode()+" cause="+failure.getClass().getSimpleName());
                 }
             }
         }
         if (!failures.isEmpty()) {
-            throw new IllegalStateException("durable room recovery failed: " + String.join(",", failures));
+            throw new IllegalStateException("durable room recovery failed: " + String.join(",", failures),firstFailure);
         }
     }
 
-    private Route claimForRecovery(Route expected) {
-        try (Connection connection = dataSource.getConnection()) {
-            connection.setAutoCommit(false);
-            Route current = selectForUpdate(connection, expected.roomId());
-            if (current == null) throw new IllegalArgumentException("authority route missing");
-            if (current.gameId() != expected.gameId()
-                    || !current.playVersion().equals(expected.playVersion())
-                    || !current.requestId().equals(expected.requestId())) {
-                throw new SecurityException("room authority recovery identity conflict");
+    // Only a cold mount changes generation. Both startup and cold Saga recovery use
+    // this transaction; live retry is just a read of the current exact identity.
+    private void claimForRecovery(Route expected, long ownerId, RoomOrchestrator.RoomIdentity requested) {
+        long room = expected.roomId();
+        var provider = games.require(expected.gameId(), expected.playVersion());
+        var canonical = requireCanonicalRoomLock(expected);
+        var rules = loadHallRoomRuleProjection(dataSource, json, room,
+                expected.gameId(), expected.playVersion(), provider.descriptor().code());
+        requireCanonicalMatchesHall(canonical, rules);
+        requireCanonicalSourceHash(room, canonical);
+        var stored = roomIdentityStore.require(room);
+        RoomRuntimeIdentity prior = stored.identity();
+        if (!stored.active() || prior.fencingToken()!=expected.fencingToken()
+                || requested != null && !requested.equals(authorityIdentity(expected,prior)))
+            throw new SecurityException("ROOM_RECOVERY_EXPECTATION_CONFLICT");
+        GameRoomHandle restored;
+        try (Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            try {
+                String proof = stateStore.lockRecoverySource(c,room,expected.requestId(),ownerId,
+                        expected.gameId(),expected.playVersion(),canonical.source(),prior);
+                Route current = selectForUpdate(c, room);
+                if (current == null || current.gameId()!=expected.gameId()
+                        || !current.playVersion().equals(expected.playVersion())
+                        || !current.requestId().equals(expected.requestId())
+                        || current.fencingToken()!=prior.fencingToken()
+                        || !List.of("ACTIVE","CREATING","FAILED","RECOVERING").contains(current.state())
+                        || !current.state().equals(expected.state())
+                        || !current.nodeId().equals(expected.nodeId())
+                        || !nodeId.equals(current.nodeId()) && current.leaseExpiresAt().isAfter(clock.instant()))
+                    throw new SecurityException("ROOM_RECOVERY_ROUTE_CONFLICT");
+                try (var q = c.prepareStatement("""
+                        UPDATE aoo_room_authority_route
+                        SET node_id=?,authority_endpoint=?,fencing_token=?,lifecycle_state='RECOVERING',
+                            lease_expires_at=DATE_ADD(CURRENT_TIMESTAMP(3),INTERVAL 90 SECOND),
+                            updated_at=CURRENT_TIMESTAMP(3)
+                        WHERE room_id=? AND fencing_token=? AND lifecycle_state=? AND node_id=?
+                          AND (node_id=? OR lease_expires_at<=CURRENT_TIMESTAMP(3))
+                        """)) {
+                    q.setString(1,nodeId);q.setString(2,endpoint);q.setLong(3,Math.addExact(prior.fencingToken(),1));
+                    q.setLong(4,room);q.setLong(5,prior.fencingToken());q.setString(6,current.state());
+                    q.setString(7,current.nodeId());q.setString(8,nodeId);
+                    if(q.executeUpdate()!=1)throw new SecurityException("ROOM_RECOVERY_LOST_LEASE");
+                }
+                restored = stateStore.restoreGeneration(c,room,ownerId,provider,canonical.source(),
+                        prior,proof,requested==null);
+                c.commit();
+            } catch (Exception failure) {
+                try {c.rollback();} catch(SQLException rollback) {failure.addSuppressed(rollback);}
+                throw failure;
             }
-            if (!nodeId.equals(current.nodeId())
-                    && current.leaseExpiresAt().isAfter(clock.instant())) {
-                connection.commit();
-                return null;
-            }
-            long fence = Math.addExact(current.fencingToken(), 1);
-            try (PreparedStatement statement = connection.prepareStatement("""
-                    UPDATE aoo_room_authority_route
-                    SET node_id=?,authority_endpoint=?,fencing_token=?,lifecycle_state='RECOVERING',
-                        lease_expires_at=DATE_ADD(CURRENT_TIMESTAMP(3),INTERVAL 90 SECOND),
-                        updated_at=CURRENT_TIMESTAMP(3)
-                    WHERE room_id=? AND fencing_token=?
-                    """)) {
-                statement.setString(1, nodeId);
-                statement.setString(2, endpoint);
-                statement.setLong(3, fence);
-                statement.setLong(4, current.roomId());
-                statement.setLong(5, current.fencingToken());
-                if (statement.executeUpdate() != 1) throw new SecurityException("stale fencing token");
-            }
-            connection.commit();
-            return new Route(current.roomId(), current.gameId(), current.playVersion(), fence,
-                    "RECOVERING", current.requestId(), nodeId, clock.instant().plusSeconds(90),
-                    current.createdAt(),current.firstRoundStartedAt(),current.lastBusinessActivityAt());
         } catch (Exception failure) {
             if (failure instanceof RuntimeException runtime) throw runtime;
-            throw new IllegalStateException("cannot claim durable room", failure);
+            throw new IllegalStateException("ROOM_RECOVERY_TRANSACTION_FAILED", failure);
         }
+        // A crash after commit leaves all three rows at the same RECOVERING fence.
+        // Do not expose ACTIVE until the provider and registry have both accepted it.
+        rooms.bindRuntime(restored);
+        try (Connection c = dataSource.getConnection(); var q = c.prepareStatement("""
+                UPDATE aoo_room_authority_route SET lifecycle_state='ACTIVE', updated_at=CURRENT_TIMESTAMP(3)
+                WHERE room_id=? AND node_id=? AND fencing_token=? AND lifecycle_state='RECOVERING'
+                  AND lease_expires_at>CURRENT_TIMESTAMP(3) AND last_request_id=?
+                  AND EXISTS (SELECT 1 FROM aoo_hall_room h
+                    JOIN aoo_room_runtime_identity_authority i ON i.room_id=h.room_id
+                    JOIN aoo_room_snapshot s ON s.room_id=h.room_id
+                    WHERE h.room_id=? AND h.state IN ('OPEN','PLAYING','CREATING')
+                      AND i.room_instance_id=? AND i.lifecycle_epoch=? AND i.lifecycle_state='ACTIVE'
+                      AND i.state_version=? AND i.fencing_token=? AND s.fencing_token=i.fencing_token
+                      AND s.state_version=i.state_version AND h.release_id=s.release_id)
+                """)) {
+            q.setLong(1,room);q.setString(2,nodeId);q.setLong(3,restored.runtimeIdentity().fencingToken());
+            q.setString(4,expected.requestId());q.setLong(5,room);q.setString(6,prior.roomInstanceId());
+            q.setLong(7,prior.lifecycleEpoch());q.setLong(8,prior.stateVersion());
+            q.setLong(9,restored.runtimeIdentity().fencingToken());
+            if(q.executeUpdate()!=1)throw new SecurityException("ROOM_RECOVERY_ACTIVATION_CONFLICT");
+        } catch (SQLException | RuntimeException failure) {
+            rooms.remove(room);
+            throw new IllegalStateException("ROOM_RECOVERY_ACTIVATION_FAILED",failure);
+        }
+        if (requested == null) releaseWaitingMembers(restored, prior);
+    }
+
+    private void verifyWaitingDeparture(long roomId, RoomRuntimeIdentity expected) {
+        try {
+            RoomOrderedExecutor.global().execute(roomId, () -> {
+                synchronized (lock(roomId)) {
+                    var current = rooms.require(roomId);
+                    if (expected.equals(current.runtimeIdentity())) releaseWaitingMembers(current, expected);
+                }
+                return null;
+            });
+        } catch (RuntimeException conflict) {
+            System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
+                    "Waiting departure deferred until next admission for room " + roomId);
+        }
+    }
+
+    private GameRoomHandle releaseWaitingMembers(GameRoomHandle room, RoomRuntimeIdentity expected) {
+        if (!(room.requireAuthoritativeSession() instanceof com.aoo.bcg.gamespi.WaitingSeatAuthority seats)
+                || seats.waitingSeats().isEmpty()) return room;
+        var advanced = stateStore.reconcileWaitingMembers(room, games.require(room.gameId(), room.playVersion()), expected);
+        if (advanced != room) {
+            rooms.restoreRuntimeFromDurable(room, advanced);
+            long version = advanced.runtimeIdentity().stateVersion();
+            broadcasts.publishAuthoritativeState(room.roomId(), "waiting-release-" + room.roomId() + "-" + version,
+                    "waiting-release-" + room.roomId(), version);
+        }
+        return advanced;
     }
 
     private Route claim(long roomId, int gameId, String playVersion, String requestId,
@@ -3162,9 +3642,20 @@ public Map<String, Object> join(Map<String, Object> command) {
                 if (!existing.requestId().equals(requestId)) {
                     throw new SecurityException("room authority request conflict");
                 }
+                if (requestedFence != existing.fencingToken() || !nodeId.equals(existing.nodeId())
+                        || !List.of("ACTIVE","CREATING","FAILED").contains(existing.state()))
+                    throw new SecurityException("ROOM_AUTHORITY_CREATE_STALE_REQUEST");
                 if (!"FAILED".equals(existing.state())) {
                     connection.commit();
                     return existing;
+                }
+                // Do not split a durable generation on a create retry; only recovery
+                // can transfer a committed room, and only under the shared CAS.
+                try (var q = connection.prepareStatement("SELECT room_id FROM aoo_room_snapshot WHERE room_id=? FOR UPDATE")) {
+                    q.setLong(1, roomId);
+                    try (var rows = q.executeQuery()) {
+                        if (rows.next()) throw new SecurityException("ROOM_AUTHORITY_RECOVERY_REQUIRED");
+                    }
                 }
                 createdAt = existing.createdAt();
                 fence = Math.max(requestedFence, Math.addExact(existing.fencingToken(), 1));
@@ -3326,6 +3817,7 @@ public Map<String, Object> join(Map<String, Object> command) {
                     Map<String,Object> state=json.readValue(row.getString(12),new TypeReference<Map<String,Object>>(){});
                     restored=games.require(old.gameId(),old.playVersion()).restoreAuthoritativeSession(state)
                             .orElseThrow(()->new IllegalStateException("CARRY_NATIVE_RESTORE_REQUIRED"));
+                    HallRoomOwnership.bind(connection,old.roomId(),old.gameId(),old.playVersion(),restored);
                     if(restored.stateVersion()!=durable.stateVersion())throw new IllegalStateException("CARRY_NATIVE_RESTORE_VERSION_CONFLICT");
                 }
                 connection.commit();
@@ -3336,6 +3828,33 @@ public Map<String, Object> join(Map<String, Object> command) {
         }
         rooms.restoreRuntimeFromDurable(old,new GameRoomHandle(old.roomId(),old.gameId(),old.playVersion(),restored,
                 old.compatibilityOrigin(),old.snapshotMetadataSource(),durable));
+    }
+
+    private volatile WaitingSwitchGateway waitingExitFence;
+
+    void installWaitingExitFence(WaitingSwitchGateway gateway) {
+        if (waitingExitFence != null) throw new IllegalStateException("duplicate waiting exit fence");
+        waitingExitFence = Objects.requireNonNull(gateway);
+    }
+
+    private void requireUnfencedLeave(long actor, long roomId) {
+        var fence = waitingExitFence;
+        if (fence != null && fence.currentSource(actor, roomId) != null)
+            throw new RoomAuthorityBusinessError(409, "HALL_EXPLICIT_WAITING_EXIT_REQUIRED",
+                    "请刷新页面，再点击退出等待，原座已保留");
+    }
+
+    /** Isolated opt-in assembly. No listener is enabled by constructing the authority. */
+    WaitingSwitchGateway waitingSwitchAuthority(WaitingSwitchGateway.Publication publication){
+        return new WaitingSwitchGateway(dataSource,rooms,stateStore,room->games.require(room.gameId(),room.playVersion()),
+                this::lock,nodeId,json,new WaitingSwitchGateway.Publication(){
+                    public void retireSource(long room,long account){broadcasts.retireWaitingSwitchSource(room,account);}
+                    public void pair(String operation,GameRoomHandle from,GameRoomHandle to){
+                        broadcasts.publishAuthoritativeState(from.roomId(),operation,operation,from.runtimeIdentity().stateVersion());
+                        broadcasts.publishAuthoritativeState(to.roomId(),operation,operation,to.runtimeIdentity().stateVersion());
+                        publication.pair(operation,from,to);
+                    }
+                });
     }
 
     private Object lock(long roomId) {

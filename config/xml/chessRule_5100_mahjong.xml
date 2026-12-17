@@ -25,9 +25,6 @@
   <sample sid="51000215" key="51000215" type="200" array="4|7|51009001|3" memo="4人3房7张" runtimeType="10" />
   <sample sid="51000216" key="51000216" type="200" array="4|13|51009001|3" memo="4人3房13张" runtimeType="10" />
   <sample sid="51000301" key="51000301" type="300" array="0" memo="打圈" runtimeType="41" />
-  <sample sid="51000401" key="51000401" type="400" array="0" memo="平摊支付" runtimeType="50" />
-  <sample sid="51000402" key="51000402" type="400" array="1" memo="房主支付" runtimeType="50" />
-  <sample sid="51000403" key="51000403" type="400" array="2" memo="大赢家付" runtimeType="50" />
   <sample sid="51001001" key="51001001" type="1000" array="0" memo="不缺" runtimeType="1" />
   <sample sid="51001002" key="51001002" type="1000" array="1" memo="必缺" runtimeType="1" />
   <sample sid="51001003" key="51001003" type="1000" array="2" memo="定缺" runtimeType="1" />
@@ -133,7 +130,6 @@
   <sample sid="51007001" key="51007001" type="7000" array="1|2|3|4|5" memo="带入分数的倍数" runtimeType="68" />
   <sample sid="51007301" key="51007301" type="7300" array="60" memo="离线解散时间(60秒)" runtimeType="51" />
   <sample sid="51007302" key="51007302" type="7300" array="90" memo="离线解散时间(90秒)" runtimeType="51" />
-  <sample sid="51007303" key="51007303" type="7300" array="120" memo="离线解散时间(120秒)" runtimeType="51" />
   <sample sid="51007304" key="51007304" type="7300" array="180" memo="离线解散时间(180秒)" runtimeType="51" />
   <sample sid="51007305" key="51007305" type="7300" array="360" memo="离线解散时间(360秒)" runtimeType="51" />
   <sample sid="51007401" key="51007401" type="7400" array="10" memo="操作时间(10秒)" runtimeType="52" />
@@ -150,12 +146,8 @@
   <sample sid="51007603" key="51007603" type="7600" array="2|99999999" memo="每局手动准备" runtimeType="54" />
   <sample sid="51007604" key="51007604" type="7600" array="0" memo="手动动准备" runtimeType="54" />
   <sample sid="51007605" key="51007605" type="7600" array="1" memo="自动动准备" runtimeType="54" />
-  <sample sid="51007701" key="51007701" type="7700" array="0" memo="小结算方式(飘分)" runtimeType="64" />
-  <sample sid="51007702" key="51007702" type="7700" array="1" memo="小结算方式(弹窗)" runtimeType="64" />
   <sample sid="51007801" key="51007801" type="7800" array="0" memo="参与者方式进入" runtimeType="65" />
   <sample sid="51007802" key="51007802" type="7800" array="1" memo="观战者方式进入" runtimeType="65" />
-  <sample sid="51007901" key="51007901" type="7900" array="1" memo="自动化流程" runtimeType="71" />
-  <sample sid="51007902" key="51007902" type="7900" array="3" memo="自动化流程" runtimeType="71" />
   <sample sid="51009001" key="51009001" type="9000" array="0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26" memo="所有的麻将ID" runtimeType="19" />
   <sample sid="51009002" key="51009002" type="9000" array="0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17" memo="所有的麻将ID" runtimeType="19" />
   <sample sid="51009003" key="51009003" type="9000" array="18|19|20|21|22|23|24|25|26" memo="所有的麻将ID" runtimeType="19" />

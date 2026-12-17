@@ -12,6 +12,7 @@ import com.aoo.bcg.gamespi.GameRoomFactory;
 import com.aoo.bcg.gamespi.GameRoomHandle;
 import com.aoo.bcg.gamespi.RoomCreationContext;
 import com.aoo.bcg.gamespi.RoomScoreLedger;
+import com.aoo.bcg.gamespi.RoundSettlementPresentation;
 import com.aoo.bcg.gamespi.RoomScoreLedgerAware;
 import com.aoo.bcg.gamespi.ParticipantProfileAware;
 import com.aoo.bcg.gamespi.ParticipantProfileSource;
@@ -35,7 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
 final class NnGameProvider implements GameProvider, RoomScoreLedgerAware, ParticipantProfileAware {
   private static final String DISPATCH = "poker.quanguo2998.dispatch";
   private static final Set<String> COMMANDS = Set.of(
-      "poker.quanguo2998.sit_req", "poker.quanguo2998.start_req", "poker.quanguo2998.rob_req",
+      "poker.quanguo2998.sit_req", "poker.quanguo2998.ready_req", "poker.quanguo2998.start_req", "poker.quanguo2998.rob_req",
       "poker.quanguo2998.bet_req", "poker.quanguo2998.split_req", "poker.quanguo2998.timeout_req",
       "poker.quanguo2998.continue_req", "poker.quanguo2998.state_req", "common.room.leave_req");
   private final GameDescriptor descriptor;
@@ -104,13 +105,15 @@ final class NnGameProvider implements GameProvider, RoomScoreLedgerAware, Partic
     return Optional.of(create(context));
   }
   @Override public Optional<AuthoritativeGameSession> restoreAuthoritativeSession(Map<String, Object> state) {
-    return Optional.of(register(new NnAuthority(NnSession.restore(state), descriptor.version(), 0)));
+    return Optional.of(register(new NnAuthority(NnSession.restore(state), descriptor.version(), 0,
+        RoundSettlementPresentation.fromLockedMode(state.get("settlementPresentation"), RoundSettlementPresentation.FLOATING))));
   }
   @Override public Map<String, Object> defaultConfiguration() {
     NnRules rules = NnRules.defaults();
     return Map.ofEntries(Map.entry("enabled", true), Map.entry("provider", "nn-native"),
         Map.entry("gameCode", NnRules.GAME_CODE), Map.entry("playVersion", descriptor.version()),
         Map.entry("rounds", rules.rounds()), Map.entry("maxPlayers", rules.maxPlayers()),
+        Map.entry("settlementPresentation", RoundSettlementPresentation.FLOATING.name()),
         Map.entry("startPlayers", rules.startPlayers()), Map.entry("mode", rules.mode().name()),
         Map.entry("baseScore", rules.baseScore()), Map.entry("enterScore", rules.enterScore()),
         Map.entry("leaveScore", rules.leaveScore()));
@@ -132,7 +135,8 @@ final class NnGameProvider implements GameProvider, RoomScoreLedgerAware, Partic
     // 规则表无此字段，冲突登记见 evidence/AOO-0042/09；未配置时保持 0（无门槛）。
     long minCarryToRob = longNumber(raw, "minCarryToRob", 0);
     return register(new NnAuthority(new NnSession(context.roomId(), context.ownerId(), seed, rules),
-        descriptor.version(), minCarryToRob));
+        descriptor.version(), minCarryToRob, RoundSettlementPresentation.fromLockedMode(
+            raw.get("settlementPresentation"), RoundSettlementPresentation.FLOATING)));
   }
   private static int number(Map<String,Object> values,String key,int fallback){Object v=values.get(key);return v instanceof Number n?n.intValue():fallback;}
   private static long longNumber(Map<String,Object> values,String key,long fallback){Object v=values.get(key);return v instanceof Number n?n.longValue():fallback;}
@@ -165,17 +169,27 @@ final class NnGameProvider implements GameProvider, RoomScoreLedgerAware, Partic
   }
 }
 
-final class NnAuthority implements AuthoritativeGameSession, RoomScoreLedgerAware, ParticipantProfileAware {
+final class NnAuthority implements AuthoritativeGameSession, com.aoo.bcg.common.room.RoomOwnerBinding.Bound, RoomScoreLedgerAware, ParticipantProfileAware,
+    com.aoo.bcg.gamespi.CommonRoomPublicViewProvider {
   private final NnSession session;
+    @Override public com.aoo.bcg.common.room.RoomOwnerBinding.Scope roomScope() { return session.scopeBinding; }
+    @Override public long roomCreator() { return session.creatorAccount(); }
+
   private final String version;
   private final long minCarryToRob;
+  private final RoundSettlementPresentation settlementPresentation;
   private final OperationDeadlineArbiter arbiter = new OperationDeadlineArbiter();
   private volatile RoomScoreLedger roomScoreLedger;
   private volatile ParticipantProfileSource participantProfileSource;
   NnAuthority(NnSession session, String version) { this(session, version, 0); }
   NnAuthority(NnSession session, String version, long minCarryToRob) {
+    this(session, version, minCarryToRob, RoundSettlementPresentation.FLOATING);
+  }
+  NnAuthority(NnSession session, String version, long minCarryToRob,
+      RoundSettlementPresentation settlementPresentation) {
     if (minCarryToRob < 0) throw new IllegalArgumentException("NN minCarryToRob must not be negative");
     this.session=session; this.version=version; this.minCarryToRob=minCarryToRob;
+    this.settlementPresentation=Objects.requireNonNull(settlementPresentation);
     session.setRobMinCarryScore(minCarryToRob);
   }
   @Override public synchronized void attachRoomScoreLedger(RoomScoreLedger ledger) {
@@ -215,6 +229,11 @@ final class NnAuthority implements AuthoritativeGameSession, RoomScoreLedgerAwar
           ParticipantProfileSource source=participantProfileSource;
           if(source!=null&&!session.hasPlayerName(assignedSeat))resolvePlayerName(source,assignedSeat,playerId);
         }
+        case "poker.quanguo2998.ready_req"->{
+          if (request.roundNo() != 0 || !(body.get("ready") instanceof Boolean ready))
+            throw new IllegalArgumentException("NN_INVALID_FIRST_READY");
+          session.setReady(seat, playerId, ready, request.requestId());
+        }
         case "poker.quanguo2998.start_req"->session.start(playerId,request.requestId());
         case "poker.quanguo2998.rob_req"->session.rob(seat,body.requireInt("multiplier"),request.requestId());
         case "poker.quanguo2998.bet_req"->session.bet(seat,body.requireInt("multiplier"),request.requestId());
@@ -242,12 +261,40 @@ final class NnAuthority implements AuthoritativeGameSession, RoomScoreLedgerAwar
         request.roomId(), playerId, request.requestId(), session.stateVersion(), request.msgId());
     return new GameCommandResult(request.msgId().replace("_req","_resp"),request.requestId(),viewFor(playerId));
   }
-  @Override public Map<String,Object> viewFor(long viewerPlayerId){return session.snapshotFor(viewerPlayerId);}
-  @Override public Map<String,Object> authoritativeState(){return session.authoritativeState();}
+  @Override public Map<String,Object> viewFor(long viewerPlayerId){return withSettlementPresentation(session.snapshotFor(viewerPlayerId));}
+  private Map<String,Object> withSettlementPresentation(Map<String,Object> raw) {
+    var snapshot = new LinkedHashMap<>(raw);
+    snapshot.put("settlementPresentation", settlementPresentation.name());
+    return Map.copyOf(snapshot);
+  }
+  @Override public com.aoo.bcg.gamespi.CommonRoomPublicView commonRoomPublicView(long viewerPlayerId) {
+    return session.commonRoomPublicView(viewerPlayerId);
+  }
+  @Override public Map<String,Object> authoritativeState(){return withSettlementPresentation(session.authoritativeState());}
+  @Override public com.aoo.bcg.gamespi.RoomSocialDispatch.Roster roomSocialRoster(Map<String,Object> authorityState) {
+    return session.roomSocialRoster();
+  }
+  @Override public Optional<com.aoo.bcg.gamespi.AutomaticNextRoundAuthority> automaticNextRound() {
+    return Optional.of(com.aoo.bcg.gamespi.AutomaticNextRoundAuthority.nativeSettlement(
+        now -> session.nextRoundOffer(), (expected, now) -> session.automaticReady(expected),
+        session::nativeSettledRound, settlementPresentation));
+  }
   @Override public long stateVersion(){return session.stateVersion();}
   @Override public OperationDeadline operationDeadline(){return OperationDeadline.none();}
   @Override public OperationDeadlineArbiter deadlineArbiter(){return arbiter;}
   @Override public List<String> invariantViolations(){return List.of();}
+  @Override public SettlementPayload nativeClubRound(int roundNo,String playVersion){
+    var result=session.lastResult();
+    if(result==null||result.round()!=roundNo||!version.equals(playVersion))
+      throw new IllegalStateException("NN native club round mismatch");
+    Map<Long,Long> delta=new LinkedHashMap<>();
+    var players=session.players();
+    result.scoreDelta().forEach((seat,score)->{
+      var actor=players.get(seat);
+      if(actor==null||delta.putIfAbsent(actor,score)!=null)throw new IllegalStateException("NN native club roster mismatch");
+    });
+    return new SettlementPayload(session.roomId(),roundNo,playVersion,delta);
+  }
   @Override public SettlementPayload settlement(int roundNo,String playVersion){
     var result=session.lastResult(); if(result==null||result.round()!=roundNo)throw new IllegalStateException("NN round is not settled");
     RoomScoreLedger ledger = roomScoreLedger;
@@ -287,7 +334,7 @@ final class NnAuthority implements AuthoritativeGameSession, RoomScoreLedgerAwar
   }
   private static long player(String id){try{return Long.parseLong(id);}catch(NumberFormatException e){throw new IllegalArgumentException("NN numeric player id required",e);}}
   private void resolvePlayerName(ParticipantProfileSource source,int seat,long playerId){
-    String nickname=source.nickname(playerId);session.setPlayerName(seat,nickname==null||nickname.isBlank()?"玩家"+playerId:nickname);
+    String nickname=source.nickname(playerId);session.initializePlayerName(seat,nickname==null||nickname.isBlank()?"玩家"+playerId:nickname);
   }
   private void requireSeatOwner(int seat, long playerId) {
     if (!Long.valueOf(playerId).equals(session.players().get(seat))) {

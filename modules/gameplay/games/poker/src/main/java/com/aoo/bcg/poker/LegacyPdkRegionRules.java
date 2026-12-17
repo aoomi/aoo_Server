@@ -21,9 +21,13 @@ final class LegacyPdkRegionRules implements PdkRegionRules {
     public String defaultDeckMode() { return "STANDARD_48"; }
     public int defaultPlayers() { return integer(region.defaults(), "playerCount", 2); }
     public int defaultCardsPerPlayer() { return integer(region.defaults(), "dealCardCount", 15); }
-    public PaoDeKuaiConfig defaults() { return ChengduPdkRules.defaults().withCardsPerPlayer(defaultCardsPerPlayer()); }
+    public PaoDeKuaiConfig defaults() { return PdkStandardRules.defaults().withCardsPerPlayer(defaultCardsPerPlayer()); }
 
     public Map<String,Object> authoritativeRules(Map<String,Object> published, int players) {
+        return authoritativeRules(published, players, null);
+    }
+
+    Map<String,Object> authoritativeRules(Map<String,Object> published, int players, Integer lockedOfflineSeconds) {
         validatePublishedVocabulary(published);
         if (!allowed("playerCount").contains(players))
             throw new IllegalArgumentException(gameCode() + " does not support " + players + " players");
@@ -32,11 +36,16 @@ final class LegacyPdkRegionRules implements PdkRegionRules {
         int cards = integer(rules, "dealCardCount", defaultCardsPerPlayer());
         rules.put("cardsPerPlayer", cards);
         rules.put("deckMode", "STANDARD_48");
-        rules.put("deckCards", ChengduPdkRules.standardDeck());
+        rules.put("deckCards", PdkStandardRules.standardDeck());
         rules.put("operationTimeoutSeconds", unlimited(integer(rules,
                 "operationTimeoutSeconds", -1)));
-        rules.put("offlineDissolveSeconds", unlimited(integer(rules,
-                "dissolveTimeoutSeconds", 30)));
+        if (lockedOfflineSeconds == null) {
+            rules.put("offlineDissolveSeconds", unlimited(integer(rules,
+                    "dissolveTimeoutSeconds", 30)));
+        } else {
+            rules.remove("dissolveTimeoutSeconds");
+            rules.put("offlineDissolveSeconds", lockedOfflineSeconds);
+        }
         normalizePayment(rules);
         normalizeRestrictions(rules);
         normalizePlay(rules);
@@ -52,7 +61,7 @@ final class LegacyPdkRegionRules implements PdkRegionRules {
                 allowed("playerCount").contains(4) ? 4 : 3,
                 PokerRuleProfile.FirstLead.MINIMUM_CARD_HOLDER, null, 5, 2,
                 false, false, true, true, 1, 16, 2, 16,
-                ChengduPdkRules.standardDeck());
+                PdkStandardRules.standardDeck());
         return PdkPublishedRuleOptions.profile(version, rules, config, base);
     }
 

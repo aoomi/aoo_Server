@@ -29,16 +29,57 @@ public interface GatewayRuntimeProvider {
         }
     }
 
+    /** Use the exact mode verified before constructing the authority. */
+    default Runtime create(DataSource source,ObjectMapper json,Clock clock,DataSource seatGuardSource,
+                           com.aoo.bcg.common.authority.WaitingSwitchRollout mode){
+        if(mode.servesReceipts())throw new IllegalStateException("verified waiting switch provider required");
+        return create(source,json,clock,seatGuardSource);
+    }
+
+    /** V1 optional operator installation, never substitutes the ordinary runtime provider. */
+    default Runtime create(DataSource source,ObjectMapper json,Clock clock,DataSource seatGuardSource){
+        if(seatGuardSource!=null)throw new IllegalStateException("waiting switch provider was not installed");
+        return create(source,json,clock);
+    }
+
     record Runtime(GameWebSocketRouter router, GatewayWebSocketFrameHandler.SessionResolver sessions,
                    GatewayWebSocketFrameHandler.BroadcastSink broadcasts,
                    GatewayWebSocketFrameHandler.NonRoomDispatcher nonRoom,
                    GatewayWebSocketFrameHandler.HandoffOwnerRegistrar handoffOwnerRegistrar,
-                   RoomAuthority authority) {
+                   RoomAuthority authority,GatewayWebSocketFrameHandler.RoomContinuation continuation,
+                   RoomPortraitLease roomPortraits,
+                   GatewayWebSocketFrameHandler.RoomMaskedPlayerIds roomMaskedPlayerIds) {
         public Runtime {
             java.util.Objects.requireNonNull(router);java.util.Objects.requireNonNull(sessions);
             java.util.Objects.requireNonNull(broadcasts);java.util.Objects.requireNonNull(nonRoom);
             java.util.Objects.requireNonNull(handoffOwnerRegistrar);java.util.Objects.requireNonNull(authority);
+            java.util.Objects.requireNonNull(continuation);
         }
+        public Runtime(GameWebSocketRouter router, GatewayWebSocketFrameHandler.SessionResolver sessions,
+                       GatewayWebSocketFrameHandler.BroadcastSink broadcasts,
+                       GatewayWebSocketFrameHandler.NonRoomDispatcher nonRoom,
+                       GatewayWebSocketFrameHandler.HandoffOwnerRegistrar owner,
+                       RoomAuthority authority, GatewayWebSocketFrameHandler.RoomContinuation continuation,
+                       RoomPortraitLease portraits) {
+            this(router,sessions,broadcasts,nonRoom,owner,authority,continuation,portraits,null);
+        }
+        public Runtime(GameWebSocketRouter router, GatewayWebSocketFrameHandler.SessionResolver sessions,
+                       GatewayWebSocketFrameHandler.BroadcastSink broadcasts,
+                       GatewayWebSocketFrameHandler.NonRoomDispatcher nonRoom,
+                       GatewayWebSocketFrameHandler.HandoffOwnerRegistrar owner,
+                       RoomAuthority authority, GatewayWebSocketFrameHandler.RoomContinuation continuation) {
+            this(router,sessions,broadcasts,nonRoom,owner,authority,continuation,null);
+        }
+
+        public Runtime(GameWebSocketRouter router,GatewayWebSocketFrameHandler.SessionResolver sessions,
+                       GatewayWebSocketFrameHandler.BroadcastSink broadcasts,
+                       GatewayWebSocketFrameHandler.NonRoomDispatcher nonRoom,
+                       GatewayWebSocketFrameHandler.HandoffOwnerRegistrar handoffOwnerRegistrar,
+                       RoomAuthority authority){
+            this(router,sessions,broadcasts,nonRoom,handoffOwnerRegistrar,authority,
+                    GatewayWebSocketFrameHandler.RoomContinuation.disabled());
+        }
+
         public Runtime(GameWebSocketRouter router, GatewayWebSocketFrameHandler.SessionResolver sessions,
                        GatewayWebSocketFrameHandler.BroadcastSink broadcasts,
                        GatewayWebSocketFrameHandler.NonRoomDispatcher nonRoom, RoomAuthority authority) {
@@ -47,7 +88,8 @@ public interface GatewayRuntimeProvider {
         }
         GatewayWebSocketFrameHandler.Factory factory(ObjectMapper json,Clock clock) {
             return identity -> new GatewayWebSocketFrameHandler(identity,router,sessions,broadcasts,
-                    nonRoom,handoffOwnerRegistrar,json,clock);
+                    nonRoom,handoffOwnerRegistrar,json,clock,continuation).roomPortraits(roomPortraits)
+                    .roomMaskedPlayerIds(roomMaskedPlayerIds);
         }
     }
     interface RoomAuthority extends AutoCloseable {
@@ -60,6 +102,7 @@ public interface GatewayRuntimeProvider {
         Map<String,Object> join(Map<String,Object> command);
         Map<String,Object> leave(Map<String,Object> command);
         void remove(long roomId,long fencingToken);
+        default void mountWaitingSwitchInternal(com.sun.net.httpserver.HttpServer server,ObjectMapper json,String token) {}
         /** Read-only bounded health probe. The default is fail-closed. */
         default Readiness readiness() { return Readiness.notReady(); }
         @Override default void close() { }

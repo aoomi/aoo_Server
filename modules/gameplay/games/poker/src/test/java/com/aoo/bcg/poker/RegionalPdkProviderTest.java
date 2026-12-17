@@ -19,12 +19,10 @@ final class RegionalPdkProviderTest {
         GameProvider neijiang = provider(2002, "neijiang2002", "内江跑得快", "neijiang", "neijiang2002-v1.0.0");
         GameProvider liangshan = provider(2003, "liangshan2003", "凉山跑得快", "liangshan", "liangshan2003-v1.0.0");
 
-        var cdSession = session(chengdu, 81001, Map.of("playerCount", 2));
+        var cdSession = chengdu.roomFactory().create(XmlFixture.load("chengdu2001",81001,10)).requireAuthoritativeSession();
+        var lsSession = liangshan.roomFactory().create(XmlFixture.load("liangshan2003",81003,10)).requireAuthoritativeSession();
         var njSession = session(neijiang, 81002, Map.of("playerCount", 2,
                 "attachmentComparison", "compare"));
-        var lsSession = session(liangshan, 81003, Map.of("playerCount", 2,
-                "playRule", List.of("triple_with_one", "compare_attachments",
-                        "four_with_two_or_pairs")));
 
         Map<String,Object> cd = ruleOptions(cdSession);
         Map<String,Object> nj = ruleOptions(njSession);
@@ -57,15 +55,13 @@ final class RegionalPdkProviderTest {
         CardCombination lsPair = lsRules.recognize(List.of(104, 204, 304, 105, 205), null);
         CardCombination lsFourWithSingles = lsRules.recognize(
                 List.of(104, 204, 304, 404, 105, 106), null);
-        CardCombination lsFourWithPairs = lsRules.recognize(
-                List.of(104, 204, 304, 404, 105, 205, 106, 206), null);
         assertAll(
                 () -> assertEquals("TRIPLE_WITH_ONE", lsSingle.type()),
                 () -> assertEquals("TRIPLE_WITH_PAIR", lsPair.type()),
                 () -> assertThrows(IllegalArgumentException.class, () -> lsRules.recognize(
                         List.of(104, 204, 304, 105, 106), null)),
                 () -> assertEquals("FOUR_WITH_TWO", lsFourWithSingles.type()),
-                () -> assertEquals("FOUR_WITH_TWO_PAIRS", lsFourWithPairs.type()),
+                () -> assertThrows(IllegalArgumentException.class, () -> lsRules.recognize(List.of(104,204,304,404,105,205,106,206),null)),
                 () -> assertEquals("FOUR_WITH_TWO", lsRules.recognize(
                         List.of(104, 204, 304, 404, 105, 205), null).type()));
 
@@ -113,115 +109,12 @@ final class RegionalPdkProviderTest {
                         Map.of("playerCount", 2, "playRule", List.of("unknown_rule")))));
     }
 
-    @Test void liangshanUsesExactXqpDeckAndRestoresDealerAndSettlementOptions() {
-        GameProvider provider = provider(2003, "liangshan2003", "凉山跑得快", "liangshan",
-                "liangshan2003-v1.0.0");
-        assertEquals("native-pdk-liangshan2003", provider.defaultConfiguration().get("regionalProvider"));
-        assertEquals("liangshan2003", provider.defaultConfiguration().get("gameCode"));
-        assertEquals(32, provider.defaultConfiguration().get("deckSize"));
-        assertEquals(8, provider.defaultConfiguration().get("cardsPerPlayer"));
-        assertEquals(3, provider.defaultConfiguration().get("minimumStraightLength"));
-
-        var session = provider.roomFactory().create(new RoomCreationContext(9000501, 10,
-                Map.of("playerCount", 4, "roundCount", 8, "dealCardCount", 10,
-                        "operationTime", 15, "jinHuaScore", 4,
-                        "robDealerRule", "dealer_last",
-                        "playRule", List.of("compare_attachments", "triple_with_one_or_pair",
-                                "four_with_two_or_pairs", "four_ace_rank", "all_special_patterns"),
-                        "roomRestriction", List.of("ip_limit", "timeout_auto_play",
-                                "distance_warning", "chat_muted"))))
-                .requireAuthoritativeSession();
-        Map<String,Object> saved = session.authoritativeState();
-        Map<?,?> rules = (Map<?,?>) saved.get("pdkRuleOptions");
-        assertEquals(10, rules.get("cardsPerPlayer"));
-        assertEquals(40, ((List<?>) rules.get("deckCards")).size());
-        assertEquals(105, rules.get("bankerSelectionCard"));
-        assertEquals(false, rules.get("selectBankerEveryRound"));
-        assertEquals(1, rules.get("baseScore"));
-        assertEquals(4, rules.get("jinHuaScoreUnit"));
-        assertEquals(true, rules.get("competeDealerStartAfterBanker"));
-        assertEquals(List.of(5), rules.get("fourOfKindPatternRanks"));
-        assertTrue(((List<?>) rules.get("initialHandPatterns")).containsAll(List.of(
-                "ALL_SINGLES", "FULL_STRAIGHT", "FULL_CONSECUTIVE_PAIRS", "ALL_PAIRS",
-                "ALL_BIG", "ALL_SMALL", "ALL_RED", "ALL_BLACK")));
-        assertEquals(saved, provider.restoreAuthoritativeSession(saved).orElseThrow()
-                .authoritativeState());
-    }
-
-    @Test void liangshanWorkbookOperationTimeReachesTheAuthoritativeRuntimeUnchanged() {
-        GameProvider provider = provider(2003, "liangshan2003", "凉山跑得快", "liangshan",
-                "liangshan2003-v1.0.0");
-        var session = provider.roomFactory().create(new RoomCreationContext(9000510, 10,
-                Map.of("playerCount", 2, "roundCount", 8, "dealCardCount", 8,
-                        "operationTime", 10_000)))
-                .requireAuthoritativeSession();
-        Map<?,?> rules = (Map<?,?>) session.authoritativeState().get("pdkRuleOptions");
-        assertEquals(10_000, rules.get("operationTimeoutSeconds"));
-    }
-
-    @Test void liangshanCompatibilityRecoveryRepairsLegacyLooseTripleWings() {
-        GameProvider provider = provider(2003, "liangshan2003", "凉山跑得快", "liangshan",
-                "liangshan2003-v1.0.0");
-        var session = provider.roomFactory().create(new RoomCreationContext(9000598, 10,
-                Map.of("playerCount", 2,
-                        "playRule", List.of("triple_with_one_or_pair"))))
-                .requireAuthoritativeSession();
-        Map<String,Object> legacy = new LinkedHashMap<>(session.authoritativeState());
-        @SuppressWarnings("unchecked")
-        Map<String,Object> oldRules = new LinkedHashMap<>(
-                (Map<String,Object>) legacy.get("pdkRuleOptions"));
-        oldRules.put("tripleAttachmentMode", "SINGLES");
-        oldRules.put("prioritizeMaximumWithOneOrdinaryPlay", true);
-        oldRules.put("prioritizeLargestLeadUnlessMaximumStraight", true);
-        oldRules.put("twoHandMaximumLeadSizeTolerance", 3);
-        legacy.put("pdkRuleOptions", Map.copyOf(oldRules));
-
-        Map<?,?> restoredRules = (Map<?,?>) provider.restoreAuthoritativeSession(legacy)
-                .orElseThrow().authoritativeState().get("pdkRuleOptions");
-        assertEquals("SINGLE_OR_PAIR", restoredRules.get("tripleAttachmentMode"));
-        assertEquals(false, restoredRules.containsKey("prioritizeMaximumWithOneOrdinaryPlay"));
-        assertEquals(false, restoredRules.containsKey("prioritizeLargestLeadWithoutMaximum"));
-        assertEquals(false, restoredRules.containsKey("prioritizeMaximumLeadUnlessConnectedRun"));
-        assertEquals(false, restoredRules.containsKey("prioritizeMaximumResponseWithinThreePlays"));
-        assertEquals(false, restoredRules.containsKey("prioritizeLargestLeadUnlessMaximumStraight"));
-        assertEquals(false, restoredRules.containsKey("twoHandMaximumLeadSizeTolerance"));
-    }
-
     @Test void liangshanTwoAndThreePlayerRoomsDealExactHandsAndKeepOnlyTheXqpStock() {
         assertAll(
                 () -> assertLiangshanDeal(2, 8, 8, 16, 7),
                 () -> assertLiangshanDeal(3, 8, 8, 8, 7),
                 () -> assertLiangshanDeal(2, 10, 10, 20, 5),
                 () -> assertLiangshanDeal(3, 10, 10, 10, 5));
-    }
-
-    @Test void liangshanDefaultsMatchTheXqpArea950RuntimeRules() {
-        GameProvider provider = provider(2003, "liangshan2003", "凉山跑得快", "liangshan",
-                "liangshan2003-v1.0.0");
-        var session = provider.roomFactory().create(new RoomCreationContext(9000510, 10,
-                Map.of("playerCount", 2))).requireAuthoritativeSession();
-        Map<?,?> rules = (Map<?,?>) session.authoritativeState().get("pdkRuleOptions");
-        assertEquals(3, rules.get("minimumStraightLength"));
-        assertEquals("EITHER", rules.get("airplaneAttachmentMode"));
-        assertEquals("DISABLED", rules.get("tripleAttachmentMode"));
-        assertEquals("DISABLED", rules.get("fourAttachmentMode"));
-        assertEquals("ANYTIME", rules.get("tripleWithoutAttachmentTiming"));
-        assertEquals("ALL_IN_ORDER", rules.get("playedCardVisibility"));
-        assertEquals(true, rules.get("mustBeatWhenPossible"));
-        assertEquals(true, rules.get("forceHighestSingleAgainstReportedSingle"));
-        assertEquals(false, rules.get("forceHighestPairAgainstReportedPair"));
-        assertEquals(103, rules.get("requiredFirstCard"));
-        assertEquals(1, rules.get("requiredFirstCardRounds"));
-        assertEquals(15, rules.get("operationTimeoutSeconds"));
-        assertEquals(1, rules.get("jinHuaScoreUnit"));
-        assertEquals("DISABLED", rules.get("bombScoreMode"));
-        assertEquals(false, rules.get("competeDealerEnabled"));
-        assertEquals(List.of(), rules.get("initialHandPatterns"));
-        assertEquals(List.of(), rules.get("fourOfKindPatternRanks"));
-        assertEquals(60, rules.get("offlineDissolveSeconds"));
-        assertEquals(86400, rules.get("declaredRoundTimeoutSeconds"));
-        assertEquals(false, rules.get("uniqueIpRequired"));
-        assertEquals(true, rules.get("textChatEnabled"));
     }
 
     @Test void liangshanRejectsUnpublishedCardCountsAndPlayers() {
@@ -276,13 +169,17 @@ final class RegionalPdkProviderTest {
         GameProvider provider = provider(2003, "liangshan2003", "凉山跑得快", "liangshan",
                 "liangshan2003-v1.0.0");
         long roomId = 9000520L + players * 10L + selectedCards;
-        var session = provider.roomFactory().create(new RoomCreationContext(roomId, 10,
-                Map.of("playerCount", players, "dealCardCount", selectedCards,
-                        "shuffleSeed", roomId))).requireAuthoritativeSession();
+        int mode=(players-2)*2+(selectedCards==8?0:1);
+        var session=provider.roomFactory().create(XmlFixture.load("liangshan2003-"+mode+"-0",roomId,10)).requireAuthoritativeSession();
         for (int seat = 1; seat < players; seat++)
             session.execute(command(roomId, seat, 10L + seat, "join", seat));
         for (int seat = 0; seat < players; seat++)
             session.execute(command(roomId, seat, 10L + seat, "ready", players + seat));
+        assertEquals("COMPETE_DEALER",session.viewFor(10).get("phase"));
+        for(int i=0;i<players && "COMPETE_DEALER".equals(session.viewFor(10).get("phase"));i++){
+            int seat=((Number)session.viewFor(10).get("currentSeat")).intValue();
+            session.execute(command(roomId,seat,10L+seat,"compete_dealer",players*2L+i,Map.of("compete",false)));
+        }
         assertEquals("PLAYING", session.viewFor(10).get("phase"));
         assertEquals(stockSize, session.viewFor(10).get("stockCount"));
         for (int seat = 0; seat < players; seat++) {

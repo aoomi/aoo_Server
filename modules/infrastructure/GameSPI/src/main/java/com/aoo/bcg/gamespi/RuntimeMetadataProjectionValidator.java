@@ -14,6 +14,11 @@ public final class RuntimeMetadataProjectionValidator {
             throw new IllegalStateException("RUNTIME_METADATA_PROJECTION_INCOMPLETE rows="
                     + projection.rowCount() + " expected=" + RuntimeMetadataProjection.REQUIRED_ROW_COUNT);
         }
+        if (projection.rows().stream().anyMatch(row -> ChengduMahjongIdentity.NUMBERED.matches(
+                row.gameId(),row.gameCode(),row.playVersion()))
+                && projection.trust()!=RuntimeMetadataProjection.Trust.SIGNED_CANONICAL) {
+            throw new IllegalStateException("CHENGDU_1000_REQUIRES_SIGNED_PUBLICATION");
+        }
         return projection;
     }
 

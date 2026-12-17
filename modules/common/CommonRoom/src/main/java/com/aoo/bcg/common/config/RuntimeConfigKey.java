@@ -22,6 +22,11 @@ public enum RuntimeConfigKey {
     MQ_NAMESERVER("aoo.mq.namesrv-addr", Kind.ADDRESS, false),
     MQ_PRODUCER_GROUP("aoo.mq.producer-group", Kind.TEXT, false),
     MQ_GAME_PROFILE_TOPIC("aoo.mq.game-profile-topic", Kind.TEXT, false),
+    HALL_CONFIGURATION_SOURCE("aoo.hall.configuration.source", Kind.TEXT, false),
+    HALL_XML_MAPPING("aoo.hall.xml.mapping", Kind.TEXT, false),
+    HALL_XML_SAMPLES("aoo.hall.xml.samples", Kind.TEXT, false),
+    WAITING_TABLE_SWITCH_MODE("aoo.waiting.table.switch.mode", Kind.TEXT, true),
+    CONFIG_XML_DIR("aoo.config.xml.dir", Kind.TEXT, false),
     FEATURE_LEGACY_PROTOCOL("feature.legacy-protocol", Kind.BOOLEAN, true);
 
     public enum Kind { ADDRESS, BOOLEAN, DURATION, INTEGER, SECRET, TEXT }

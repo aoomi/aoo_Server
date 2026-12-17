@@ -1,6 +1,9 @@
 package com.aoo.bcg.club;
 
-import com.aoo.bcg.gamespi.ChengduMahjongBaseScore;
+import com.aoo.bcg.gamespi.PublishedPdkDisplayBaseScore;
+import com.aoo.bcg.gamespi.RoomBaseScoreValue;
+import com.aoo.bcg.gamespi.RoomBaseScoreEntryValue;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import javax.sql.DataSource;
@@ -152,18 +155,24 @@ public final class JdbcClubService {
 
     @SuppressWarnings("unchecked")
     private String validatedTemplateRules(String game,String rules){
-        if(!ChengduMahjongBaseScore.GAME_CODE.equalsIgnoreCase(game)&&!Long.toString(ChengduMahjongBaseScore.GAME_ID).equals(game))
-            return rules;
+        boolean nativeChengdu="1000".equals(game) || "2001".equals(game)
+                || "mahjong1000".equalsIgnoreCase(game) || "chengdu2001".equalsIgnoreCase(game);
+        boolean ordinaryPdk=PublishedPdkDisplayBaseScore.ordinaryCurrent(game);
+        if (!nativeChengdu && !ordinaryPdk) return rules;
         try {
-            Map<String,Object> values=json.readValue(rules,LinkedHashMap.class);
-            if(values==null||!values.containsKey(ChengduMahjongBaseScore.REQUEST_KEY))return rules;
-            int minor=ChengduMahjongBaseScore.minorUnits(values.get(ChengduMahjongBaseScore.REQUEST_KEY));
-            BigDecimal display=BigDecimal.valueOf(minor,2);
-            values.put(ChengduMahjongBaseScore.REQUEST_KEY,display);
-            values.put("baseScore",display); // Already-consumed Club display field; Hall ignores this legacy copy.
+            Map<String,Object> values=json.readerFor(LinkedHashMap.class)
+                    .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readValue(rules);
+            if(values==null||!values.containsKey("baseScoreDisplay"))return rules;
+            if(ordinaryPdk && !PublishedPdkDisplayBaseScore.configured())
+                throw new IllegalArgumentException("该玩法尚未开放可编辑底分");
+            if(values.containsKey("scoreScale") || (ordinaryPdk && values.containsKey("baseScore")))
+                throw new IllegalArgumentException("模板不能同时指定显示底分和游戏计分字段");
+            BigDecimal display=RoomBaseScoreValue.decimal(RoomBaseScoreEntryValue.minorUnits(values.get("baseScoreDisplay")));
+            values.put("baseScoreDisplay",display);
+            if(nativeChengdu) values.put("baseScore",display); // Only Chengdu legacy display alias; never trusted.
             return json.writeValueAsString(values);
         } catch(com.fasterxml.jackson.core.JsonProcessingException invalid){
-            throw new IllegalArgumentException("无效的成都麻将模板规则",invalid);
+            throw new IllegalArgumentException("无效的房间模板规则",invalid);
         }
     }
 
@@ -213,6 +222,13 @@ public final class JdbcClubService {
     public State transition(String key,long id,long actor,String roomId,String next){return transaction(key,id,c->{requireManager(c,actor);List<TableState> tables=new ArrayList<>(c.tables());int at=-1;for(int i=0;i<tables.size();i++)if(tables.get(i).id().equals(roomId)){at=i;break;}if(at<0)throw new IllegalStateException("room missing");TableState old=tables.get(at);boolean valid=(old.status().equals("OPEN")&&(next.equals("PLAYING")||next.equals("DISSOLVED")))||(old.status().equals("PLAYING")&&(next.equals("FINISHED")||next.equals("DISSOLVED")));if(!valid)throw new IllegalStateException("invalid room transition");tables.set(at,new TableState(old.id(),old.templateId(),old.displayName(),next,old.createdAt()));return copy(c,c.status(),c.members(),c.templates(),List.copyOf(tables),c.invites(),c.records(),c.ledger());});}
     public State finishMatch(String key,long id,long actor,String roomId,Map<Long,Integer> scores){return transaction(key,id,c->{requireManager(c,actor);if(scores==null||scores.isEmpty()||!c.members().keySet().containsAll(scores.keySet())||scores.values().stream().mapToLong(Integer::longValue).sum()!=0)throw new IllegalArgumentException("scores must balance");List<TableState> tables=new ArrayList<>(c.tables());int at=-1;for(int i=0;i<tables.size();i++)if(tables.get(i).id().equals(roomId)){at=i;break;}if(at<0||!tables.get(at).status().equals("PLAYING"))throw new IllegalStateException("room not playing");TableState old=tables.get(at);tables.set(at,new TableState(old.id(),old.templateId(),old.displayName(),"FINISHED",old.createdAt()));List<MatchState> records=new ArrayList<>(c.records());Map<Long,Long> widened=new LinkedHashMap<>();scores.forEach((player,score)->widened.put(player,score.longValue()));records.add(new MatchState(roomId,Map.copyOf(widened),clock.instant()));return copy(c,c.status(),c.members(),c.templates(),List.copyOf(tables),c.invites(),List.copyOf(records),c.ledger());});}
     public State postLedger(String key,long id,long actor,long player,BigDecimal amount,String reason){return transaction(key,id,c->{requireManager(c,actor);if(!c.members().containsKey(player)||amount==null||amount.signum()==0)throw new IllegalArgumentException("invalid ledger");List<LedgerState> ledger=new ArrayList<>(c.ledger());ledger.add(new LedgerState(key,player,amount,required(reason),clock.instant()));return copy(c,c.status(),c.members(),c.templates(),c.tables(),c.invites(),c.records(),List.copyOf(ledger));});}
+    Optional<State> findById(long id) {
+        try (Connection connection = source.getConnection()) {
+            return Optional.ofNullable(load(connection, id, false));
+        } catch (SQLException failure) {
+            throw new IllegalStateException("club read failed", failure);
+        }
+    }
     public State get(long id){try(Connection c=source.getConnection()){State state=load(c,id,false);if(state==null)throw new IllegalStateException("club unavailable");return state;}catch(SQLException e){throw new IllegalStateException("club read failed",e);}}
     public State update(String key,long id,StateEditor editor){return transaction(key,id,c->{active(c);State next=Objects.requireNonNull(editor.apply(c),"club state editor returned null");if(next.id()!=c.id())throw new IllegalArgumentException("club identity cannot change");return next;});}
     State updateMembership(String key,long id,ClubMemberLifecycle.Kind kind,long target,long operator,StateEditor editor){
@@ -220,8 +236,121 @@ public final class JdbcClubService {
     }
     public List<State> list(){try(Connection c=source.getConnection();PreparedStatement q=c.prepareStatement("SELECT state_json FROM aoo_club_state ORDER BY updated_at DESC,club_id DESC")){List<State> out=new ArrayList<>();try(ResultSet rows=q.executeQuery()){while(rows.next())out.add(json.readValue(rows.getString(1),State.class));}return List.copyOf(out);}catch(Exception e){throw new IllegalStateException("club list failed",e);}}
 
+    /** Apply one already-verified same-club round in the room transaction. */
+    public void applyVerifiedRound(Connection tx,long clubId,long unionId,String businessKey,
+                                   Map<Long,BigDecimal> scores) throws Exception {
+        State state=load(tx,clubId,true);
+        if(state==null||!"ACTIVE".equals(state.status())
+                ||!(state.settings().get("unionId") instanceof Number currentUnion)
+                ||currentUnion.longValue()!=unionId||!state.members().keySet().containsAll(scores.keySet()))
+            throw new IllegalStateException("alliance round club membership changed");
+        Map<Long,MemberExtraState> extras=new LinkedHashMap<>(state.memberExtras());
+        List<LedgerState> ledger=new ArrayList<>(state.ledger());
+        List<LedgerState> newEntries=new ArrayList<>();
+        Instant at=clock.instant();
+        for(var score:scores.entrySet()){
+            BigDecimal amount=score.getValue();
+            if(amount.signum()==0)continue;
+            long player=score.getKey();
+            MemberExtraState old=extras.getOrDefault(player,new MemberExtraState("",false,0,
+                    BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO,0));
+            extras.put(player,new MemberExtraState(old.remarkName(),old.promotionManager(),old.upPlayerId(),
+                    old.clubCent().add(amount),old.caseClubCent(),old.warningPoint(),old.eliminatePoint()));
+            var entry=new LedgerState(businessKey+":"+player,player,amount,"MATCH_SCORE",at);
+            newEntries.add(entry);ledger.add(entry);
+        }
+        if(newEntries.isEmpty())return;
+        State next=copy(state,state.name(),state.status(),state.members(),state.templates(),state.tables(),state.invites(),
+                state.records(),List.copyOf(ledger),state.settings(),state.applications(),Map.copyOf(extras),
+                state.groupings(),state.roomBans(),state.viewedRooms());
+        try(var q=tx.prepareStatement("UPDATE aoo_club_state SET state_json=?,row_version=row_version+1,updated_at=? WHERE club_id=?")){
+            q.setString(1,json.writeValueAsString(next));q.setTimestamp(2,Timestamp.from(at));q.setLong(3,clubId);
+            if(q.executeUpdate()!=1)throw new IllegalStateException("alliance round club state was lost");
+        }
+        try(var q=tx.prepareStatement("INSERT INTO aoo_club_ledger(club_id,business_key,player_id,amount,reason,created_at) VALUES(?,?,?,?,?,?)")){
+            for(var entry:newEntries){
+                q.setLong(1,clubId);q.setString(2,entry.businessKey());q.setLong(3,entry.playerId());
+                q.setBigDecimal(4,entry.amount());q.setString(5,entry.reason());q.setTimestamp(6,Timestamp.from(at));q.addBatch();
+            }
+            q.executeBatch();
+        }
+    }
+
+    @FunctionalInterface
+    interface ClubUpdateVerification { void verify(Connection tx) throws Exception; }
+
+    /** Verify fenced external evidence before locking and changing its Club wallet state. */
+    State updateVerified(String key,long clubId,ClubUpdateVerification verification,StateEditor editor){
+        return transactionWithConnection(key,clubId,verification,(tx,current)->{
+            active(current);
+            State next=Objects.requireNonNull(editor.apply(current));
+            if(next.id()!=current.id())throw new IllegalArgumentException("club identity cannot change");
+            return next;
+        });
+    }
+
+    @FunctionalInterface
+    interface ClubProjectionVerification { void verify(Connection tx,State next) throws Exception; }
+
+    /** Terminal fee requires the durable ledger projection in the wallet transaction. */
+    State updateVerifiedAndProjected(String key,long clubId,ClubUpdateVerification verification,
+                                     StateEditor editor,ClubProjectionVerification projected){
+        return transactionWithConnection(key,clubId,verification,(tx,current)->{
+            active(current);
+            State next=Objects.requireNonNull(editor.apply(current));
+            if(next.id()!=current.id())throw new IllegalArgumentException("club identity cannot change");
+            return next;
+        },projected,ClubTerminalFeeWitness.PENDING);
+    }
+
     private State transaction(String key,long clubId,Mutation mutation){return transactionWithConnection(key,clubId,(connection,state)->mutation.apply(state));}
-    private State transactionWithConnection(String key,long clubId,ConnectionMutation mutation){if(key==null||key.isBlank())throw new IllegalArgumentException("idempotency key required");try(Connection connection=source.getConnection()){connection.setAutoCommit(false);try{String cached=idempotency(connection,key,true);if(cached!=null){connection.commit();return json.readValue(cached,State.class);}State current=load(connection,clubId,true);State next=mutation.apply(connection,current);String payload=json.writeValueAsString(next);save(connection,next,payload);try(PreparedStatement q=connection.prepareStatement("INSERT INTO aoo_club_write_idempotency(scope_key,response_json,created_at) VALUES(?,?,?)")){q.setString(1,key);q.setString(2,payload);q.setTimestamp(3,Timestamp.from(clock.instant()));q.executeUpdate();}connection.commit();return next;}catch(Exception e){connection.rollback();if(e instanceof RuntimeException r)throw r;throw new IllegalStateException("club transaction failed",e);}finally{connection.setAutoCommit(true);}}catch(SQLException e){throw new IllegalStateException("club transaction failed",e);}}
+    private State transactionWithConnection(String key,long clubId,ConnectionMutation mutation){
+        return transactionWithConnection(key,clubId,tx->{},mutation);
+    }
+    private State transactionWithConnection(String key,long clubId,ClubUpdateVerification verification,ConnectionMutation mutation){
+        return transactionWithConnection(key,clubId,verification,mutation,(tx,next)->{},null);
+    }
+    private State transactionWithConnection(String key,long clubId,ClubUpdateVerification verification,
+                                             ConnectionMutation mutation,ClubProjectionVerification projected,
+                                             String reservation) {
+        if (key==null || key.isBlank()) throw new IllegalArgumentException("idempotency key required");
+        try (Connection connection=source.getConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                verification.verify(connection);
+                String cached=idempotency(connection,key,true);
+                if (cached!=null && !cached.equals(reservation)) {
+                    State result=json.readValue(cached,State.class);
+                    connection.commit();
+                    return result;
+                }
+                if (reservation!=null && cached==null) throw new IllegalStateException("terminal reservation missing");
+                State current=load(connection,clubId,true);
+                State next=mutation.apply(connection,current);
+                String payload=json.writeValueAsString(next);
+                save(connection,next,payload);
+                projected.verify(connection,next);
+                String sql=reservation==null
+                        ? "INSERT INTO aoo_club_write_idempotency(response_json,created_at,scope_key) VALUES(?,?,?)"
+                        : "UPDATE aoo_club_write_idempotency SET response_json=?,created_at=? WHERE scope_key=? AND response_json=?";
+                try (var q=connection.prepareStatement(sql)) {
+                    q.setString(1,payload);
+                    q.setTimestamp(2,Timestamp.from(clock.instant()));
+                    q.setString(3,key);
+                    if (reservation!=null) q.setString(4,reservation);
+                    if (q.executeUpdate()!=1) throw new IllegalStateException("idempotency commit failed");
+                }
+                connection.commit();
+                return next;
+            } catch (Exception e) {
+                connection.rollback();
+                if(e instanceof RuntimeException r) throw r;
+                throw new IllegalStateException("club transaction failed",e);
+            } finally {
+                connection.setAutoCommit(true);
+            }
+        } catch(SQLException e) {throw new IllegalStateException("club transaction failed",e);}
+    }
     private State load(Connection c,long id,boolean lock)throws SQLException{String sql="SELECT state_json FROM aoo_club_state WHERE club_id=?"+(lock?" FOR UPDATE":"");try(PreparedStatement q=c.prepareStatement(sql)){q.setLong(1,id);try(ResultSet rows=q.executeQuery()){if(!rows.next())return null;try{return json.readValue(rows.getString(1),State.class);}catch(Exception e){throw new SQLException("invalid club state",e);}}}}
     private String idempotency(Connection c,String key,boolean lock)throws SQLException{String sql="SELECT response_json FROM aoo_club_write_idempotency WHERE scope_key=?"+(lock?" FOR UPDATE":"");try(PreparedStatement q=c.prepareStatement(sql)){q.setString(1,key);try(ResultSet rows=q.executeQuery()){return rows.next()?rows.getString(1):null;}}}
     private void save(Connection c,State state,String payload)throws SQLException{try(PreparedStatement update=c.prepareStatement("UPDATE aoo_club_state SET state_json=?,row_version=row_version+1,updated_at=? WHERE club_id=?")){update.setString(1,payload);update.setTimestamp(2,Timestamp.from(clock.instant()));update.setLong(3,state.id());if(update.executeUpdate()==1){syncMemberProjection(c,state);syncLedgerProjection(c,state);return;}}try(PreparedStatement insert=c.prepareStatement("INSERT INTO aoo_club_state(club_id,state_json,row_version,updated_at) VALUES(?,?,1,?)")){insert.setLong(1,state.id());insert.setString(2,payload);insert.setTimestamp(3,Timestamp.from(clock.instant()));insert.executeUpdate();}syncMemberProjection(c,state);syncLedgerProjection(c,state);}

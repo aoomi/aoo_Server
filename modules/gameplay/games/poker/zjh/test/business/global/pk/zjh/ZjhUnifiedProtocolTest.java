@@ -17,6 +17,7 @@ final class ZjhUnifiedProtocolTest {
     @Test void spectatorsSitAtomicallyAndReconnectKeepsTheirAuthoritativeRole() {
         ZjhTable table = new ZjhTable(88, 1001,
                 ZjhRules.from(Map.of("seatLimit", 8, "minimumPlayers", 2)), 77);
+        table.scopeBinding.bind(table.creatorAccount(),1001,true);
         GameRoomHandle room = new GameRoomHandle(88, 9, ZjhGameProvider.PLAY_VERSION, table);
         ZjhCommandHandler handler = new ZjhCommandHandler();
         assertEquals("SPECTATOR", handler.handle(room,
@@ -52,6 +53,7 @@ final class ZjhUnifiedProtocolTest {
 
     @Test void ownerAuthorityComesFromSnapshotsAndSurvivesReconnect() {
         ZjhTable table = new ZjhTable(88, 1001, 8, 77);
+        table.scopeBinding.bind(table.creatorAccount(),1001,true);
         GameRoomHandle room = new GameRoomHandle(88, 9, ZjhGameProvider.PLAY_VERSION, table);
         ZjhCommandHandler handler = new ZjhCommandHandler();
         Map<String, Object> ownerJoin = handler.handle(room,
@@ -81,6 +83,7 @@ final class ZjhUnifiedProtocolTest {
     @Test void commandsEnforceSeatOwnershipAndReconnectHidesOtherHands() {
         ZjhTable table = new ZjhTable(88, 1001,
                 ZjhRules.from(Map.of("seatLimit", 8, "mustBlindRounds", 0)), 7);
+        table.scopeBinding.bind(table.creatorAccount(),1001,true);
         GameRoomHandle room = new GameRoomHandle(88, 9, ZjhGameProvider.PLAY_VERSION, table);
         ZjhCommandHandler handler = new ZjhCommandHandler();
         handler.handle(room, request(ZjhCommandHandler.JOIN, "j1", 1, "1001", 0, Map.of()));
@@ -102,6 +105,7 @@ final class ZjhUnifiedProtocolTest {
 
     @Test void persistsRestoresAndReplaysAuthoritativeState() {
         ZjhTable table = new ZjhTable(88, 1001, 8, 77);
+        table.scopeBinding.bind(table.creatorAccount(),1001,true);
         table.join(0, 1001); table.join(1, 1002); table.join(2, 1003);
         table.ready(table.seatOf(1001), true); table.ready(table.seatOf(1002), true);
         table.ready(table.seatOf(1003), true); table.start();
@@ -112,6 +116,7 @@ final class ZjhUnifiedProtocolTest {
         persistence.persist(table, 1, 1, 9, "start-1", ZjhCommandHandler.START, Map.of());
         RoomSnapshot snapshot = snapshots.latest(88).orElseThrow();
         ZjhTable restored = new ZjhStateRestorer().fromSnapshot(snapshot);
+        restored.scopeBinding.bind(restored.creatorAccount(),1001,true);
         assertEquals(table.authoritativeState(), restored.authoritativeState());
         assertEquals(table.viewFor(1001), restored.viewFor(1001));
 
@@ -119,6 +124,7 @@ final class ZjhUnifiedProtocolTest {
         Map<String, Object> envelope = Map.of("eventType", ZjhCommandHandler.FOLD,
                 "payload", Map.of("seatId", table.seatOf(1001)), "stateAfter", restored.authoritativeState());
         ZjhTable replayed = new ZjhStateRestorer().replay(table, java.util.List.of(envelope));
+        replayed.scopeBinding.bind(replayed.creatorAccount(),1001,true);
         assertEquals(restored.authoritativeState(), replayed.authoritativeState());
         assertEquals(restored.viewFor(1002), replayed.viewFor(1002));
         assertThrows(IllegalArgumentException.class, () -> new ZjhStateRestorer().replay(table,
@@ -128,6 +134,7 @@ final class ZjhUnifiedProtocolTest {
     @Test void rejectsMismatchedRoomAndPlayVersionBeforeMutation() {
         ZjhTable table = new ZjhTable(88, 1001, 8, 77);
         ZjhCommandHandler handler = new ZjhCommandHandler();
+        table.scopeBinding.bind(table.creatorAccount(),1001,true);
         GameRoomHandle room = new GameRoomHandle(88, 9, ZjhGameProvider.PLAY_VERSION, table);
         assertThrows(SecurityException.class, () -> handler.handle(room,
                 new GameCommandRequest(ZjhCommandHandler.JOIN, "wrong-room", 1, 89, 0,
@@ -140,6 +147,7 @@ final class ZjhUnifiedProtocolTest {
 
     @Test void dispatchBridgeUnwrapsSharedProtocolClientAuthorityEnvelope() {
         ZjhTable table = new ZjhTable(88, 1001, 8, 77);
+        table.scopeBinding.bind(table.creatorAccount(),1001,true);
         GameRoomHandle room = new GameRoomHandle(88, 9, ZjhGameProvider.PLAY_VERSION, table);
         Map<String, Object> clientBody = Map.of("roomId", 88, "roundNo", 0,
                 "playVersion", ZjhGameProvider.PLAY_VERSION, "expectedStateVersion", 0,

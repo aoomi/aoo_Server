@@ -16,7 +16,11 @@ public final class CatalogMahjongFamilyProvider implements MahjongGameProvider {
     public MahjongRuleFamily mahjongFamily(){return new ProfiledMahjongRuleFamily(profile);}
     public GameRoomFactory roomFactory(){return context->new GameRoomHandle(context.roomId(),descriptor.gameId(),descriptor.version(),create(context),null,context.snapshotMetadataSource());}
     public Optional<AuthoritativeGameSession> createAuthoritativeSession(RoomCreationContext context){return Optional.of(create(context));}
-    private CatalogMahjongFamilySession create(RoomCreationContext context){return new CatalogMahjongFamilySession(context.roomId(),context.ownerId(),context.immutableRules(),profile,descriptor.version());}
+    private CatalogMahjongFamilySession create(RoomCreationContext context){
+        if (ChengduMahjongIdentity.HISTORICAL.gameCode().equals(descriptor.code()))
+            throw new IllegalArgumentException("historical Mahjong rooms are restore-only");
+        return new CatalogMahjongFamilySession(context.roomId(),context.ownerId(),context.immutableRules(),profile,descriptor.version());
+    }
     public Optional<AuthoritativeGameSession> restoreAuthoritativeSession(Map<String,Object> state){return Optional.of(CatalogMahjongFamilySession.restore(state,profile,descriptor.version()));}
     public Optional<GameCommandHandler> commandHandler(){return Optional.of(new AuthoritativeSessionCommandHandler());}
     public Optional<ReconnectViewProvider<?>> reconnectViewProvider(){return Optional.of((viewer,room)->room.requireAuthoritativeSession().viewFor(viewer));}
@@ -29,10 +33,14 @@ public final class CatalogMahjongFamilyProvider implements MahjongGameProvider {
         out.put("allowedCreateFields",profile.allowedCreateFields().stream().sorted().toList());out.put("configSchemaHash",profile.configSchemaHash());
         out.put("playerNum",4);out.put("shuffleSeed",0L);return Map.copyOf(out);
     }
+    static String dispatch(MahjongRegionRuntimeProfile profile,String version) {
+        return ChengduMahjongIdentity.find(profile.gameId(),profile.code(),version).isPresent()
+                ? ChengduMahjongIdentity.DISPATCH : "mahjong."+profile.code()+".dispatch";
+    }
     public List<RuleComponent<GameCommandRequest>> ruleComponents(){
         List<RuleComponent<GameCommandRequest>> out=new ArrayList<>();
-        out.add(component("catalog-route",RuleStage.PLAY,10,request->("mahjong."+profile.code()+".dispatch").equals(request.msgId())
-            ||descriptor.gameId()==1001&&request.msgId().startsWith("common.room.")));
+        out.add(component("catalog-route",RuleStage.PLAY,10,request -> dispatch(profile,descriptor.version()).equals(request.msgId())
+            || profile.usesTableSettlement() && request.msgId().startsWith("common.room.")));
         for(String id:profile.orderedRuleComponents())out.add(component("rule."+id,RuleStage.PLAY,20,request->true));
         for(String id:profile.orderedLifecycleComponents())out.add(component("lifecycle."+id,RuleStage.SETTLEMENT,30,request->true));
         return List.copyOf(out);

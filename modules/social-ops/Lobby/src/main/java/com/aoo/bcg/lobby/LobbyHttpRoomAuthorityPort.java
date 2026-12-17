@@ -1,6 +1,26 @@
 package com.aoo.bcg.lobby;
 import com.aoo.bcg.common.error.ErrorCodeCatalog;import com.fasterxml.jackson.core.type.TypeReference;import com.fasterxml.jackson.databind.ObjectMapper;import java.net.URI;import java.net.http.*;import java.time.Duration;import java.util.*;
-public class LobbyHttpRoomAuthorityPort implements LobbyRoomCreateSaga.AuthorityPort,LobbyMembershipAuthorityPort{
+public class LobbyHttpRoomAuthorityPort implements LobbyRoomCreateSaga.AuthorityPort,LobbyMembershipAuthorityPort,WaitingSwitchHall.Authority<Map<String,Object>>{
+ @Override public Map<String,Object> switchWaiting(com.aoo.bcg.common.authority.JdbcWaitingTableSwitchJournal.Intent intent,com.aoo.bcg.gamespi.RoomAdmissionAuthority.Admission serverAdmission){
+    Map<String,Object> b=new LinkedHashMap<>(waitingIntent(intent));Map<String,Object> admission=new LinkedHashMap<>();
+    if(serverAdmission.ipAddress()!=null)admission.put("ipAddress",serverAdmission.ipAddress());
+    if(serverAdmission.latitude()!=null)admission.put("latitude",serverAdmission.latitude());
+    if(serverAdmission.longitude()!=null)admission.put("longitude",serverAdmission.longitude());
+    b.put("admission",admission);
+    return call("switch-waiting",b);
+ }
+ @Override public Map<String,Object> status(com.aoo.bcg.common.authority.JdbcWaitingTableSwitchJournal.Intent intent){
+    return call("switch-waiting-status",waitingIntent(intent));
+ }
+ @Override public Map<String,Object> cancel(com.aoo.bcg.common.authority.JdbcWaitingTableSwitchJournal.Intent intent){
+    return call("switch-waiting-cancel",waitingIntent(intent));
+ }
+ @Override public Map<String,Object> sourceCapability(long actor,long room){
+    return call("switch-waiting-capability",Map.of("accountId",actor,"sourceRoomId",room));
+ }
+ private static Map<String,Object> waitingIntent(com.aoo.bcg.common.authority.JdbcWaitingTableSwitchJournal.Intent i){
+    return Map.of("accountId",i.actor(),"requestId",i.key(),"sourceRoomId",i.from(),"targetRoomId",i.to(),"deviceBinding",i.deviceBinding());
+ }
  private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();private final URI base;private final String token;private final ObjectMapper json;
  public LobbyHttpRoomAuthorityPort(URI base,String token,ObjectMapper json){this.base=base;this.token=token;this.json=json;}
  public Map<String,Object>create(LobbyRoomCreateSaga.Command c){return call("create",body(c,c.stateVersion()));}public Map<String,Object>recover(LobbyRoomCreateSaga.Command c){return call("recover",body(c,c.stateVersion()));}public Map<String,Object>destroy(LobbyRoomCreateSaga.Command c,Map<String,Object>expectedLease){Map<String,Object>b=body(c,c.stateVersion());if(expectedLease==null)throw new IllegalStateException("ROOM_ORCHESTRATOR_DESTROY_IDENTITY_REQUIRED");for(String key:List.of("gameCode","roomInstanceId","lifecycleEpoch","fencingToken","stateVersion")){if(!expectedLease.containsKey(key))throw new IllegalStateException("ROOM_ORCHESTRATOR_DESTROY_IDENTITY_REQUIRED");b.put(key,expectedLease.get(key));}b.put("sessionId",c.requestId());b.put("reason","HALL_CREATE_COMPENSATION");return call("remove",b);}public void remove(LobbyRoomCreateSaga.Command c,long fence){throw new IllegalStateException("ROOM_AUTHORITY_TYPED_DESTROY_REQUIRED");}

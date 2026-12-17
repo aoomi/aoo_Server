@@ -5,6 +5,7 @@ import com.aoo.bcg.config.InMemoryGameProfileRepository;
 import com.aoo.bcg.config.RegionalGameCatalog;
 import com.aoo.bcg.config.PublishedGameProfile;
 import com.aoo.bcg.billing.JdbcReconciliationService;
+import com.aoo.bcg.billing.JdbcRoomCardCostQuery;
 import com.aoo.bcg.billing.ReconciliationService;
 import com.aoo.bcg.common.event.JdbcOutboxRepository;
 import com.aoo.bcg.common.event.OutboxRelay;
@@ -48,11 +49,18 @@ public final class AdminApiApplication {
     private final GameInvestigationService investigationService;
     private final AdminCommandValidator commandValidator = new AdminCommandValidator();
     private final ReconciliationService reconciliation;
+    private final JdbcRoomCardCostQuery roomCardLedger;
     private final SensitiveExportService sensitiveExports;
     private final AutoCloseable outboxRuntime;
     private final AdminMapProxy mapProxy;
     private final JdbcAdminSessionService browserSessions;
     private final String allowedOrigin;
+    private final JdbcAdminIdentity identity;
+    private final JdbcAdminPlayerDirectory players;
+    private final JdbcAdminClubDirectory clubs;
+    private final JdbcAdminClubOverview clubOverview;
+    private final JdbcAdminAuditDirectory auditLogs;
+    private final JdbcAdminOverview overview;
 
     private AdminApiApplication(String adminToken, StrictRuntimeConfig config, SecretResolver secrets) {
         AdminNonceStore nonceStore;
@@ -68,6 +76,7 @@ public final class AdminApiApplication {
             JdbcAdminResourceRepository.ConnectionFactory connections =
                     () -> DriverManager.getConnection(databaseUrl, databaseUser, databasePassword);
             this.resources = new JdbcAdminResourceRepository(connections, json, Clock.systemUTC());
+            this.roomCardLedger = new JdbcRoomCardCostQuery(connections::open);
             this.profileRepository = new JdbcGameProfileRepository(connections, json);
             this.authorization = new JdbcAdminAuthorizationService(connections);
             this.authorizationAudit=new JdbcAdminAuthorizationAudit(connections);
@@ -81,6 +90,12 @@ public final class AdminApiApplication {
             var exportRepository = new JdbcSensitiveExportRepository(connections, json);
             this.sensitiveExports = sensitiveExportService(exportRepository, exportRepository);
             this.browserSessions = new JdbcAdminSessionService(connections, Clock.systemUTC());
+            this.identity = new JdbcAdminIdentity(connections, Clock.systemUTC(), permissionCatalog);
+            this.players = new JdbcAdminPlayerDirectory(connections);
+            this.clubs = new JdbcAdminClubDirectory(connections);
+            this.clubOverview = new JdbcAdminClubOverview(connections);
+            this.auditLogs = new JdbcAdminAuditDirectory(connections);
+            this.overview = new JdbcAdminOverview(connections, Clock.systemUTC());
         }
         this.profiles = new GameProfilePublicationService(profileRepository, new RegionalGameCatalog(), Clock.systemUTC());
         this.releaseWorkflow = new GameProfileReleaseWorkflow((gameId, profile) -> {
@@ -185,6 +200,13 @@ public final class AdminApiApplication {
         server.createContext("/api/auth/login", this::login);
         server.createContext("/api/auth/logout", exchange -> authorized(exchange, operatorId -> logout(exchange)));
         server.createContext("/api/auth/me", exchange -> authorized(exchange, operatorId -> me(exchange, operatorId)));
+        server.createContext("/api/v2/admin/identity", exchange -> authorized(exchange,
+                operatorId -> identityRequest(exchange, operatorId)));
+        server.createContext("/api/v2/admin/players", exchange -> authorized(exchange,
+                operatorId -> playerDirectory(exchange)));
+        server.createContext("/api/v2/admin/clubs", exchange -> authorized(exchange, operatorId -> clubDirectory(exchange)));
+        server.createContext(JdbcAdminOverview.PATH, exchange -> authorized(exchange, operatorId -> overview(exchange)));
+        server.createContext("/api/v2/admin/audit-logs", exchange -> authorized(exchange, operatorId -> auditLogs(exchange)));
         server.createContext("/api/v2/admin/game-profiles", exchange -> authorized(exchange,
                 operatorId -> gameProfiles(exchange, operatorId)));
         server.createContext("/api/v2/admin/map/ip-location", exchange -> authorized(exchange,
@@ -197,6 +219,8 @@ public final class AdminApiApplication {
                 operatorId -> resource(exchange, "operation-switches", null, operatorId)));
         server.createContext("/api/v2/admin/appeals", exchange -> authorized(exchange,
                 operatorId -> resource(exchange, "appeals", "RESOLVED", operatorId)));
+        server.createContext(AdminRoomCardCost.PATH, exchange -> authorized(exchange,
+                operatorId -> roomCardCost(exchange)));
         server.createContext("/api/v2/admin/reconciliation", exchange -> authorized(exchange,
                 operatorId -> reconciliation(exchange)));
         server.createContext("/api/v2/admin/data-lifecycle", exchange -> authorized(exchange,
@@ -212,6 +236,12 @@ public final class AdminApiApplication {
         server.start();
     }
 
+    private void roomCardCost(HttpExchange exchange) throws Exception {
+        var filter = AdminRoomCardCost.filter(exchange.getRequestURI().getPath(), exchange.getRequestURI().getRawQuery());
+        write(exchange, 200, Map.of("code", 0, "msg", "success", "data", roomCardLedger.list(filter),
+                "timestamp", Instant.now().toEpochMilli()));
+    }
+
     private void reconciliation(HttpExchange exchange) throws IOException {
         String query = exchange.getRequestURI().getRawQuery();
         String dateValue = query == null ? "" : java.util.Arrays.stream(query.split("&"))
@@ -221,6 +251,61 @@ public final class AdminApiApplication {
         write(exchange, 200, Map.of("code", 0, "msg", "success",
                 "data", Map.of("items", report.differences(), "balanced", report.balanced(),
                         "businessDate", report.businessDate().toString()),
+                "timestamp", Instant.now().toEpochMilli()));
+    }
+
+    private void overview(HttpExchange exchange) throws Exception {
+        // No query options: this endpoint has a fixed, bounded fourteen-day read scope.
+        if (exchange.getRequestURI().getRawQuery() != null) throw new IllegalArgumentException("invalid overview query");
+        write(exchange, 200, Map.of("code", 0, "msg", "success", "data", overview.snapshot(),
+                "timestamp", Instant.now().toEpochMilli()));
+    }
+
+    private void auditLogs(HttpExchange exchange) throws Exception {
+        var query = JdbcAdminAuditDirectory.Query.from(exchange.getRequestURI().getRawQuery());
+        write(exchange, 200, Map.of("code", 0, "msg", "success", "data", auditLogs.find(query),
+                "timestamp", Instant.now().toEpochMilli()));
+    }
+
+    private void clubDirectory(HttpExchange exchange) throws Exception {
+        String tail = exchange.getRequestURI().getPath().substring("/api/v2/admin/clubs".length());
+        String rawQuery = exchange.getRequestURI().getRawQuery();
+        Object result;
+        if (tail.isEmpty()) {
+            result = clubs.clubs(JdbcAdminClubDirectory.Query.from(rawQuery, true));
+        } else {
+            String[] path = tail.substring(1).split("/", -1);
+            if (path.length != 2) throw new IllegalArgumentException("invalid club directory path");
+            long clubId = JdbcAdminClubDirectory.Query.id(path[0]);
+            if ("overview".equals(path[1])) {
+                if (rawQuery != null && !rawQuery.isEmpty()) throw new IllegalArgumentException("invalid club overview query");
+                try {
+                    var found = clubOverview.read(clubId);
+                    if (found.isEmpty()) {
+                        write(exchange, 404, Map.of("code", 1004, "msg", "club_not_found"));
+                        return;
+                    }
+                    result = found.get();
+                } catch (java.sql.SQLException sourceUnavailable) {
+                    write(exchange, 503, Map.of("code", 1005, "msg", "club_overview_unavailable"));
+                    return;
+                }
+            } else {
+                var query = JdbcAdminClubDirectory.Query.from(rawQuery, false);
+                result = switch (path[1]) {
+                    case "members" -> clubs.members(clubId, query);
+                    case "tables" -> clubs.tables(clubId, query);
+                    default -> throw new IllegalArgumentException("invalid club directory path");
+                };
+            }
+        }
+        write(exchange, 200, Map.of("code", 0, "msg", "success", "data", result,
+                "timestamp", Instant.now().toEpochMilli()));
+    }
+
+    private void playerDirectory(HttpExchange exchange) throws Exception {
+        var query = JdbcAdminPlayerDirectory.Query.from(exchange.getRequestURI().getRawQuery());
+        write(exchange, 200, Map.of("code", 0, "msg", "success", "data", players.list(query),
                 "timestamp", Instant.now().toEpochMilli()));
     }
 
@@ -362,7 +447,8 @@ public final class AdminApiApplication {
             Map<String, String> headers = new java.util.LinkedHashMap<>();
             exchange.getRequestHeaders().forEach((name, values) ->
                     headers.put(name, values.isEmpty() ? "" : values.getFirst()));
-            long operatorId = authenticate(exchange, requestId, headers);
+            Authenticated requester = authenticate(exchange, requestId, headers);
+            long operatorId = requester.operatorId();
             if (exchange.getRequestURI().getPath().startsWith("/api/auth/")) {
                 action.run(operatorId);
                 return;
@@ -371,9 +457,12 @@ public final class AdminApiApplication {
                     .route(exchange.getRequestMethod(), exchange.getRequestURI().getPath()).orElse(null);
             String permission = route == null ? "control.denied" : route.permission();
             String targetType = route == null ? "DENIED" : route.targetType();
-            String targetId = route == null ? "DENIED" : targetId(route, exchange.getRequestURI().getPath());
-            boolean allowed = route != null && this.authorization
-                    .allowed(operatorId, permission, targetType, targetId);
+            String targetId = route == null ? "DENIED" : targetId(route, exchange.getRequestURI());
+            // A signed machine request never assumes browser-owner privileges.
+            boolean owner = route != null && requester.browser() && identity.isOwner(operatorId);
+            boolean allowed = route != null && (AdminPermissionCatalog.ownerOnly(permission) ? owner
+                    : AdminRoomCardCost.READ.equals(permission) ? AdminRoomCardCost.canQuery(authorization, operatorId, targetId, owner)
+                    : owner || this.authorization.allowed(operatorId, permission, targetType, targetId));
             if (allowed && route.risk() == AdminAccessPolicy.Risk.HIGH) {
                 allowed = approvalVerifier.verify(operatorId, permission, targetType, targetId,
                         exchange.getRequestHeaders().getFirst("X-Admin-Approval-Id"),
@@ -413,9 +502,10 @@ public final class AdminApiApplication {
             String username=requiredText(body,"username"); String password=requiredText(body,"password");
             JdbcAdminSessionService.Login login=browserSessions.login(username,password.toCharArray());
             if(login==null){write(exchange,401,Map.of("code",2001,"msg","unauthorized"));return;}
-            List<String> buttons=permissionCatalog.routes().stream().filter(route->login.permissions().contains(route.permission())).map(AdminPermissionCatalog.Route::button).distinct().toList();
+            var profile = new java.util.LinkedHashMap<>(browserProfile(login.operatorId(), login.userName(), login.roles(), login.permissions()));
+            profile.put("csrfToken",login.csrfToken());
             exchange.getResponseHeaders().add("Set-Cookie","aoo_admin_session="+login.sessionToken()+"; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=28800");
-            write(exchange,200,Map.of("code",0,"msg","success","data",Map.of("userName",login.userName(),"roles",login.roles(),"authBtnList",buttons,"csrfToken",login.csrfToken()),"timestamp",Instant.now().toEpochMilli()));
+            write(exchange,200,Map.of("code",0,"msg","success","data",profile,"timestamp",Instant.now().toEpochMilli()));
         } catch(IllegalArgumentException error){write(exchange,400,Map.of("code",1002,"msg","invalid_request"));}
         catch(Exception error){write(exchange,500,Map.of("code",1003,"msg","internal_error"));}
         finally{exchange.close();}
@@ -427,18 +517,83 @@ public final class AdminApiApplication {
         write(exchange,200,Map.of("code",0,"msg","success","data",Map.of(),"timestamp",Instant.now().toEpochMilli()));
     }
 
-    private void me(HttpExchange exchange,long operatorId) throws IOException {
-        write(exchange,200,Map.of("code",0,"msg","success","data",Map.of("operatorId",operatorId),"timestamp",Instant.now().toEpochMilli()));
+    private void me(HttpExchange exchange,long operatorId) throws Exception {
+        var profile = browserSessions.profile(operatorId);
+        if (profile == null) throw new SecurityException("inactive account");
+        write(exchange,200,Map.of("code",0,"msg","success","data",
+                browserProfile(operatorId,profile.username(),profile.roles(),profile.permissions()),"timestamp",Instant.now().toEpochMilli()));
     }
 
-    private long authenticate(HttpExchange exchange,String requestId,Map<String,String> headers) {
+    private Map<String,Object> browserProfile(long operatorId, String username, List<String> roles, List<String> permissions)
+            throws java.sql.SQLException {
+        boolean root = identity.isOwner(operatorId);
+        var labels = new java.util.LinkedHashSet<>(roles);
+        labels.remove("owner");
+        labels.remove("staff");
+        List<String> buttons = permissionCatalog.routes().stream()
+                .filter(route -> root || !AdminPermissionCatalog.ownerOnly(route.permission())
+                        && !AdminRoomCardCost.READ.equals(route.permission())
+                        && permissions.contains(route.permission())
+                        && scopeVisibleInMenu(route, permissions))
+                .map(AdminPermissionCatalog.Route::button).distinct().toList();
+        if (root) { labels.add("admin"); labels.add("owner"); }
+        else if (!buttons.isEmpty()) labels.add("staff");
+        return Map.of("operatorId",Long.toString(operatorId),"userName",username,"roles",List.copyOf(labels),"authBtnList",buttons);
+    }
+
+    private void identityRequest(HttpExchange exchange,long actor) throws Exception {
+        String path = exchange.getRequestURI().getPath().substring("/api/v2/admin/identity".length());
+        if ("GET".equals(exchange.getRequestMethod())) {
+            write(exchange,200,Map.of("code",0,"msg","success","data",identity.list(actor),"timestamp",Instant.now().toEpochMilli()));
+            return;
+        }
+        var body = readCommand(exchange);
+        String[] parts = path.substring(1).split("/");
+        switch (parts[0]) {
+            case "roles" -> {
+                String code = parts.length == 1 ? requiredText(body,"code") : parts[1];
+                identity.saveRole(actor,code,requiredText(body,"name"),codes(body.get("permissions")),parts.length == 1);
+            }
+            case "accounts" -> {
+                if (parts.length == 1) identity.createAccount(actor,requiredText(body,"username"),requiredText(body,"password").toCharArray(),
+                        identityEnabled(body),codes(body.get("roles")));
+                else {
+                    long id = Long.parseLong(parts[1]);
+                    if (parts.length == 3) identity.resetPassword(actor,id, requiredText(body,"password").toCharArray());
+                    else identity.editAccount(actor,id,identityEnabled(body),codes(body.get("roles")));
+                }
+            }
+            default -> throw new IllegalArgumentException("unknown identity route");
+        }
+        write(exchange,200,Map.of("code",0,"msg","success","data",Map.of(),"timestamp",Instant.now().toEpochMilli()));
+    }
+
+    private static Set<String> codes(Object value) {
+        if (!(value instanceof List<?> values) || values.size() > 100) throw new IllegalArgumentException("invalid choices");
+        var result = new java.util.LinkedHashSet<String>();
+        for (Object item : values) {
+            if (!(item instanceof String text) || text.length() > 96 || text.isBlank())
+                throw new IllegalArgumentException("invalid choice");
+            result.add(text);
+        }
+        return result;
+    }
+
+    private static boolean identityEnabled(Map<String,Object> body) {
+        if (!(body.get("enabled") instanceof Boolean enabled)) throw new IllegalArgumentException("enabled required");
+        return enabled;
+    }
+
+    private record Authenticated(long operatorId, boolean browser) {}
+
+    private Authenticated authenticate(HttpExchange exchange,String requestId,Map<String,String> headers) {
         String token=cookie(exchange,"aoo_admin_session");
         JdbcAdminSessionService.Session session=browserSessions.authenticate(token);
         if(session!=null){
             if(!"GET".equals(exchange.getRequestMethod())&&!browserSessions.csrfMatches(session,exchange.getRequestHeaders().getFirst("X-CSRF-Token")))throw new SecurityException("csrf rejected");
-            return session.operatorId();
+            return new Authenticated(session.operatorId(), true);
         }
-        return requestAuthenticator.authenticate(exchange.getRequestHeaders().getFirst("Authorization"),exchange.getRequestHeaders().getFirst("X-Admin-Id"),exchange.getRequestHeaders().getFirst("X-Admin-Timestamp"),exchange.getRequestHeaders().getFirst("X-Admin-Nonce"),exchange.getRequestHeaders().getFirst("X-Admin-Signature"),requestId,exchange.getRequestMethod(),signedTarget(exchange),headers);
+        return new Authenticated(requestAuthenticator.authenticate(exchange.getRequestHeaders().getFirst("Authorization"),exchange.getRequestHeaders().getFirst("X-Admin-Id"),exchange.getRequestHeaders().getFirst("X-Admin-Timestamp"),exchange.getRequestHeaders().getFirst("X-Admin-Nonce"),exchange.getRequestHeaders().getFirst("X-Admin-Signature"),requestId,exchange.getRequestMethod(),signedTarget(exchange),headers), false);
     }
 
     private void enforceOrigin(HttpExchange exchange) {
@@ -478,14 +633,28 @@ public final class AdminApiApplication {
                 "data", Map.of("items", values), "timestamp", Instant.now().toEpochMilli()));
     }
 
-    private String targetId(AdminPermissionCatalog.Route route, String path) {
+    private boolean scopeVisibleInMenu(AdminPermissionCatalog.Route route, List<String> granted) {
+        if ("CLUB_DIRECTORY".equals(route.targetType())) {
+            return granted.contains("scope.GLOBAL.*") || granted.contains("scope.CLUB_DIRECTORY.*")
+                    || granted.stream().anyMatch(value -> value.matches("scope\\.CLUB_DIRECTORY\\.[1-9][0-9]{0,18}"));
+        }
+        return "*".equals(route.fixedTargetId()) || granted.contains("scope.GLOBAL.*")
+                || granted.contains(route.scopePermission());
+    }
+
+    private String targetId(AdminPermissionCatalog.Route route, java.net.URI uri) {
+        // In the club directory, list-with-ID is a single-club read, not a global list.
+        if ("/api/v2/admin/clubs".equals(route.pattern())) {
+            var query = JdbcAdminClubDirectory.Query.from(uri.getRawQuery(), true);
+            return query.clubId() == null ? "*" : Long.toString(query.clubId());
+        }
         String[] pattern = route.pattern().split("/");
-        String[] actual = path.split("/");
+        String[] actual = uri.getPath().split("/");
         for (int index = 0; index < Math.min(pattern.length, actual.length); index++) {
             if ("{scope}".equals(pattern[index])) return actual[index];
             if ("{id}".equals(pattern[index])) return actual[index];
         }
-        return "*";
+        return route.fixedTargetId();
     }
 
     @SuppressWarnings("unchecked")
@@ -534,5 +703,5 @@ public final class AdminApiApplication {
     }
 
     @FunctionalInterface
-    private interface IoAction { void run(long operatorId) throws IOException; }
+    private interface IoAction { void run(long operatorId) throws Exception; }
 }

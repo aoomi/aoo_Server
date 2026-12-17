@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PdkNineStageAcceptanceTest {
     @Test void createJoinReadyDealTurnLegalPlayReconnectAndReplay() {
-        PdkGameProvider provider = new PdkGameProvider();
+        PdkGameProvider provider = XmlFixture.generic();
         GameRoomHandle room = provider.roomFactory().create(new RoomCreationContext(
                 8001, 10, Map.of("playerCount", 3, "deckMode", "STANDARD_48",
                         "shuffleSeed", 17L)));
@@ -33,7 +33,7 @@ class PdkNineStageAcceptanceTest {
         AuthoritativeGameSession restored = provider.restoreAuthoritativeSession(saved).orElseThrow();
         assertEquals(saved, restored.authoritativeState());
         assertEquals(stableView(session.viewFor(20)), stableView(provider.reconnectViewProvider().orElseThrow().buildFor(20,
-                new GameRoomHandle(8001, PdkGameProvider.GAME_ID, PdkGameProvider.VERSION, restored))));
+                new GameRoomHandle(8001, 9001, "1.0.0", restored))));
         assertTrue(restored.invariantViolations().isEmpty());
         StatePayload replayed=provider.eventReplayProvider().orElseThrow().replay(replayBase,
                 session.recordedEvents().subList(replayOffset,session.recordedEvents().size()));
@@ -43,8 +43,8 @@ class PdkNineStageAcceptanceTest {
     }
 
     @Test void serverRulesAndScoringAreRealAndServiceRegistrationIsUnique() {
-        PdkGameProvider provider = new PdkGameProvider();
-        assertEquals(40, ((PaoDeKuaiFamily) provider.pokerFamily()).profile().deckSize());
+        PdkGameProvider provider = XmlFixture.generic();
+        assertEquals(48, ((PaoDeKuaiFamily) provider.pokerFamily()).profile().deckSize());
         PaoDeKuaiRuleSet rules = ((PaoDeKuaiFamily) provider.pokerFamily()).rules();
         assertEquals(16, rules.config().cardsPerPlayer());
         assertEquals(16, rules.cardsPerPlayer(2));
@@ -56,7 +56,7 @@ class PdkNineStageAcceptanceTest {
 
         Map<String,Object> finished = finishedSnapshot(provider);
         AuthoritativeGameSession restored = provider.restoreAuthoritativeSession(finished).orElseThrow();
-        SettlementPayload settlement = restored.settlement(1, PdkGameProvider.VERSION);
+        SettlementPayload settlement = restored.settlement(1, "1.0.0");
         assertEquals(0L, settlement.scoreDelta().values().stream().mapToLong(Long::longValue).sum());
         assertTrue(settlement.scoreDelta().get(10L) > 0);
         assertTrue(settlement.scoreDelta().get(20L) < 0);
@@ -68,7 +68,7 @@ class PdkNineStageAcceptanceTest {
         state.put("roomId", 8002L); state.put("ownerId", 10L); state.put("seatLimit", 2); state.put("seed", 9L);
         state.put("players", Map.of(0,10L,1,20L)); state.put("readySeats", List.of(0,1));
         state.put("plays", Map.of(0,3,1,1)); state.put("bombs", Map.of(0,1,1,0));
-        state.put("ruleVersion", PdkGameProvider.VERSION); state.put("ruleSnapshotKey", family.ruleSnapshotKey());
+        state.put("ruleVersion", "1.0.0"); state.put("ruleSnapshotKey", family.ruleSnapshotKey());
         state.put("pdkRuleOptions", PdkPublishedRuleOptions.snapshot(
                 family.rules().config(), family.profile()));
         state.put("previousWinnerSeat", -1); state.put("initialLeadSeat", 0); state.put("operationDeadline", Map.of());
@@ -91,7 +91,7 @@ class PdkNineStageAcceptanceTest {
         return copy;
     }
     private static GameCommandRequest command(String id,long sequence,int seat,long player,Map<String,Object> body) {
-        return new GameCommandRequest(id,"pdk-"+sequence,sequence,8001,0,PdkGameProvider.VERSION,
+        return new GameCommandRequest(id,"pdk-"+sequence,sequence,8001,0,"1.0.0",
                 String.valueOf(player),seat,body);
     }
 }

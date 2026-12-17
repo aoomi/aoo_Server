@@ -2,10 +2,11 @@ package com.aoo.bcg.bootstrap;
 
 import com.aoo.bcg.billing.*;
 import com.aoo.bcg.billing.RoomBillingSourceBinding.*;
-import com.aoo.bcg.club.JdbcClubService;
 import com.aoo.bcg.config.RoomRuntimeIdentityStore;
+import com.aoo.bcg.gamespi.GameIdentityPolicy;
 import com.aoo.bcg.gamespi.RoomRuntimeIdentity;
 import com.aoo.bcg.lobby.*;
+import com.aoo.bcg.poker.cx.CxRules;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import javax.sql.DataSource;
 import java.sql.*;
@@ -31,7 +32,7 @@ final class JdbcRoomBillingLifecyclePort implements LobbyRoomCreateSaga.BillingP
         charges=payer.createCoordinator(source,new JdbcBillingService(source,ids,clock),new JdbcRoomCostPolicyRepository(source,false,this::xmlPrice),clock);
     }
     private JdbcRoomCostPolicyRepository.XmlPolicy xmlPrice(RoomChargeOperation operation){
-        if(xmlConfiguration==null||!XmlGameConfigurationRepository.migratedGame(operation.gameId()))return null;
+        if(xmlConfiguration==null||!xmlConfiguration.selects(operation.gameId(),operation.playVersion()))return null;
         var game=xmlConfiguration.require(operation.gameId(),operation.regionCode(),operation.playVersion(),"999999.0.0");
         if(!game.configuration().containsKey("xmlGroupData"))return null;
         if(operation.kind()!=RoomChargeOperation.Kind.FIXED||!"ROUND_COUNT".equals(operation.measureKind()))throw new IllegalArgumentException("XML room-card measure is unsupported");
@@ -53,37 +54,33 @@ final class JdbcRoomBillingLifecyclePort implements LobbyRoomCreateSaga.BillingP
             if(old.isPresent())return old.get();
             if(!command.normalizedRules()||command.ruleRevision()==null)throw new IllegalArgumentException("canonical create rules required");
             JdbcLobbyRepository.authorizeCreateScope(c,command);
+            String trustedCode=null;
+            if(command.scope().club()&&xmlConfiguration!=null&&xmlConfiguration.selects(command.gameId(),command.playVersion())){
+                var xml=xmlConfiguration.require(command.gameId(),command.ruleRevision().classificationRegionCode(),
+                        command.playVersion(),command.clientVersion());
+                trustedCode=String.valueOf(xml.catalog().get("gameCode"));
+            }
+            com.aoo.bcg.lobby.AllianceRoomEntryScore.requireNewCreate(c,command,trustedCode);
             var revision=command.ruleRevision();var authority=new AuthorityReference(revision.releaseId(),revision.indexGeneration(),revision.sourceHash(),revision.classificationRegionCode());
             Map<String,Object> schema=publishedSchema(c,command,authority);
-            var defaults=defaults(schema);String measure=Objects.toString(schema.get("roomMeasureKind"),"");
-            if(measure.isEmpty()){
-                boolean duration=defaults.containsKey("roomDurationMinutes"),rounds=has(defaults,"roundCount","rounds","totalRounds","setCount");
-                if(duration==rounds)throw new IllegalArgumentException("unambiguous published create measure required");
-                measure=duration?"DURATION_MINUTES":"ROUND_COUNT";
-            }
-            if(!Set.of("ROUND_COUNT","DURATION_MINUTES").contains(measure))throw new IllegalArgumentException("unsupported create billing time");
-            int value=measure.equals("ROUND_COUNT")?positive(command.rules(),defaults,"roundCount","rounds","totalRounds","setCount"):positive(command.rules(),defaults,"roomDurationMinutes");
-            int players=positive(command.rules(),defaults,"playerCount","maxPlayers","seatLimit","playerNum");
-            var context=context(c,command);var mode=context==RoomChargeOperation.Context.HALL?RoomChargeOperation.Payer.OWNER:context==RoomChargeOperation.Context.CLUB?RoomChargeOperation.Payer.CLUB:RoomChargeOperation.Payer.UNION;
-            if(context==RoomChargeOperation.Context.HALL){Object selected=command.rules().getOrDefault("payerMode",defaults.get("payerMode"));
-                if(!"OWNER".equals(selected))throw new IllegalArgumentException("participant billing requires its own authenticated entry");}
+            var limits=dimensions(command,schema);
             var subject=new JdbcRoomChargeCoordinator.Subject(command.accountId(),command.accountId(),command.scope().club()?command.scope().clubId():0);
-            var provisional=operation(command,authority,context,mode,value,players,measure,command.accountId());
-            long resolved=payer.resolve(c,provisional,new JdbcRoomBillingPayerResolver.Subject(subject.initiatingActorId(),subject.creatorId(),subject.sourceClubId()));
-            var operation=operation(command,authority,context,mode,value,players,measure,resolved);
+            var charge=payer.resolveCreate(c,new JdbcRoomBillingPayerResolver.Subject(
+                    subject.initiatingActorId(),subject.creatorId(),subject.sourceClubId()),command.scope().templateCode(),
+                    command.creationOrigin()==LobbyRoomCreateSaga.CreationOrigin.CLUB_TEMPLATE_ENTRY);
+            var operation=new RoomChargeOperation(command.roomId(),attempt(command.roomId(),command.requestId()),"CREATE",
+                    subject.initiatingActorId(),charge.accountId(),command.gameId(),command.playVersion(),authority.classificationRegionCode(),
+                    RoomChargeOperation.Kind.FIXED,charge.context(),charge.mode(),limits.measure(),limits.value(),limits.players(),0);
             return bindings.bind(c,key,new RoomBillingIntent(operation,clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MILLIS)),subject,authority);
         });
         charges.reserve(bound);
-    }
-    private static RoomChargeOperation operation(LobbyRoomCreateSaga.Command c,AuthorityReference a,RoomChargeOperation.Context context,RoomChargeOperation.Payer mode,int value,int players,String measure,long payer){
-        return new RoomChargeOperation(c.roomId(),attempt(c.roomId(),c.requestId()),"CREATE",c.accountId(),payer,c.gameId(),c.playVersion(),a.classificationRegionCode(),RoomChargeOperation.Kind.FIXED,context,mode,measure,value,players,0);
     }
     static String attempt(long room,String request){try{var hash=MessageDigest.getInstance("SHA-256");
         for(String part:List.of("CREATE_V1",Long.toString(room),request)){byte[] b=part.getBytes(StandardCharsets.UTF_8);hash.update((b.length+":").getBytes(StandardCharsets.US_ASCII));hash.update(b);}
         return Base64.getUrlEncoder().withoutPadding().encodeToString(hash.digest());
     }catch(Exception e){throw new IllegalStateException(e);}}
     private Map<String,Object> publishedSchema(Connection c,LobbyRoomCreateSaga.Command command,AuthorityReference a)throws Exception{
-        if(xmlConfiguration!=null&&XmlGameConfigurationRepository.migratedGame(command.gameId())){
+        if(xmlConfiguration!=null&&xmlConfiguration.selects(command.gameId(),command.playVersion())){
             var game=xmlConfiguration.require(command.gameId(),a.classificationRegionCode(),command.playVersion(),command.clientVersion());
             var config=game.configuration();
             if(((Number)config.get("releaseId")).longValue()!=a.releaseId()||((Number)config.get("indexGeneration")).longValue()!=a.indexGeneration()
@@ -97,18 +94,28 @@ final class JdbcRoomBillingLifecyclePort implements LobbyRoomCreateSaga.BillingP
             Map<String,Object> result=json.readValue(rows.getString(1),Map.class);if(rows.next())throw new IllegalArgumentException("published rule authority ambiguous");return result;
         }}
     }
-    private RoomChargeOperation.Context context(Connection c,LobbyRoomCreateSaga.Command command)throws Exception{
-        if(!command.scope().club())return RoomChargeOperation.Context.HALL;
-        try(var q=c.prepareStatement("SELECT state_json FROM aoo_club_state WHERE club_id=? FOR UPDATE")){q.setLong(1,command.scope().clubId());try(var rows=q.executeQuery()){
-            if(!rows.next())throw new SecurityException("club missing");var state=json.readValue(rows.getString(1),JdbcClubService.State.class);
-            if(rows.next()||state.id()!=command.scope().clubId()||!"ACTIVE".equals(state.status()))throw new SecurityException("club source mismatch");
-            var templates=state.templates().stream().filter(t->t.id().equals(command.scope().templateCode())).toList();
-            if(templates.size()!=1)throw new SecurityException("explicit server template required");
-            Object marker=state.settings().get("templateScope."+templates.getFirst().index());
-            if("CLUB".equals(marker))return RoomChargeOperation.Context.CLUB;
-            if(marker instanceof String text&&text.matches("UNION:[1-9][0-9]*")&&state.settings().get("unionId") instanceof Number n&&text.equals("UNION:"+n.longValue()))return RoomChargeOperation.Context.UNION;
-            throw new SecurityException("explicit server template scope required");
-        }}
+    private record Dimensions(String measure,int value,int players) {}
+
+    private static Dimensions dimensions(LobbyRoomCreateSaga.Command command,Map<String,Object> schema){
+        var rules=command.rules();
+        if(GameIdentityPolicy.currentByCode(CxRules.GAME_CODE).filter(identity ->
+                identity.gameId()==command.gameId() && identity.playVersion().equals(command.playVersion())).isPresent()){
+            // 扯旋 uses the validated round-or-duration selection and its fixed
+            // seat capacity, not the minimum number of players needed to begin.
+            var room=CxRules.from(rules);
+            return new Dimensions(room.endMode().name(),room.endValue(),room.maxPlayers());
+        }
+        var defaults=defaults(schema);
+        String measure=Objects.toString(schema.get("roomMeasureKind"),"");
+        if(measure.isEmpty()){
+            boolean duration=defaults.containsKey("roomDurationMinutes"),rounds=has(defaults,"roundCount","rounds","totalRounds","setCount");
+            if(duration==rounds)throw new IllegalArgumentException("unambiguous published create measure required");
+            measure=duration?"DURATION_MINUTES":"ROUND_COUNT";
+        }
+        if(!Set.of("ROUND_COUNT","DURATION_MINUTES").contains(measure))throw new IllegalArgumentException("unsupported create billing time");
+        int value=measure.equals("ROUND_COUNT")?positive(rules,defaults,"roundCount","rounds","totalRounds","setCount"):positive(rules,defaults,"roomDurationMinutes");
+        int players=positive(rules,defaults,"playerCount","maxPlayers","seatLimit","playerNum");
+        return new Dimensions(measure,value,players);
     }
     private static Map<String,Object> defaults(Map<String,Object> schema){if(!(schema.get("fields") instanceof List<?> fields))throw new IllegalArgumentException("published rule fields required");Map<String,Object> result=new HashMap<>();for(Object v:fields)if(v instanceof Map<?,?> m&&m.get("key") instanceof String k&&m.containsKey("defaultValue"))result.put(k,m.get("defaultValue"));return result;}
     private static boolean has(Map<String,?> m,String...keys){for(String k:keys)if(m.containsKey(k))return true;return false;}
@@ -129,24 +136,74 @@ final class JdbcRoomBillingLifecyclePort implements LobbyRoomCreateSaga.BillingP
             throw new SecurityException("create command does not match durable billing source");
     }
     void requireCommitted(Connection c,BoundIntent bound,RoomRuntimeIdentity identity)throws SQLException {
-        sameIdentity(outcomes.find(c,bound.key(),CREATE_COMMITTED).orElseThrow(()->new IllegalStateException("create commit receipt unknown")),identity);
+        verifiedCreation(c,bound,identity);
     }
+
+    // Creation receipts stay byte-for-byte immutable. Only the exact CURRENT identity
+    // can refer back to its creation generation, via the proof committed at handover.
+    private RoomBillingBusinessOutcome verifiedCreation(Connection c,BoundIntent bound,
+                                                        RoomRuntimeIdentity id)throws SQLException {
+        var original=outcomes.find(c,bound.key(),CREATE_COMMITTED)
+                .orElseThrow(()->new IllegalStateException("create commit receipt unknown"));
+        if(id.fencingToken()<original.fencingToken())throw new SecurityException("stale recovery identity");
+        sameIdentity(original,creationIdentity(original,id));
+        String proof = id.fencingToken()==original.fencingToken() ? null : recoveryProof(original,bound,id.fencingToken());
+        try(var q=c.prepareStatement("""
+                SELECT i.recovery_commit_proof
+                FROM aoo_room_runtime_identity_authority i
+                JOIN aoo_room_authority_route a ON a.room_id=i.room_id AND a.fencing_token=i.fencing_token
+                WHERE i.room_id=? AND i.room_instance_id=? AND i.lifecycle_epoch=?
+                  AND i.fencing_token=? AND i.state_version=? AND i.lifecycle_state='ACTIVE'
+                  AND a.last_request_id=? AND a.game_id=? AND a.play_version=?
+                  AND a.lifecycle_state IN ('ACTIVE','RECOVERING','FAILED','CREATING')
+                FOR UPDATE
+                """)) {
+            q.setLong(1,original.roomId());q.setString(2,id.roomInstanceId());
+            q.setLong(3,id.lifecycleEpoch());q.setLong(4,id.fencingToken());q.setLong(5,id.stateVersion());
+            q.setString(6,bound.key().requestId());q.setLong(7,original.gameId());q.setString(8,original.playVersion());
+            try(var row=q.executeQuery()) {
+                if(!row.next()||!java.util.Objects.equals(proof,row.getString(1)))
+                    throw new SecurityException("unproven recovery identity");
+            }
+        }
+        return original;
+    }
+
+    private static RoomRuntimeIdentity creationIdentity(RoomBillingBusinessOutcome original,RoomRuntimeIdentity id) {
+        return new RoomRuntimeIdentity(id.roomInstanceId(),id.lifecycleEpoch(),original.fencingToken(),id.stateVersion());
+    }
+
+    private static String recoveryProof(RoomBillingBusinessOutcome original,BoundIntent bound,long fence) {
+        try {
+            String value="ROOM_RECOVERY_V1:"+original.hash()+":"+bound.bindingHash()+":"+fence;
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch(java.security.NoSuchAlgorithmException e) {throw new IllegalStateException(e);}
+    }
+
+    String nextRecoveryProof(Connection c,BoundIntent bound,RoomRuntimeIdentity current)throws SQLException {
+        var original=verifiedCreation(c,bound,current);
+        if(outcomes.find(c,bound.key(),CREATE_DESTROYED).isPresent())
+            throw new SecurityException("recovery of destroyed creation");
+        return recoveryProof(original,bound,Math.addExact(current.fencingToken(),1));
+    }
+
     void snapshotCommitted(Connection c,BoundIntent bound,RoomRuntimeIdentity identity)throws SQLException{
         var old=outcomes.find(c,bound.key(),CREATE_COMMITTED);
-        if(old.isPresent()){sameIdentity(old.get(),identity);return;}
+        if(old.isPresent()){verifiedCreation(c,bound,identity);return;}
         outcomes.recordCommit(c,bound,outcome(bound,CREATE_COMMITTED,identity));
     }
     private RoomBillingBusinessOutcome outcome(BoundIntent b,RoomBillingBusinessOutcome.EventType type,RoomRuntimeIdentity id){var op=b.intent().operation();return new RoomBillingBusinessOutcome(type,op.roomId(),b.subject().creatorId(),id.roomInstanceId(),id.lifecycleEpoch(),id.fencingToken(),id.stateVersion(),op.gameId(),op.playVersion(),clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MILLIS));}
     private static void sameIdentity(RoomBillingBusinessOutcome o,RoomRuntimeIdentity id){if(!o.roomInstanceId().equals(id.roomInstanceId())||o.lifecycleEpoch()!=id.lifecycleEpoch()||o.fencingToken()!=id.fencingToken()||id.stateVersion()<o.stateVersion())throw new SecurityException("billing committed identity mismatch");}
     void destroy(Connection c,RoomRuntimeIdentityStore identities,long roomId,RoomRuntimeIdentity id,RoomRuntimeIdentityStore.AuditContext audit)throws SQLException{
-        var b=requireRoom(c,roomId);var committed=outcomes.find(c,b.key(),CREATE_COMMITTED).orElseThrow(()->new IllegalStateException("destroy commit receipt unknown"));sameIdentity(committed,id);
-        identities.destroy(c,roomId,id,audit);outcomes.recordDestroy(c,b,outcome(b,CREATE_DESTROYED,id));
+        var b=requireRoom(c,roomId);var committed=verifiedCreation(c,b,id);
+        identities.destroy(c,roomId,id,audit);outcomes.recordDestroy(c,b,outcome(b,CREATE_DESTROYED,creationIdentity(committed,id)));
     }
     void cleanupOwnedCreate(Connection c,RoomRuntimeIdentityStore identities,long roomId,RoomRuntimeIdentity id,String ownedRequestId,RoomRuntimeIdentityStore.AuditContext audit)throws SQLException {
         var bound=requireRoom(c,roomId,true);
         if(!bound.key().requestId().equals(ownedRequestId))throw new SecurityException("owned create source mismatch");
         var committed=outcomes.find(c,bound.key(),CREATE_COMMITTED);
-        if(committed.isPresent()){sameIdentity(committed.get(),id);identities.destroy(c,roomId,id,audit);outcomes.recordDestroy(c,bound,outcome(bound,CREATE_DESTROYED,id));return;}
+        if(committed.isPresent()){verifiedCreation(c,bound,id);identities.destroy(c,roomId,id,audit);outcomes.recordDestroy(c,bound,outcome(bound,CREATE_DESTROYED,creationIdentity(committed.get(),id)));return;}
         if(outcomes.find(c,bound.key(),CREATE_ABORTED_BEFORE_COMMIT).isEmpty())throw new IllegalStateException("owned cleanup outcome unknown");
         identities.destroy(c,roomId,id,audit);
     }

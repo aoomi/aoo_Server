@@ -1,6 +1,6 @@
 package com.aoo.bcg.gamespi;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -20,19 +20,24 @@ class GameRegistryFactoryTest {
     }
 
     @Test
-    void compatibilityFactoryAcceptsHistoricalIdentity() {
+    void compatibilityFactoryRejectsRetiredChengduIdentity() {
         GameProvider legacy = provider(new GameDescriptor(516, "chengdu1001", "成都麻将",
                 GameCategory.MAHJONG, "mahjong:xue-zhan", RegionScope.CITY,
                 "SC", "CD", "legacy-equivalent-1"));
 
-        assertDoesNotThrow(() -> GameRegistryFactory.compatibility().register(legacy));
+        IllegalArgumentException direct = assertThrows(IllegalArgumentException.class,
+                () -> GameRegistryFactory.compatibility().register(legacy));
+        assertTrue(direct.getMessage().startsWith("COMPATIBILITY_IDENTITY_NOT_ALLOWLISTED gameId=516"));
+        IllegalStateException discovery = assertThrows(IllegalStateException.class,
+                () -> GameRegistryFactory.compatibilityFrom(List.of(legacy)));
+        assertEquals("NO_ALLOWLISTED_COMPATIBILITY_PROVIDER", discovery.getMessage());
     }
 
     @Test
     void productionProjectionRejectsIncompleteCanonicalSet() {
-        GameProvider canonical = provider(new GameDescriptor(1001, "chengdu1001", "成都麻将",
+        GameProvider canonical = provider(new GameDescriptor(1000, "mahjong1000", "成都麻将",
                 GameCategory.MAHJONG, "mahjong:xue-zhan", RegionScope.CITY,
-                "SC", "CD", "chengdu1001-v1.0.0"));
+                "SC", "CD", "mahjong1000-v1.0.0"));
 
         GameRegistry partial = GameRegistryFactory.productionFrom(List.of(canonical));
         IllegalStateException error = assertThrows(IllegalStateException.class,
@@ -43,14 +48,14 @@ class GameRegistryFactoryTest {
 
     @Test
     void productionProjectionRejectsConflictingCurrentIdentity() {
-        GameProvider conflict = provider(new GameDescriptor(1001, "wrong-code", "成都麻将",
+        GameProvider conflict = provider(new GameDescriptor(1000, "wrong-code", "成都麻将",
                 GameCategory.MAHJONG, "mahjong:xue-zhan", RegionScope.CITY,
-                "SC", "CD", "chengdu1001-v1.0.0"));
+                "SC", "CD", "mahjong1000-v1.0.0"));
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
                 () -> GameRegistryFactory.productionFrom(List.of(conflict)));
 
-        assertEquals(true, error.getMessage().startsWith("PRODUCTION_IDENTITY_CONFLICT gameId=1001"));
+        assertEquals(true, error.getMessage().startsWith("PRODUCTION_IDENTITY_CONFLICT gameId=1000"));
     }
 
     @Test

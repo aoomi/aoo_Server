@@ -17,7 +17,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import javax.sql.DataSource;
 
 /** Separate capability: it can never change the actor of Hall's own history or replay handlers. */
 public final class LobbyClubMemberHistoryHttpRoutes {
@@ -28,13 +27,17 @@ public final class LobbyClubMemberHistoryHttpRoutes {
     private static final System.Logger LOG=System.getLogger(LobbyClubMemberHistoryHttpRoutes.class.getName());
     private LobbyClubMemberHistoryHttpRoutes(){}
 
-    public static void mount(HttpServer server,DataSource source,LobbyRequestAuthenticator auth,ObjectMapper json,Clock clock) {
-        Objects.requireNonNull(auth);Objects.requireNonNull(json);Objects.requireNonNull(clock);
-        var repo=new JdbcClubMemberHistoryRepository(source);
-        server.createContext(PATH, exchange -> handle(exchange,repo,auth,json,clock));
+    @FunctionalInterface
+    public interface HistoryQuery<T> {
+        T read(long actor,long clubId,long target,long start,long end,long before,int limit) throws SQLException;
     }
 
-    private static void handle(HttpExchange exchange,JdbcClubMemberHistoryRepository repo,
+    public static void mount(HttpServer server,HistoryQuery<?> history,LobbyRequestAuthenticator auth,ObjectMapper json,Clock clock) {
+        Objects.requireNonNull(history);Objects.requireNonNull(auth);Objects.requireNonNull(json);Objects.requireNonNull(clock);
+        server.createContext(PATH, exchange -> handle(exchange,history,auth,json,clock));
+    }
+
+    private static void handle(HttpExchange exchange,HistoryQuery<?> history,
             LobbyRequestAuthenticator auth,ObjectMapper json,Clock clock) throws IOException {
         String trace=UUID.randomUUID().toString();
         int status;
@@ -47,7 +50,7 @@ public final class LobbyClubMemberHistoryHttpRoutes {
             }
             long actor=auth.authenticate(exchange.getRequestHeaders().getFirst("Authorization"));
             var request=parse(exchange.getRequestURI().getRawQuery(),clock);
-            var page=repo.read(actor,request.clubId(),request.targetAccountId(),request.startAt(),
+            var page=history.read(actor,request.clubId(),request.targetAccountId(),request.startAt(),
                     request.endAt(),request.beforeRoomId(),request.limit());
             payload=Map.of("code","OK","data",page,"traceId",trace);status=200;
         } catch(HallError error) {
