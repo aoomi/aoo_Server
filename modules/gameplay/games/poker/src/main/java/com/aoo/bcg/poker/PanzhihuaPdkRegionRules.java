@@ -20,7 +20,7 @@ final class PanzhihuaPdkRegionRules implements PdkRegionRules {
     public String defaultDeckMode() { return "PZ_5_TO_ACE"; }
     public int defaultPlayers() { return 2; }
     public int defaultCardsPerPlayer() { return 10; }
-    public PaoDeKuaiConfig defaults() { return ChengduPdkRules.defaults().withCardsPerPlayer(10); }
+    public PaoDeKuaiConfig defaults() { return PdkStandardRules.defaults().withCardsPerPlayer(10); }
 
     public Map<String,Object> authoritativeRules(Map<String,Object> published, int players) {
         if (!Set.of(2,3,4).contains(players)) throw new IllegalArgumentException("panzhihua2006 supports 2/3/4 players");

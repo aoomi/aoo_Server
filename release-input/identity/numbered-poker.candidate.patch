@@ -1,0 +1,439 @@
+diff --git a/modules/gameplay/games/poker/nn/src/main/java/com/aoo/bcg/poker/nn/NnPokerFamilyProviderFactory.java b/modules/gameplay/games/poker/nn/src/main/java/com/aoo/bcg/poker/nn/NnPokerFamilyProviderFactory.java
+--- a/modules/gameplay/games/poker/nn/src/main/java/com/aoo/bcg/poker/nn/NnPokerFamilyProviderFactory.java
++++ b/modules/gameplay/games/poker/nn/src/main/java/com/aoo/bcg/poker/nn/NnPokerFamilyProviderFactory.java
+@@ -10,5 +10,6 @@
+ public final class NnPokerFamilyProviderFactory implements PokerFamilyProviderFactory {
+   @Override public Optional<GameProvider> create(GameDescriptor descriptor) {
+-    if (descriptor.category() != GameCategory.POKER
++    if (descriptor == null || descriptor.gameId() != NnRules.GAME_ID
++        || descriptor.category() != GameCategory.POKER
+         || !NnRules.GAME_CODE.equals(descriptor.code())
+         || !NnRules.FAMILY.equals(descriptor.family())
+diff --git a/modules/gameplay/games/poker/nn/src/main/java/com/aoo/bcg/poker/nn/NnRules.java b/modules/gameplay/games/poker/nn/src/main/java/com/aoo/bcg/poker/nn/NnRules.java
+--- a/modules/gameplay/games/poker/nn/src/main/java/com/aoo/bcg/poker/nn/NnRules.java
++++ b/modules/gameplay/games/poker/nn/src/main/java/com/aoo/bcg/poker/nn/NnRules.java
+@@ -9,4 +9,5 @@
+     int maxPushMultiplier, StandPolicy standPolicy, boolean fastModeEnabled,
+     boolean kanShunDouEnabled, long baseScore, long enterScore, long leaveScore) {
++  public static final int GAME_ID = 2998;
+   public static final String GAME_CODE = "quanguo2998";
+   public static final String FAMILY = "poker:betting";
+diff --git a/modules/gameplay/games/poker/nn/src/test/java/com/aoo/bcg/poker/nn/NnPokerFamilyProviderFactoryTest.java b/modules/gameplay/games/poker/nn/src/test/java/com/aoo/bcg/poker/nn/NnPokerFamilyProviderFactoryTest.java
+--- a/modules/gameplay/games/poker/nn/src/test/java/com/aoo/bcg/poker/nn/NnPokerFamilyProviderFactoryTest.java
++++ b/modules/gameplay/games/poker/nn/src/test/java/com/aoo/bcg/poker/nn/NnPokerFamilyProviderFactoryTest.java
+@@ -10,14 +10,16 @@
+ class NnPokerFamilyProviderFactoryTest {
+   private static GameDescriptor descriptor(String code,String family,GameCategory category){
+-    return new GameDescriptor(5,code,"全国牛牛",category,family,RegionScope.NATIONAL,"","",NnRules.PLAY_VERSION);
++    return new GameDescriptor(NnRules.GAME_ID,code,"全国牛牛",category,family,RegionScope.NATIONAL,"","",NnRules.PLAY_VERSION);
+   }
+   @Test void bindsOnlyStableCodeAndFamily(){
+     var factory=new NnPokerFamilyProviderFactory();
+     assertTrue(factory.create(descriptor("quanguo2998","poker:betting",GameCategory.POKER)).isPresent());
++    assertTrue(factory.create(new GameDescriptor(5, "quanguo2998", "全国牛牛", GameCategory.POKER,
++        "poker:betting", RegionScope.NATIONAL, "", "", NnRules.PLAY_VERSION)).isEmpty());
+     assertTrue(factory.create(descriptor("nn","poker:betting",GameCategory.POKER)).isEmpty());
+     assertTrue(factory.create(descriptor("quanguo2998","quanguo2998",GameCategory.POKER)).isEmpty());
+     assertTrue(factory.create(descriptor("quanguo2998","poker:betting",GameCategory.MAHJONG)).isEmpty());
+     assertTrue(NnRules.PLAY_VERSION.matches("^[a-z][a-z0-9._-]*$"));
+-    assertFalse(factory.create(new GameDescriptor(5,"quanguo2998","全国牛牛",GameCategory.POKER,
++    assertFalse(factory.create(new GameDescriptor(NnRules.GAME_ID,"quanguo2998","全国牛牛",GameCategory.POKER,
+         "poker:betting",RegionScope.NATIONAL,"","","NN-v1.0.0")).isPresent());
+   }
+@@ -48,4 +50,5 @@
+         java.util.Map.of("action","poker.quanguo2998.state_req","payload",java.util.Map.of()));
+     assertTrue(provider.ruleComponents().getFirst().execute(request).accepted());
++    assertEquals(2998, room.gameId());
+     var response=provider.commandHandler().orElseThrow().handle(room,request);
+     assertEquals("poker.quanguo2998.state_resp",response.msgId());
+diff --git a/modules/gameplay/games/poker/nn/src/test/java/com/aoo/bcg/poker/nn/NnSessionTest.java b/modules/gameplay/games/poker/nn/src/test/java/com/aoo/bcg/poker/nn/NnSessionTest.java
+--- a/modules/gameplay/games/poker/nn/src/test/java/com/aoo/bcg/poker/nn/NnSessionTest.java
++++ b/modules/gameplay/games/poker/nn/src/test/java/com/aoo/bcg/poker/nn/NnSessionTest.java
+@@ -81,5 +81,5 @@
+ 
+   @Test @SuppressWarnings("unchecked") void providerExpiryCannotRobBetOrSplitForHumanAndManualChoiceStillWorks() {
+-    var descriptor = new com.aoo.bcg.gamespi.GameDescriptor(5,NnRules.GAME_CODE,"牛牛",
++    var descriptor = new com.aoo.bcg.gamespi.GameDescriptor(NnRules.GAME_ID,NnRules.GAME_CODE,"牛牛",
+         com.aoo.bcg.gamespi.GameCategory.POKER,NnRules.FAMILY,com.aoo.bcg.gamespi.RegionScope.NATIONAL,
+         "","",NnRules.PLAY_VERSION);
+@@ -170,5 +170,5 @@
+   @Test void publishedProviderFullTableStillWaitsAndManualFirstStartCommitsOneVersion() {
+     for(int capacity:List.of(8,10)){
+-      var descriptor=new com.aoo.bcg.gamespi.GameDescriptor(5,NnRules.GAME_CODE,"牛牛",
++      var descriptor=new com.aoo.bcg.gamespi.GameDescriptor(NnRules.GAME_ID,NnRules.GAME_CODE,"牛牛",
+           com.aoo.bcg.gamespi.GameCategory.POKER,NnRules.FAMILY,com.aoo.bcg.gamespi.RegionScope.NATIONAL,
+           "","",NnRules.PLAY_VERSION);
+@@ -185,5 +185,5 @@
+       var waiting=session.authoritativeState();
+       var restored=provider.restoreAuthoritativeSession(waiting).orElseThrow();
+-      var restoredRoom=new com.aoo.bcg.gamespi.GameRoomHandle(room.roomId(),5,NnRules.PLAY_VERSION,restored);
++      var restoredRoom=new com.aoo.bcg.gamespi.GameRoomHandle(room.roomId(),NnRules.GAME_ID,NnRules.PLAY_VERSION,restored);
+       int guestSeat=(int)restored.viewFor(4101).get("viewerSeat");
+       assertThrows(IllegalStateException.class,()->providerCommand(provider,restoredRoom,4101,guestSeat,20,"start",Map.of()));
+diff --git a/modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhCommandHandler.java b/modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhCommandHandler.java
+--- a/modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhCommandHandler.java
++++ b/modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhCommandHandler.java
+@@ -110,5 +110,6 @@
+     }
+     private static void requireAuthorityIdentity(GameRoomHandle room, ZjhTable table, GameCommandRequest request) {
+-        if (request.roomId() != room.roomId() || request.roomId() != table.roomId()) {
++        if (room.gameId() != ZjhGameProvider.GAME_ID
++                || request.roomId() != room.roomId() || request.roomId() != table.roomId()) {
+             throw new SecurityException("ZJH room identity mismatch");
+         }
+diff --git a/modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhGameProvider.java b/modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhGameProvider.java
+--- a/modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhGameProvider.java
++++ b/modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhGameProvider.java
+@@ -20,4 +20,5 @@
+ 
+ public final class ZjhGameProvider implements PokerGameProvider {
++    public static final int GAME_ID = 2997;
+     public static final String GAME_CODE = "quanguo2997";
+     public static final String PLAY_VERSION = "zjh-v1.0.0";
+@@ -25,5 +26,5 @@
+     public static final String PROVIDER_KEY = "zjh-native";
+     private static final GameDescriptor DESCRIPTOR = new GameDescriptor(
+-            9, GAME_CODE, "金花", GameCategory.POKER,
++            GAME_ID, GAME_CODE, "金花", GameCategory.POKER,
+             ComparePokerFamily.CODE, RegionScope.NATIONAL, "", "", PLAY_VERSION);
+     private static final SecureRandom SEEDS = new SecureRandom();
+diff --git a/modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhPersistenceService.java b/modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhPersistenceService.java
+--- a/modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhPersistenceService.java
++++ b/modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhPersistenceService.java
+@@ -12,5 +12,5 @@
+ /** Persists authoritative ZJH events and recovery snapshots as one ordered boundary. */
+ public final class ZjhPersistenceService {
+-    public static final int GAME_ID = 9;
++    public static final int GAME_ID = ZjhGameProvider.GAME_ID;
+     public static final String PLAY_VERSION = ZjhGameProvider.PLAY_VERSION;
+     public static final String COMPONENT_VERSION = "zjh-table-v1";
+diff --git a/modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhPokerFamilyProviderFactory.java b/modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhPokerFamilyProviderFactory.java
+--- a/modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhPokerFamilyProviderFactory.java
++++ b/modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhPokerFamilyProviderFactory.java
+@@ -13,7 +13,9 @@
+     public Optional<GameProvider> create(GameDescriptor descriptor) {
+         if (descriptor == null
++                || descriptor.gameId() != ZjhGameProvider.GAME_ID
+                 || descriptor.category() != GameCategory.POKER
+                 || !ZjhGameProvider.GAME_CODE.equals(descriptor.code())
+-                || !ComparePokerFamily.CODE.equals(descriptor.family())) {
++                || !ComparePokerFamily.CODE.equals(descriptor.family())
++                || !ZjhGameProvider.PLAY_VERSION.equals(descriptor.version())) {
+             return Optional.empty();
+         }
+diff --git a/modules/gameplay/games/poker/zjh/test/business/global/pk/zjh/ZjhGameProviderTest.java b/modules/gameplay/games/poker/zjh/test/business/global/pk/zjh/ZjhGameProviderTest.java
+--- a/modules/gameplay/games/poker/zjh/test/business/global/pk/zjh/ZjhGameProviderTest.java
++++ b/modules/gameplay/games/poker/zjh/test/business/global/pk/zjh/ZjhGameProviderTest.java
+@@ -220,4 +220,12 @@
+         GameDescriptor owned = new ZjhGameProvider().descriptor();
+         assertTrue(factory.create(owned).isPresent());
++        assertEquals(2997, owned.gameId());
++        assertEquals(owned.gameId(), ZjhPersistenceService.GAME_ID);
++        assertTrue(factory.create(new GameDescriptor(9, owned.code(), owned.displayName(),
++                owned.category(), owned.family(), owned.regionScope(), owned.provinceCode(), owned.cityCode(),
++                owned.version())).isEmpty());
++        assertTrue(factory.create(new GameDescriptor(owned.gameId(), owned.code(), owned.displayName(),
++                owned.category(), owned.family(), owned.regionScope(), owned.provinceCode(), owned.cityCode(),
++                "other-v1")).isEmpty());
+         assertTrue(factory.create(descriptor("OTHER", ComparePokerFamily.CODE, GameCategory.POKER)).isEmpty());
+         assertTrue(factory.create(descriptor(ZjhGameProvider.GAME_CODE, "poker:other", GameCategory.POKER)).isEmpty());
+@@ -231,5 +239,5 @@
+ 
+     private static GameDescriptor descriptor(String code, String family, GameCategory category) {
+-        return new GameDescriptor(9, code, "test", category, family,
++        return new GameDescriptor(ZjhGameProvider.GAME_ID, code, "test", category, family,
+                 RegionScope.NATIONAL, "", "", ZjhGameProvider.PLAY_VERSION);
+     }
+diff --git a/modules/gameplay/games/poker/zjh/test/business/global/pk/zjh/ZjhRandomSeatTest.java b/modules/gameplay/games/poker/zjh/test/business/global/pk/zjh/ZjhRandomSeatTest.java
+--- a/modules/gameplay/games/poker/zjh/test/business/global/pk/zjh/ZjhRandomSeatTest.java
++++ b/modules/gameplay/games/poker/zjh/test/business/global/pk/zjh/ZjhRandomSeatTest.java
+@@ -110,5 +110,5 @@
+     private static void execute(ZjhTable table, String action, long playerId,
+             int requestedSeat, Map<String, Object> body) {
+-        GameRoomHandle room = new GameRoomHandle(88, 9, ZjhGameProvider.PLAY_VERSION, table);
++        GameRoomHandle room = new GameRoomHandle(88, ZjhGameProvider.GAME_ID, ZjhGameProvider.PLAY_VERSION, table);
+         new ZjhCommandHandler().handle(room, new GameCommandRequest(action,
+                 "seat-" + playerId, playerId, 88, 0, ZjhGameProvider.PLAY_VERSION,
+diff --git a/modules/gameplay/games/poker/zjh/test/business/global/pk/zjh/ZjhUnifiedProtocolTest.java b/modules/gameplay/games/poker/zjh/test/business/global/pk/zjh/ZjhUnifiedProtocolTest.java
+--- a/modules/gameplay/games/poker/zjh/test/business/global/pk/zjh/ZjhUnifiedProtocolTest.java
++++ b/modules/gameplay/games/poker/zjh/test/business/global/pk/zjh/ZjhUnifiedProtocolTest.java
+@@ -18,5 +18,5 @@
+         ZjhTable table = new ZjhTable(88, 1001,
+                 ZjhRules.from(Map.of("seatLimit", 8, "minimumPlayers", 2)), 77);
+-        GameRoomHandle room = new GameRoomHandle(88, 9, ZjhGameProvider.PLAY_VERSION, table);
++        GameRoomHandle room = new GameRoomHandle(88, ZjhGameProvider.GAME_ID, ZjhGameProvider.PLAY_VERSION, table);
+         ZjhCommandHandler handler = new ZjhCommandHandler();
+         assertEquals("SPECTATOR", handler.handle(room,
+@@ -53,5 +53,5 @@
+     @Test void ownerAuthorityComesFromSnapshotsAndSurvivesReconnect() {
+         ZjhTable table = new ZjhTable(88, 1001, 8, 77);
+-        GameRoomHandle room = new GameRoomHandle(88, 9, ZjhGameProvider.PLAY_VERSION, table);
++        GameRoomHandle room = new GameRoomHandle(88, ZjhGameProvider.GAME_ID, ZjhGameProvider.PLAY_VERSION, table);
+         ZjhCommandHandler handler = new ZjhCommandHandler();
+         Map<String, Object> ownerJoin = handler.handle(room,
+@@ -82,5 +82,5 @@
+         ZjhTable table = new ZjhTable(88, 1001,
+                 ZjhRules.from(Map.of("seatLimit", 8, "mustBlindRounds", 0)), 7);
+-        GameRoomHandle room = new GameRoomHandle(88, 9, ZjhGameProvider.PLAY_VERSION, table);
++        GameRoomHandle room = new GameRoomHandle(88, ZjhGameProvider.GAME_ID, ZjhGameProvider.PLAY_VERSION, table);
+         ZjhCommandHandler handler = new ZjhCommandHandler();
+         handler.handle(room, request(ZjhCommandHandler.JOIN, "j1", 1, "1001", 0, Map.of()));
+@@ -129,5 +129,5 @@
+         ZjhTable table = new ZjhTable(88, 1001, 8, 77);
+         ZjhCommandHandler handler = new ZjhCommandHandler();
+-        GameRoomHandle room = new GameRoomHandle(88, 9, ZjhGameProvider.PLAY_VERSION, table);
++        GameRoomHandle room = new GameRoomHandle(88, ZjhGameProvider.GAME_ID, ZjhGameProvider.PLAY_VERSION, table);
+         assertThrows(SecurityException.class, () -> handler.handle(room,
+                 new GameCommandRequest(ZjhCommandHandler.JOIN, "wrong-room", 1, 89, 0,
+@@ -141,5 +141,5 @@
+     @Test void dispatchBridgeUnwrapsSharedProtocolClientAuthorityEnvelope() {
+         ZjhTable table = new ZjhTable(88, 1001, 8, 77);
+-        GameRoomHandle room = new GameRoomHandle(88, 9, ZjhGameProvider.PLAY_VERSION, table);
++        GameRoomHandle room = new GameRoomHandle(88, ZjhGameProvider.GAME_ID, ZjhGameProvider.PLAY_VERSION, table);
+         Map<String, Object> clientBody = Map.of("roomId", 88, "roundNo", 0,
+                 "playVersion", ZjhGameProvider.PLAY_VERSION, "expectedStateVersion", 0,
+diff --git a/modules/infrastructure/Bootstrap/src/main/resources/game-catalog-528.tsv b/modules/infrastructure/Bootstrap/src/main/resources/game-catalog-528.tsv
+--- a/modules/infrastructure/Bootstrap/src/main/resources/game-catalog-528.tsv
++++ b/modules/infrastructure/Bootstrap/src/main/resources/game-catalog-528.tsv
+@@ -4,9 +4,9 @@
+ 3	lymj	LYMJ	MAHJONG	mahjong:standard	PROVINCE	fujian		1.0.0	1	LYMJ
+ 4	xmmj	XMMJ	MAHJONG	mahjong:standard	PROVINCE	fujian		1.0.0	0	XMMJ
+-5	quanguo2998	全国牛牛	POKER	poker:betting	NATIONAL			nn-v1.0.0	1	quanguo2998
++2998	quanguo2998	全国牛牛	POKER	poker:betting	NATIONAL			nn-v1.0.0	1	quanguo2998
+ 6	fzmj	FZMJ	MAHJONG	mahjong:standard	PROVINCE	fujian		1.0.0	1	FZMJ
+ 7	qzmj	QZMJ	MAHJONG	mahjong:standard	PROVINCE	fujian		1.0.0	1	QZMJ
+ 2001	chengdu2001	成都跑得快	POKER	poker:pao-de-kuai	CITY	sichuan	chengdu	chengdu2001-v1.0.0	1	chengdu2001
+-9	quanguo2997	全国金花	POKER	poker:compare-hand	NATIONAL			zjh-v1.0.0	1	quanguo2997
++2997	quanguo2997	全国金花	POKER	poker:compare-hand	NATIONAL			zjh-v1.0.0	1	quanguo2997
+ 11	ptmj	PTMJ	MAHJONG	mahjong:xue-zhan	PROVINCE	fujian		1.0.0	0	PTMJ
+ 12	ndmj	NDMJ	MAHJONG	mahjong:standard	PROVINCE	fujian		1.0.0	1	NDMJ
+diff --git a/modules/infrastructure/Bootstrap/src/main/resources/game-catalog-current-32.tsv b/modules/infrastructure/Bootstrap/src/main/resources/game-catalog-current-32.tsv
+--- a/modules/infrastructure/Bootstrap/src/main/resources/game-catalog-current-32.tsv
++++ b/modules/infrastructure/Bootstrap/src/main/resources/game-catalog-current-32.tsv
+@@ -1,6 +1,6 @@
+ gameId	code	displayName	category	family	regionScope	provinceCode	cityCode	version	enabled	sourceModule
+-5	quanguo2998	全国牛牛	POKER	poker:betting	NATIONAL			nn-v1.0.0	1	quanguo2998
++2998	quanguo2998	全国牛牛	POKER	poker:betting	NATIONAL			nn-v1.0.0	1	quanguo2998
+ 2001	chengdu2001	成都跑得快	POKER	poker:pao-de-kuai	CITY	sichuan	chengdu	chengdu2001-v1.0.0	1	chengdu2001
+-9	quanguo2997	全国金花	POKER	poker:compare-hand	NATIONAL			zjh-v1.0.0	1	quanguo2997
++2997	quanguo2997	全国金花	POKER	poker:compare-hand	NATIONAL			zjh-v1.0.0	1	quanguo2997
+ 1001	chengdu1001	成都麻将	MAHJONG	mahjong:xue-zhan	CITY	SC	CD	chengdu1001-v1.0.0	1	Mahjong
+ 2002	neijiang2002	内江跑得快	POKER	poker:pao-de-kuai	CITY	sichuan	neijiang	neijiang2002-v1.0.0	1	neijiang2002
+diff --git a/modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/BootstrapAPPTest.java b/modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/BootstrapAPPTest.java
+--- a/modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/BootstrapAPPTest.java
++++ b/modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/BootstrapAPPTest.java
+@@ -56,6 +56,6 @@
+         assertCanonicalIdentity(games, 2999, "chengdu2999", GameCategory.POKER, "poker:cx");
+         assertFalse(games.containsKey(630), "historical gameId=630 must not enter the current production registry");
+-        assertCanonicalIdentity(games, 5, "quanguo2998", GameCategory.POKER, "poker:betting");
+-        assertCanonicalIdentity(games, 9, "quanguo2997", GameCategory.POKER, "poker:compare-hand");
++        assertCanonicalIdentity(games, 2998, "quanguo2998", GameCategory.POKER, "poker:betting");
++        assertCanonicalIdentity(games, 2997, "quanguo2997", GameCategory.POKER, "poker:compare-hand");
+         games.values().stream()
+                 .filter(game -> GameIdentityPolicy.isCurrentPublished(game.gameId(), game.version()))
+diff --git a/modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/GameProviderServiceLoaderTest.java b/modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/GameProviderServiceLoaderTest.java
+--- a/modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/GameProviderServiceLoaderTest.java
++++ b/modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/GameProviderServiceLoaderTest.java
+@@ -86,7 +86,7 @@
+         assertUniqueFactory(factories, new GameDescriptor(2999, "chengdu2999", "扯旋", GameCategory.POKER,
+                 "poker:cx", RegionScope.CITY, "sichuan", "chengdu", "cx-v1.0.0"));
+-        assertUniqueFactory(factories, new GameDescriptor(5, "quanguo2998", "牛牛", GameCategory.POKER,
++        assertUniqueFactory(factories, new GameDescriptor(2998, "quanguo2998", "牛牛", GameCategory.POKER,
+                 "poker:betting", RegionScope.NATIONAL, "", "", "nn-v1.0.0"));
+-        assertUniqueFactory(factories, new GameDescriptor(9, "quanguo2997", "金花", GameCategory.POKER,
++        assertUniqueFactory(factories, new GameDescriptor(2997, "quanguo2997", "金花", GameCategory.POKER,
+                 "poker:compare-hand", RegionScope.NATIONAL, "", "", "zjh-v1.0.0"));
+     }
+diff --git a/modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/NativePokerSharedReadinessTest.java b/modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/NativePokerSharedReadinessTest.java
+--- a/modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/NativePokerSharedReadinessTest.java
++++ b/modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/NativePokerSharedReadinessTest.java
+@@ -24,5 +24,5 @@
+     }
+     private static GameProvider nn() {
+-        return new NnPokerFamilyProviderFactory().create(descriptor(5,"quanguo2998","poker:betting","nn-v1.0.0")).orElseThrow();
++        return new NnPokerFamilyProviderFactory().create(descriptor(2998,"quanguo2998","poker:betting","nn-v1.0.0")).orElseThrow();
+     }
+     private static GameProvider cx() {
+diff --git a/modules/infrastructure/GameSPI/src/main/resources/current-game-identities.tsv b/modules/infrastructure/GameSPI/src/main/resources/current-game-identities.tsv
+--- a/modules/infrastructure/GameSPI/src/main/resources/current-game-identities.tsv
++++ b/modules/infrastructure/GameSPI/src/main/resources/current-game-identities.tsv
+@@ -1,5 +1,5 @@
+ gameId	gameCode	playVersion	family
+-5	quanguo2998	nn-v1.0.0	poker:betting
+-9	quanguo2997	zjh-v1.0.0	poker:compare-hand
++2998	quanguo2998	nn-v1.0.0	poker:betting
++2997	quanguo2997	zjh-v1.0.0	poker:compare-hand
+ 2999	chengdu2999	cx-v1.0.0	poker:cx
+ 1001	chengdu1001	chengdu1001-v1.0.0	mahjong:xue-zhan
+diff --git a/release-input/identity/room-rule-play-identities.json b/release-input/identity/room-rule-play-identities.json
+--- a/release-input/identity/room-rule-play-identities.json
++++ b/release-input/identity/room-rule-play-identities.json
+@@ -325,5 +325,5 @@
+         "全国牛牛"
+       ],
+-      "gameId": 5,
++      "gameId": 2998,
+       "gameCode": "quanguo2998",
+       "playVersion": "nn-v1.0.0",
+@@ -464,5 +464,5 @@
+         "全国金花"
+       ],
+-      "gameId": 9,
++      "gameId": 2997,
+       "gameCode": "quanguo2997",
+       "playVersion": "zjh-v1.0.0",
+diff --git a/modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/PokerNumberedIdentityReadinessTest.java b/modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/PokerNumberedIdentityReadinessTest.java
+new file mode 100644
+--- /dev/null
++++ b/modules/infrastructure/Bootstrap/src/test/java/com/aoo/bcg/bootstrap/PokerNumberedIdentityReadinessTest.java
+@@ -0,0 +1,150 @@
++package com.aoo.bcg.bootstrap;
++
++import com.aoo.bcg.common.idempotency.InMemoryIdempotencyStore;
++import com.aoo.bcg.gamespi.*;
++import com.aoo.bcg.gateway.*;
++import com.aoo.bcg.hall.http.HallError;
++import com.aoo.bcg.lobby.JdbcLobbyRepository;
++import com.aoo.bcg.lobby.LobbyMembershipAuthorityPort;
++import com.fasterxml.jackson.databind.ObjectMapper;
++import org.junit.jupiter.api.Test;
++
++import javax.sql.DataSource;
++import java.io.BufferedReader;
++import java.io.InputStreamReader;
++import java.lang.reflect.Proxy;
++import java.nio.charset.StandardCharsets;
++import java.time.Clock;
++import java.time.Duration;
++import java.time.Instant;
++import java.time.ZoneOffset;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Map;
++
++import static org.junit.jupiter.api.Assertions.*;
++
++final class PokerNumberedIdentityReadinessTest {
++    private static final String HASH = "a".repeat(64);
++    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-12T00:00:00Z"), ZoneOffset.UTC);
++    private static final Duration RETENTION = Duration.ofMinutes(10);
++    private record Poker(int gameId, int obsoleteId, String gameCode, String version,
++                         String dispatch, String providerKey) {}
++    private static final Poker NN = new Poker(2998, 5, "quanguo2998", "nn-v1.0.0",
++            "poker.quanguo2998.dispatch", "nn-native");
++    private static final Poker ZJH = new Poker(2997, 9, "quanguo2997", "zjh-v1.0.0",
++            "common.room.dispatch", "zjh-native");
++
++    @Test void productionAssemblyUsesOneNumberedProviderPerGameAndRejectsObsoleteIds() throws Exception {
++        RuntimeMetadataProjection metadata = fixture(false);
++        var registry = ProviderCatalogAssembler.production(RuntimeMetadataProjectionSource.of(metadata));
++        assertSame(metadata, registry.requireRuntimeMetadataProjection());
++        assertEquals(32, registry.descriptors().size());
++        for (var game : List.of(NN, ZJH)) {
++            assertEquals(game.gameId(), GameIdentityPolicy.currentByCode(game.gameCode()).orElseThrow().gameId());
++            assertTrue(GameIdentityPolicy.isCurrentPublished(game.gameId(), game.version()));
++            assertFalse(GameIdentityPolicy.isCurrentPublished(game.obsoleteId(), game.version()));
++            assertTrue(GameIdentityPolicy.currentById(game.obsoleteId()).isEmpty());
++            assertThrows(IllegalArgumentException.class, () -> registry.require(game.obsoleteId(), game.version()));
++            var provider = registry.require(game.gameId(), game.version());
++            assertSame(provider, registry.require(game.gameCode()));
++            assertEquals(game.providerKey(), provider.defaultConfiguration().get("regionalProvider"));
++            assertEquals(game.gameId(), provider.roomFactory()
++                    .create(new RoomCreationContext(8001, 701, Map.of())).gameId());
++        }
++        assertEquals("chengdu2999", registry.require(2999, "cx-v1.0.0").descriptor().code());
++        assertEquals("chengdu1001", registry.require(1001, "chengdu1001-v1.0.0").descriptor().code());
++    }
++
++    @Test void preRenumberingProjectionCannotAssembleNumberedProviders() throws Exception {
++        RuntimeMetadataProjection stale = fixture(true);
++        assertThrows(IllegalStateException.class,
++                () -> ProviderCatalogAssembler.production(RuntimeMetadataProjectionSource.of(stale)));
++    }
++
++    @Test void unsignedFixtureCannotAuthorizeHallCatalog() throws Exception {
++        DataSource forbidden = (DataSource) Proxy.newProxyInstance(getClass().getClassLoader(),
++                new Class<?>[]{DataSource.class}, (proxy, method, args) -> fail("must fail before DB"));
++        var memberships = (LobbyMembershipAuthorityPort) Proxy.newProxyInstance(getClass().getClassLoader(),
++                new Class<?>[]{LobbyMembershipAuthorityPort.class}, (proxy, method, args) -> fail("must fail before authority"));
++        var repository = new JdbcLobbyRepository(forbidden, new ObjectMapper(), CLOCK, memberships, fixture(false));
++        var rejection = assertThrows(HallError.class, () -> repository.catalog("ALL", "3.8.8"));
++        assertEquals("HALL_RUNTIME_METADATA_PROJECTION_REQUIRED", rejection.code());
++    }
++
++    @Test void originalClientWireDispatchesToBothNumberedNativeAuthorities() throws Exception {
++        var metadata = fixture(false);
++        var registry = ProviderCatalogAssembler.production(RuntimeMetadataProjectionSource.of(metadata));
++        for (var game : List.of(NN, ZJH)) {
++            long id = 80_000L + game.gameId();
++            var provider = registry.require(game.gameId(), game.version());
++            var instance = "test-" + game.gameId();
++            var initial = provider.roomFactory().create(new RoomCreationContext(id, 701, Map.of()));
++            var authority = initial.requireAuthoritativeSession();
++            GameWebSocketRouter router = new GameWebSocketRouter(registry, roomId -> {
++                assertEquals(id, roomId);
++                return new GameRoomHandle(id, game.gameId(), game.version(), authority,
++                        new RoomRuntimeIdentity(instance, 1, 7, authority.stateVersion()));
++            }, new WebSocketRequestGuard(CLOCK, Duration.ofSeconds(30)), new InMemoryIdempotencyStore<>(CLOCK), RETENTION);
++            assertSame(metadata, router.requireRuntimeMetadataProjection());
++            // Simulates the persistent command port, not a database. Use the real native provider
++            // so the outer V2 route, rule chain and authoritative response all have to match.
++            router.configureExecuteAuthority((session, frame, room) -> {
++                assertEquals(game.gameId(), room.gameId());
++                GameCommandRequest command = new GameCommandRequest(frame.msgId(), frame.requestId(), frame.seq(),
++                        id, frame.roundNo(), frame.playVersion(), session.userId(), session.seatId(), frame.body());
++                var result = provider.commandHandler().orElseThrow().handle(room, command);
++                return new RoomOrchestrator.ExecuteResult(new RoomOrchestrator.RoomIdentity(id, instance,
++                        game.gameId(), game.gameCode(), game.version(), 1, 7, authority.stateVersion()), result);
++            });
++            var fresh = new ConnectionSession("701", String.valueOf(id), 0, game.version(), 0);
++            var state = router.route(fresh, frame(game, id, "state", 1, authority.stateVersion()));
++            assertEquals(game.gameCode(), state.result().body().asMap().get("gameCode"));
++            assertFalse(state.broadcast());
++            long before = authority.stateVersion();
++            var seat = router.route(state.session(), frame(game, id, "sit", 2, before));
++            assertTrue(seat.broadcast());
++            assertEquals(before + 1, authority.stateVersion());
++            assertEquals(game.gameCode(), seat.result().body().asMap().get("gameCode"));
++            var restored = provider.restoreAuthoritativeSession(authority.authoritativeState()).orElseThrow();
++            assertEquals(authority.stateVersion(), restored.stateVersion());
++            assertEquals(authority.viewFor(701).get("gameCode"), restored.viewFor(701).get("gameCode"));
++            var obsoleteRoomRouter = new GameWebSocketRouter(registry,
++                    roomId -> new GameRoomHandle(id, game.obsoleteId(), game.version(), authority),
++                    new WebSocketRequestGuard(CLOCK, Duration.ofSeconds(30)), new InMemoryIdempotencyStore<>(CLOCK), RETENTION);
++            assertThrows(IllegalArgumentException.class, () -> obsoleteRoomRouter.route(
++                    fresh, frame(game, id, "state", 1, 0)));
++        }
++    }
++
++    private static WebSocketFrame frame(Poker game, long room, String operation, long seq, long version) {
++        String command = "poker." + game.gameCode() + "." + operation + "_req";
++        return new WebSocketFrame(game.dispatch(), "candidate-" + operation + "-" + room, seq, String.valueOf(room),
++                0, game.version(), CLOCK.millis(), Map.of("action", command, "payload", Map.of(),
++                        "expectedStateVersion", version));
++    }
++
++    private static RuntimeMetadataProjection fixture(boolean obsolete) throws Exception {
++        List<RuntimeMetadataProjection.Row> rows = new ArrayList<>();
++        try (var input = GameIdentityPolicy.class.getResourceAsStream("/current-game-identities.tsv");
++             var reader = new BufferedReader(new InputStreamReader(assertNotNullResource(input), StandardCharsets.UTF_8))) {
++            reader.readLine();
++            for (var line : reader.lines().filter(l -> !l.isBlank()).toList()) {
++                String[] row = line.split("\t");
++                int gameId = Integer.parseInt(row[0]);
++                if (obsolete && gameId == NN.gameId()) gameId = NN.obsoleteId();
++                if (obsolete && gameId == ZJH.gameId()) gameId = ZJH.obsoleteId();
++                // These are test labels and literal IDs only. No candidate is designated signed.
++                rows.add(new RuntimeMetadataProjection.Row(gameId, row[1], row[3], row[2], "GLOBAL",
++                        "fixture-snapshot-v1", "fixture-card-v1", "fixture-event-v1", "2.0", "common-room-v1",
++                        HASH, 100_000L + gameId, 200_000L + gameId));
++            }
++        }
++        return new RuntimeMetadataProjection(HASH, "isolated-poker-tests", rows);
++    }
++
++    private static java.io.InputStream assertNotNullResource(java.io.InputStream input) {
++        assertNotNull(input);
++        return input;
++    }
++}

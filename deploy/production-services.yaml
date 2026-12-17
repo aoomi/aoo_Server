@@ -22,16 +22,4 @@ services:
     ports: [{name: wss, containerPort: 9996}, {name: http, containerPort: 9886}]
     readiness: {type: tcp, port: 9996, initialDelaySeconds: 30, timeoutSeconds: 5}
     resources: {cpuRequest: 500m, cpuLimit: "2", memoryRequest: 512Mi, memoryLimit: 2Gi}
-compatibilityWorkloads:
-  - name: cdxzmj
-    module: Modules/Gameplay/Games/Mahjong/CDXZMJ
-    mode: compatibility
-    currentProduction: false
-    render: false
-    recoveryOnly: true
-    admission: deny-current-production
-    allowedGameIds: [516]
-    allowedPlayVersions: [legacy-equivalent-1]
-    ports: [{name: wss, containerPort: 19996}, {name: http, containerPort: 19886}]
-    readiness: {type: tcp, port: 19996, initialDelaySeconds: 30, timeoutSeconds: 5}
-    resources: {cpuRequest: 500m, cpuLimit: "2", memoryRequest: 512Mi, memoryLimit: 2Gi}
+compatibilityWorkloads: []

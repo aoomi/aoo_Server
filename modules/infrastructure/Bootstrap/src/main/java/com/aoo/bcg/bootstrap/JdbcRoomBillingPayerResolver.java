@@ -13,11 +13,76 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Objects;
 
+import static com.aoo.bcg.billing.RoomChargeOperation.Context;
+import static com.aoo.bcg.billing.RoomChargeOperation.Payer;
+
 /** Resolves only server-owned room subjects; never commits or charges funds. */
 public final class JdbcRoomBillingPayerResolver implements JdbcRoomChargeCoordinator.TrustedPayerVerifier {
     public record Subject(long initiatingActorId,long creatorId,long sourceClubId) {
         public Subject { if(initiatingActorId<=0||creatorId<=0||sourceClubId<0)throw new IllegalArgumentException("invalid server room subject"); }
     }
+    record CreatePayer(long accountId, Context context, Payer mode) {}
+
+    /** The payment selector (including accepted legacy aliases in rule snapshots) is never read. */
+    CreatePayer resolveCreate(Connection connection, Subject subject, String templateCode,
+                             boolean templateEntry) throws SQLException {
+        requireTransaction(connection);
+        Objects.requireNonNull(subject);
+        if (subject.initiatingActorId() != subject.creatorId())
+            throw new SecurityException("room create actor must be the creator");
+        if (subject.sourceClubId() == 0) {
+            if (templateEntry || templateCode != null && !templateCode.isEmpty())
+                throw new SecurityException("hall source cannot specify a club template");
+            return new CreatePayer(subject.creatorId(), Context.HALL, Payer.OWNER);
+        }
+
+        var source = load(connection, subject.sourceClubId());
+        requireMember(source, subject.initiatingActorId());
+        long union = currentUnion(source);
+        Context context = createContext(source, templateCode, templateEntry, union);
+        return context == Context.CLUB
+                ? new CreatePayer(owner(source), Context.CLUB, Payer.CLUB)
+                : new CreatePayer(unionOwner(connection, source, union), Context.UNION, Payer.UNION);
+    }
+
+    // A verified ordinary template remains a club room even after the club
+    // joins an alliance; a verified alliance template never falls back to club.
+    private static Context createContext(JdbcClubService.State source, String code,
+                                         boolean templateEntry, long union) {
+        var templates = source.templates().stream()
+                .filter(t -> t.id().equals(code) || !templateEntry && ("template-"+t.index()).equals(code))
+                .toList();
+        if (!templateEntry && "default".equals(code) && templates.isEmpty())
+            return union == 0 ? Context.CLUB : Context.UNION;
+        if (templates.size() != 1) throw new SecurityException("unambiguous server room template required");
+        var template = templates.getFirst();
+        Object marker = source.settings().get("templateScope."+template.index());
+        if ("CLUB".equals(marker)) return Context.CLUB;
+        if (marker != null) {
+            if (union > 0 && ("UNION:"+union).equals(marker)) return Context.UNION;
+            throw new SecurityException("alliance room template does not match the current relationship");
+        }
+
+        // For pre-marker templates, use the persisted scope cutover from the
+        // same desk registry. An absent alliance boundary provides no proof.
+        Object storedBoundary = source.settings().get("unionTemplateStartIndex");
+        if (storedBoundary == null) {
+            if (union == 0) return Context.CLUB;
+            throw new SecurityException("active alliance template scope is unverified");
+        }
+        if (template.index() <= integer(storedBoundary, true)) return Context.CLUB;
+        if (union > 0) return Context.UNION;
+        throw new SecurityException("alliance room template has no active alliance");
+    }
+
+    private static long currentUnion(JdbcClubService.State source) {
+        long union = optionalSetting(source, "unionId");
+        if (union == 0 && (optionalSetting(source, "unionOwnerClubId") != 0
+                || optionalSetting(source, "unionOwnerId") != 0))
+            throw new SecurityException("club relationship is inconsistent");
+        return union;
+    }
+
     private final ObjectMapper json;
     public JdbcRoomBillingPayerResolver(ObjectMapper json){this.json=Objects.requireNonNull(json);}
     @Override public void verify(Connection c,RoomChargeOperation operation,JdbcRoomChargeCoordinator.Subject subject)throws SQLException{
@@ -32,19 +97,28 @@ public final class JdbcRoomBillingPayerResolver implements JdbcRoomChargeCoordin
         if(resolve(c,operation,subject)!=operation.payerId())throw new SecurityException("trusted payer mismatch");
     }
     public long resolve(Connection c,RoomChargeOperation operation,Subject subject)throws SQLException{
-        Objects.requireNonNull(c);Objects.requireNonNull(operation);Objects.requireNonNull(subject);
-        if(c.isClosed()||c.getAutoCommit()||c.isReadOnly())throw new SQLException("caller write transaction required");
-        if(operation.context()==RoomChargeOperation.Context.HALL){
+        requireTransaction(c);
+        Objects.requireNonNull(operation);Objects.requireNonNull(subject);
+        if(operation.context()==Context.HALL){
             if(subject.sourceClubId()!=0)throw new SecurityException("hall subject has organization");
-            if(operation.payerMode()==RoomChargeOperation.Payer.OWNER&&operation.actorId()!=subject.creatorId())throw new SecurityException("hall owner must be creator");
+            if(operation.payerMode()==Payer.OWNER&&operation.actorId()!=subject.creatorId())throw new SecurityException("hall owner must be creator");
             return operation.actorId();
         }
         if(subject.sourceClubId()<=0)throw new SecurityException("organization required");
         var source=load(c,subject.sourceClubId());
-        if(!source.members().containsKey(subject.initiatingActorId()))throw new SecurityException("active organization member required");
-        long owner=owner(source);
-        if(operation.context()==RoomChargeOperation.Context.CLUB)return owner;
-        long union=setting(source,"unionId"),ownerClubId=setting(source,"unionOwnerClubId"),unionOwner=setting(source,"unionOwnerId");
+        requireMember(source,subject.initiatingActorId());
+        if(operation.context()==Context.CLUB)return owner(source);
+        return unionOwner(c,source,setting(source,"unionId"));
+    }
+    private static void requireTransaction(Connection c)throws SQLException{
+        Objects.requireNonNull(c);
+        if(c.isClosed()||c.getAutoCommit()||c.isReadOnly())throw new SQLException("caller write transaction required");
+    }
+    private static void requireMember(JdbcClubService.State source,long actor){
+        if(!source.members().containsKey(actor))throw new SecurityException("active organization member required");
+    }
+    private long unionOwner(Connection c,JdbcClubService.State source,long union)throws SQLException{
+        long ownerClubId=setting(source,"unionOwnerClubId"),unionOwner=setting(source,"unionOwnerId");
         var ownerClub=ownerClubId==source.id()?source:load(c,ownerClubId);
         long actualOwner=owner(ownerClub);
         if(setting(ownerClub,"unionId")!=union||setting(ownerClub,"unionOwnerClubId")!=ownerClub.id()
@@ -73,9 +147,15 @@ public final class JdbcRoomBillingPayerResolver implements JdbcRoomChargeCoordin
         return found;
     }
     private static long setting(JdbcClubService.State state,String key){
+        return integer(state.settings().get(key),false);
+    }
+    private static long optionalSetting(JdbcClubService.State state,String key){
         Object value=state.settings().get(key);
-        if(!(value instanceof Number number))throw new SecurityException("explicit numeric union relationship required");
-        try{long result=new BigDecimal(number.toString()).longValueExact();if(result<=0)throw new ArithmeticException();return result;}
-        catch(ArithmeticException|NumberFormatException invalid){throw new SecurityException("invalid union relationship");}
+        return value==null?0:integer(value,true);
+    }
+    private static long integer(Object value,boolean allowZero){
+        if(!(value instanceof Number number))throw new SecurityException("explicit numeric organization relationship required");
+        try{long result=new BigDecimal(number.toString()).longValueExact();if(result<(allowZero?0:1))throw new ArithmeticException();return result;}
+        catch(ArithmeticException|NumberFormatException invalid){throw new SecurityException("invalid organization relationship");}
     }
 }

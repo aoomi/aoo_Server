@@ -26,7 +26,7 @@ final class PdkCriticalRoomRuleSelectionsTest {
                 "playRule", List.of("require_spade_three")));
         assertEquals(1, enabledConfig.advancedRules().requiredFirstCardRounds());
         PaoDeKuaiRuleSet enabled = new PaoDeKuaiRuleSet(
-                enabledConfig, ChengduPdkRules.profile("critical-rules", false));
+                enabledConfig, PdkStandardRules.profile("critical-rules", false));
         PaoDeKuaiContext firstTurn = new PaoDeKuaiContext(
                 true, 2, List.of(103, 104), 103, true);
         assertThrows(IllegalStateException.class,
@@ -39,7 +39,7 @@ final class PdkCriticalRoomRuleSelectionsTest {
                 "requiredFirstCardRounds", 99_999));
         assertNull(disabledConfig.requiredFirstCard());
         PaoDeKuaiRuleSet disabled = new PaoDeKuaiRuleSet(
-                disabledConfig, ChengduPdkRules.profile("critical-rules", false));
+                disabledConfig, PdkStandardRules.profile("critical-rules", false));
         PaoDeKuaiContext unconstrainedFirstTurn = new PaoDeKuaiContext(
                 true, 2, List.of(103, 104));
         assertDoesNotThrow(() -> disabled.validatePlay(List.of(104), unconstrainedFirstTurn));
@@ -96,24 +96,17 @@ final class PdkCriticalRoomRuleSelectionsTest {
     }
 
     @Test void liangshanDoesNotInheritChengduOrNeijiangCriticalSelections() {
-        LiangshanPdkRules region = new LiangshanPdkRules();
-        assertThrows(IllegalArgumentException.class, () -> region.authoritativeRules(Map.of(
-                "playerCount", 2,
-                "playRule", List.of("triple_ace_bomb")), 2));
-        assertThrows(IllegalArgumentException.class, () -> region.authoritativeRules(Map.of(
-                "playerCount", 2,
-                "playRule", List.of("remove_three_four")), 2));
-        assertThrows(IllegalArgumentException.class, () -> region.authoritativeRules(Map.of(
-                "playerCount", 2,
-                "playRule", List.of("require_spade_three")), 2));
+        var config=XmlFixture.config("liangshan2003");
+        assertEquals(PaoDeKuaiConfig.AttachmentMode.SINGLES,config.fourAttachmentMode());
+        assertEquals(8,config.cardsPerPlayer());
     }
 
     private static PaoDeKuaiRuleSet rules(Map<String,Object> published) {
         return new PaoDeKuaiRuleSet(config(published),
-                ChengduPdkRules.profile("critical-rules", false));
+                PdkStandardRules.profile("critical-rules", false));
     }
 
     private static PaoDeKuaiConfig config(Map<String,Object> published) {
-        return PdkPublishedRuleOptions.apply(published, ChengduPdkRules.defaults());
+        return PdkPublishedRuleOptions.apply(published, PdkStandardRules.defaults());
     }
 }

@@ -32,9 +32,20 @@ import java.net.URI;
 /** Production SPI assembly used by the standalone Gateway process. */
 public final class ProductionGatewayRuntimeProvider implements GatewayRuntimeProvider {
     @Override
-    public Runtime create(DataSource source, ObjectMapper json, Clock clock) {
+    public Runtime create(DataSource source,ObjectMapper json,Clock clock){
+        return create(source,json,clock,null);
+    }
+    @Override public Runtime create(DataSource source, ObjectMapper json, Clock clock,DataSource waitingSwitchPool) {
+        var mode=com.aoo.bcg.common.authority.WaitingSwitchRollout.configured();
+        mode.verifySchema(source);
+        return create(source,json,clock,waitingSwitchPool,mode);
+    }
+    @Override public Runtime create(DataSource source,ObjectMapper json,Clock clock,DataSource waitingSwitchPool,
+                                    com.aoo.bcg.common.authority.WaitingSwitchRollout switchMode) {
+        if(switchMode.servesReceipts()!=(waitingSwitchPool!=null))throw new IllegalStateException("waiting switch guard configuration mismatch");
+        if(switchMode.servesReceipts())com.aoo.bcg.lobby.WaitingSwitchHallGate.verifyRuntimeDependencies();
         if(com.aoo.bcg.lobby.XmlGameConfigurationRepository.enabled())com.aoo.bcg.lobby.XmlRoomConfigurationSnapshot.requireCompleteForActiveRooms(source);
-        GameRegistry games = loadGames(new JdbcParticipantProfileSource(source));
+        GameRegistry games = loadGames(new JdbcParticipantProfileSource(source), source);
         var runtimeMetadataProjection=games.requireRuntimeMetadataProjection();
 
         long nodeId = Long.parseLong(System.getenv().getOrDefault("AOO_GATEWAY_NODE_ID", "1"));
@@ -69,12 +80,9 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
             var room = rooms.require(Long.parseLong(frame.roomId()));
             Map<String,Object> authority = room.requireAuthoritativeSession().authoritativeState();
             Integer seated = authoritativeSeat(authority,identity.userId());
-            Object rawObservers = authority.get("observers");
-            Integer observing = rawObservers instanceof Map<?,?> observers ? observers.entrySet().stream()
-                    .filter(entry -> Long.parseLong(String.valueOf(entry.getValue())) == identity.userId())
-                    .map(entry -> Integer.parseInt(String.valueOf(entry.getKey())))
-                    .findFirst().orElse(null) : null;
-            Integer hallSeat=joinedHallSeat(source,Long.parseLong(frame.roomId()),identity.userId());
+            Integer observing = seated==null?authoritativeObserverSeat(authority,identity.userId()):null;
+            Integer hallSeat=seated==null&&observing==null
+                    ?joinedHallSeat(source,Long.parseLong(frame.roomId()),identity.userId()):null;
             int seatId=seated!=null?seated:observing!=null?observing:hallSeat!=null?hallSeat:
                     throwSecurity("account is not a room member");
             return new GatewayWebSocketFrameHandler.SessionBinding(identity.userId(),
@@ -101,6 +109,8 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
                         "ws://127.0.0.1:8080/api/v2/gateway/ws"),json,commandCommitter,broadcasts,
                 hallLifecycle, idempotencyRetention, roomMetadata, roomIdentityStore,
                 dissolveAuthority);
+        var waitingAuthority = switchMode.servesReceipts() ? authority.waitingSwitchAuthority((op,from,to)->{}) : null;
+        if (waitingAuthority != null) authority.installWaitingExitFence(waitingAuthority);
         broadcasts.configureLifecycleCompletion(authority::completeTerminal);
         broadcasts.configureMembershipCompletion(authority::completeMemberExit);
         broadcasts.configurePresenceSink((roomId,accountId,online) -> {
@@ -117,6 +127,7 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
         runtime.router().configureRoomCommandAuthority(authority::routeTypedRoomCommand);
         runtime.router().configureReadyAuthority(authority::readyGameplayThroughRoomOrchestrator);
         runtime.router().configureExecuteAuthority(authority::executeGameplayThroughRoomOrchestrator);
+        authority.advertiseScopedMagicAudience();
         GatewayWebSocketFrameHandler.HandoffOwnerRegistrar handoffOwnerRegistrar = (identity, session) -> {
             final long ownerId;
             try {
@@ -126,6 +137,7 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
                         "ROOM_ORCHESTRATOR_HANDOFF_OWNER_REGISTRATION_ACCOUNT_INVALID", invalidAccount);
             }
             var room = rooms.require(identity.roomId());
+            if(!(room.requireAuthoritativeSession() instanceof com.aoo.bcg.common.room.RoomOwnerBinding binding) || !binding.hasPlayerOwner())return;
             Object rawOwner = room.requireAuthoritativeSession().authoritativeState().get("ownerId");
             if (!(rawOwner instanceof Number owner) || owner.longValue() <= 0) {
                 throw new IllegalStateException("ROOM_ORCHESTRATOR_HANDOFF_OWNER_REQUIRED");
@@ -162,6 +174,9 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
             }
             @Override public void remove(long roomId,long fencingToken) {
                 throw new IllegalStateException("ROOM_AUTHORITY_TYPED_DESTROY_REQUIRED");
+            }
+            @Override public void mountWaitingSwitchInternal(com.sun.net.httpserver.HttpServer server,ObjectMapper mapper,String token){
+                if(switchMode.servesReceipts())new WaitingSwitchInternalHttp(waitingAuthority,mapper,token,switchMode).mount(server);
             }
             @Override public GatewayRuntimeProvider.Readiness readiness() { return authority.readiness(); }
             @Override public void close() { var robots=jointRobotOwner.get();if(robots!=null)robots.close();recovery.shutdownNow();authority.close(); }
@@ -224,6 +239,11 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
                     public com.aoo.bcg.lobby.LobbyRoomCreateSaga.RoomConfirmation confirmCompletion(com.aoo.bcg.lobby.LobbyRoomCreateSaga.Command command,long version){return hallRepository.confirmRoomCompletion(command,version);}
                     public void remove(com.aoo.bcg.lobby.LobbyRoomCreateSaga.Command command){hallRepository.compensateCreate(command.accountId(),command.requestId(),command.roomId());}
                 },hallRepository::normalizeCreateCommand,directAuthority);
+        if(waitingSwitchPool!=null){
+            var seatGate=new com.aoo.bcg.lobby.HallSeatCommandGate(waitingSwitchPool,source,json);
+            hallRepository.installSeatCommandGate(seatGate);
+            roomCreate.installSeatCommandGate(seatGate);
+        }
         var clubCreateAction=CanonicalPricingPolicy.load().requireClubCreate();
         var clubCreatePolicy=new com.aoo.bcg.club.ClubCreatePolicy(clubCreateAction.currency(),
                 clubCreateAction.eligibilityEnabled(),clubCreateAction.minimumRoomCardBalance(),
@@ -231,7 +251,69 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
                 clubCreateAction.policyVersion(),clubCreateAction.contentHash());
         return new Runtime(runtime.router(), sessions, broadcasts,
                 new JdbcHallWebSocketDispatcher(source,json,clock,hallRepository,roomCreate,clubCreatePolicy),
-                handoffOwnerRegistrar, managedAuthority);
+                handoffOwnerRegistrar,managedAuthority,chengduRematch(source,clock,json),
+                roomPortraits(source,json,clock,rooms,commandCommitter),
+                (viewer,binding,target,expected)->commandCommitter.carryPort().read(viewer.roomId(),()->
+                    CommonRoomMaskedPlayerId.read(source,()->rooms.require(viewer.roomId()),
+                        System.getenv().getOrDefault("AOO_GATEWAY_NODE_ID","gateway-1"),viewer,binding,target,expected)));
+    }
+
+    private static com.aoo.bcg.gateway.RoomPortraitLease roomPortraits(
+            DataSource source,ObjectMapper json,Clock clock,RuntimeGameRoomRegistry rooms,
+            JdbcGatewayGameCommandCommitter committer) {
+        if (!Boolean.parseBoolean(System.getenv("AOO_ROOM_PORTRAITS_ENABLED"))) return null;
+        var locks=new RoomConfigurationLeaseStore(source,json);
+        var media=new RoomPortraitMediaClient(URI.create(environment("GATEWAY_MEDIA_URL")),environment("AOO_MEDIA_ROOM_TOKEN","MEDIA_ROOM_TOKEN"),json);
+        String node=System.getenv().getOrDefault("AOO_GATEWAY_NODE_ID","gateway-1");
+        return new com.aoo.bcg.gateway.RoomPortraitLease(clock,new CommonRoomPortraitAuthority((identity,connection)->{
+            long roomId=Long.parseLong(connection.roomId());
+            return committer.carryPort().read(roomId,()->{
+                try {
+                    var room=rooms.require(roomId);
+                    if(!CommonRoomPortraitAuthority.currentTicketAccess(source,identity,connection,room,node))return java.util.Optional.empty();
+                    var game=room.requireAuthoritativeSession();
+                    if(!(game instanceof com.aoo.bcg.gamespi.CommonRoomPublicViewProvider provider))return java.util.Optional.empty();
+                    var view=provider.commonRoomPublicView(identity.userId());
+                    if(view.localSeatId()==connection.seatId())
+                        return java.util.Optional.of(new CommonRoomPortraitAuthority.Current(room,RoomPortraitRead.Role.SEATED));
+                    if(view.localSeatId()!=-1)return java.util.Optional.empty();
+                    // Default providers cannot invent observers. Native implementations must
+                    // independently expose an admitted observer and this exact immutable lock must allow it.
+                    var roster=game.roomSocialRoster(Map.of());
+                    if(!roster.observers().contains(identity.userId()))return java.util.Optional.empty();
+                    var lock=locks.require(roomId).snapshot();
+                    if(lock.gameId()!=room.gameId()||!lock.playVersion().equals(room.playVersion())
+                            ||!CommonRoomPortraitAuthority.allowsObservation(lock.immutableRules().asMap()))
+                        return java.util.Optional.empty();
+                    return java.util.Optional.of(new CommonRoomPortraitAuthority.Current(room,RoomPortraitRead.Role.OBSERVER));
+                } catch(IllegalArgumentException|IllegalStateException|SecurityException denied) {return java.util.Optional.empty();}
+            });
+        },media::read));
+    }
+
+    private static GatewayWebSocketFrameHandler.RoomContinuation chengduRematch(
+            DataSource db,Clock clock,ObjectMapper json){
+        if(!com.aoo.bcg.lobby.ChengduRematchRuntime.enabledByOperator())
+            return GatewayWebSocketFrameHandler.RoomContinuation.disabled();
+        var sockets=new com.aoo.bcg.lobby.ChengduRematchSocketAuthority(db,clock,json);
+        return new GatewayWebSocketFrameHandler.RoomContinuation(){
+            private com.aoo.bcg.lobby.ChengduRematchSocketAuthority.Binding binding(
+                    com.aoo.bcg.gateway.ConnectionIdentity identity,com.aoo.bcg.gateway.ConnectionSession session){
+                return new com.aoo.bcg.lobby.ChengduRematchSocketAuthority.Binding(identity.roomId(),identity.userId(),
+                        identity.sessionId(),session.seatId(),session.playVersion(),session.connectionId(),session.generation());
+            }
+            public boolean summary(com.aoo.bcg.gateway.ConnectionIdentity identity,com.aoo.bcg.gateway.ConnectionSession session){
+                return sockets.renewSummary(binding(identity,session));
+            }
+            public void summaryClosed(com.aoo.bcg.gateway.ConnectionIdentity identity,com.aoo.bcg.gateway.ConnectionSession session){
+                sockets.closeSummary(binding(identity,session));
+            }
+            public boolean permitsFirstReady(com.aoo.bcg.gateway.ConnectionIdentity identity,
+                    com.aoo.bcg.gateway.ConnectionSession session,String key){
+                try{return sockets.permitsReady(binding(identity,session),key);}
+                catch(IllegalArgumentException badScope){return false;}
+            }
+        };
     }
 
     private static Map<String,Object> destroyThroughOrchestrator(
@@ -353,7 +435,7 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
     }
     static boolean requiresCommonRoomPublicView(String gameCode,String family) {
         String code=gameCode==null?"":gameCode.trim();
-        if(java.util.Set.of("chengdu2999","quanguo2998","quanguo2997","chengdu1001").contains(code))return true;
+        if(java.util.Set.of("chengdu2999","quanguo2998","quanguo2997").contains(code))return true;
         // CommonRoom is a family contract. Any catalog-routed Mahjong or PDK
         // profile must publish the same public seat projection; individual
         // profile codes must never decide whether Head/chat/voice are mounted.
@@ -361,6 +443,13 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
     }
     private static GameRegistry loadGames(com.aoo.bcg.gamespi.ParticipantProfileSource profileSource) {
         return ProviderCatalogAssembler.production(profileSource);
+    }
+    private static GameRegistry loadGames(com.aoo.bcg.gamespi.ParticipantProfileSource profileSource,
+            DataSource source) {
+        var projection = CanonicalRuntimeMetadataManifestReader.bundled().projection();
+        var proof = Chengdu1000RetirementPreflight.requireIfNumbered(source, projection);
+        return ProviderCatalogAssembler.production(profileSource,
+                com.aoo.bcg.gamespi.RuntimeMetadataProjectionSource.of(projection), proof);
     }
     /**
      * Framework snapshots historically expose {@code players: seat -> playerId}; newer
@@ -382,6 +471,22 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
                 .map(entry -> Integer.parseInt(String.valueOf(entry.getKey())))
                 .findFirst().orElse(null);
         return null;
+    }
+    /** Only a numeric seat-to-account record qualifies as an engine's assigned observer position. */
+    static Integer authoritativeObserverSeat(Map<String,Object> authority,long playerId) {
+        if (!(authority.get("observers") instanceof Map<?,?> observers)) return null;
+        Integer found=null;
+        for (var entry:observers.entrySet()) {
+            // NN's observer account -> nickname map has no physical observer seat.
+            if (!(entry.getValue() instanceof Number) || playerIdValue(entry.getValue()) != playerId) continue;
+            int seat;
+            try { seat=Integer.parseInt(String.valueOf(entry.getKey())); }
+            catch (NumberFormatException invalid) { continue; }
+            if (seat<0||seat>9) continue;
+            if (found!=null&&found!=seat) throw new SecurityException("ambiguous room observer position");
+            found=seat;
+        }
+        return found;
     }
     private static long playerIdValue(Object value) {
         Object raw=value instanceof Map<?,?> seat?seat.get("playerId"):value;

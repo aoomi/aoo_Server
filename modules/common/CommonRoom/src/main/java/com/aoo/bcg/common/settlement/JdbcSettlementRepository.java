@@ -34,29 +34,9 @@ public final class JdbcSettlementRepository implements SettlementRepository {
         try (var connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try {
-                SettlementResult existing = find(connection, businessId);
-                if (existing != null) {
-                    requireSame(existing, result);
-                    connection.rollback();
-                    return existing;
-                }
-                long settlementId = com.aoo.bcg.common.math.ExactDomainMath.requirePositiveId(
-                        ids.getAsLong(), "settlement id");
-                Timestamp createdAt = Timestamp.from(clock.instant());
-                try (var statement = connection.prepareStatement(
-                        "INSERT INTO aoo_settlement(settlement_id,business_id,room_id,round_no,settlement_version,result_payload,created_at) VALUES(?,?,?,?,?,?,?)")) {
-                    statement.setLong(1, settlementId);
-                    statement.setString(2, businessId);
-                    statement.setLong(3, result.roomId());
-                    statement.setInt(4, result.roundNo());
-                    statement.setString(5, result.playVersion());
-                    statement.setString(6, mapper.writeValueAsString(result));
-                    statement.setTimestamp(7, createdAt);
-                    statement.executeUpdate();
-                }
-                saveScores(connection, settlementId, businessId, result, createdAt);
+                SettlementResult saved=saveWithin(connection,businessId,result);
                 connection.commit();
-                return result;
+                return saved;
             } catch (Exception error) {
                 connection.rollback();
                 throw error;
@@ -67,6 +47,32 @@ public final class JdbcSettlementRepository implements SettlementRepository {
             if (error instanceof IllegalArgumentException argument) throw argument;
             throw new IllegalStateException("cannot persist settlement " + businessId, error);
         }
+    }
+
+    /** Runs inside the authority transaction; caller owns commit and rollback. */
+    SettlementResult saveWithin(java.sql.Connection connection,String businessId,SettlementResult result) throws Exception {
+        validate(businessId,result);
+        SettlementResult existing = find(connection, businessId);
+        if (existing != null) {
+            requireSame(existing, result);
+            return existing;
+        }
+        long settlementId = com.aoo.bcg.common.math.ExactDomainMath.requirePositiveId(
+                ids.getAsLong(), "settlement id");
+        Timestamp createdAt = Timestamp.from(clock.instant());
+        try (var statement = connection.prepareStatement(
+                "INSERT INTO aoo_settlement(settlement_id,business_id,room_id,round_no,settlement_version,result_payload,created_at) VALUES(?,?,?,?,?,?,?)")) {
+            statement.setLong(1, settlementId);
+            statement.setString(2, businessId);
+            statement.setLong(3, result.roomId());
+            statement.setInt(4, result.roundNo());
+            statement.setString(5, result.playVersion());
+            statement.setString(6, mapper.writeValueAsString(result));
+            statement.setTimestamp(7, createdAt);
+            statement.executeUpdate();
+        }
+        saveScores(connection, settlementId, businessId, result, createdAt);
+        return result;
     }
 
     private void saveScores(java.sql.Connection connection, long settlementId, String businessId,

@@ -171,7 +171,6 @@ authoritative_sources.each do |path|
 end
 
 concrete_dirs = {
-  'CDXZMJ' => { path: 'Games/Mahjong/CDXZMJ', handler: 'chengdu1001' },
   'SCJYMJ' => { path: 'Games/Mahjong/SCJYMJ', handler: 'scjymj' },
   'XCPDK' => { path: 'Games/Poker/PDK', handler: 'xcpdk' }
 }

@@ -7,6 +7,29 @@ final class JdbcRoomBillingLifecyclePortTest {
  static final Path ROOT=Path.of("/Users/aoo/Code/Game/BCG/Aoo");
  static JdbcDataSource database(){var d=new JdbcDataSource();d.setURL("jdbc:h2:mem:"+UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1");return d;}
  static JdbcRoomBillingLifecyclePort port(DataSource d){return new JdbcRoomBillingLifecyclePort(d,()->{throw new AssertionError("no fund operation expected");},Clock.systemUTC());}
+ @Test void insufficientAllianceBalanceStopsRealReserveBeforeWritingBinding()throws Exception {
+  var d=database();String hash="a".repeat(64);
+  var cmd=new com.aoo.bcg.lobby.LobbyRoomCreateSaga.Command(17,"alliance-score-0001",42,2003,"liangshan2003-v1.0.0",
+   new com.aoo.bcg.lobby.LobbyRoomCreateSaga.RuleRevision("LS",11,1,hash),"3.8.8",1,Map.of("JoinGamePoint",100),
+   new com.aoo.bcg.lobby.LobbyRoomCreateSaga.Scope("CLUB",77,"union-desk"),Map.of(),"trace",
+   com.aoo.bcg.lobby.LobbyRoomCreateSaga.CreationOrigin.CLUB_TEMPLATE_ENTRY,hash,true);
+  try(var c=d.getConnection();var q=c.createStatement()){
+   q.execute("CREATE TABLE aoo_room_create_saga(request_id VARCHAR,request_hash VARCHAR,account_id BIGINT,room_id BIGINT)");
+   q.execute("INSERT INTO aoo_room_create_saga VALUES('alliance-score-0001','"+hash+"',17,42)");
+   q.execute("CREATE TABLE aoo_room_billing_source_binding(source_namespace VARCHAR,source_request_id VARCHAR,source_request_hash VARCHAR,authenticated_actor_id BIGINT,operation_key VARCHAR,initiating_actor_id BIGINT,creator_id BIGINT,source_club_id BIGINT,subject_command_hash VARCHAR,release_id BIGINT,index_generation BIGINT,runtime_source_hash VARCHAR,classification_region_code VARCHAR,binding_hash VARCHAR,created_at TIMESTAMP)");
+   q.execute("CREATE TABLE aoo_game_catalog(game_id BIGINT PRIMARY KEY,game_code VARCHAR(64))");
+   q.execute("INSERT INTO aoo_game_catalog VALUES(2003,'liangshan2003')");
+   q.execute("CREATE TABLE aoo_club_member(club_id BIGINT,player_id BIGINT,member_role VARCHAR,member_status VARCHAR)");
+   q.execute("INSERT INTO aoo_club_member VALUES(77,17,'MEMBER','ACTIVE')");
+   q.execute("CREATE TABLE aoo_club_state(club_id BIGINT PRIMARY KEY,state_json CLOB)");
+   q.execute("INSERT INTO aoo_club_state VALUES(77,'{\"id\":77,\"status\":\"ACTIVE\",\"settings\":{\"unionId\":6,\"templateScope.1\":\"UNION:6\"},\"members\":{\"17\":\"MEMBER\"},\"templates\":[{\"id\":\"union-desk\",\"index\":1}]}')");
+  }
+  var error=assertThrows(com.aoo.bcg.hall.http.HallError.class,()->port(d).reserve(cmd));
+  assertEquals("HALL_ALLIANCE_ENTRY_SCORE_INSUFFICIENT",error.code());
+  try(var c=d.getConnection();var q=c.createStatement();var rows=q.executeQuery("SELECT COUNT(*) FROM aoo_room_billing_source_binding")){
+   assertTrue(rows.next());assertEquals(0,rows.getInt(1));
+  }
+ }
  static BoundIntent seed(DataSource d,long room,long actor,long game,String play,String region,RoomRuntimeIdentity id)throws Exception {
   try(var c=d.getConnection();var q=c.createStatement()){
    q.execute("CREATE TABLE IF NOT EXISTS aoo_room_create_saga(request_id VARCHAR(128) PRIMARY KEY,request_hash CHAR(64),account_id BIGINT,room_id BIGINT)");

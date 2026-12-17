@@ -32,6 +32,25 @@ final class JdbcRoomBillingPayerResolverTest {
         return new RoomChargeOperation(100,"attempt","unit",actor,payer,2001,"fixture-v1","fixture",carry?RoomChargeOperation.Kind.CARRY:RoomChargeOperation.Kind.FIXED,context,mode,carry?"CARRY_MINOR_PER_TIER":"ROUND_COUNT",8,2,carry?100:0);
     }
     private JdbcRoomBillingPayerResolver.Subject subject(long club){return new JdbcRoomBillingPayerResolver.Subject(10,40,club);}
+    @Test void createUsesConfirmedCreatorClubOwnerOrUnionOwnerOnly() throws Exception {
+        state(100,"ACTIVE",Map.of(10L,"MEMBER",20L,"OWNER"),Map.of());
+        var union=Map.<String,Object>of("unionId",500,"unionOwnerClubId",200,"unionOwnerId",30);
+        state(101,"ACTIVE",Map.of(10L,"MEMBER",20L,"OWNER"),union);
+        state(200,"ACTIVE",Map.of(30L,"OWNER"),union);
+        state(102,"ACTIVE",Map.of(10L,"MEMBER"),Map.of());
+        try(var c=tx()){
+            for(long club:new long[]{0,100,101}){
+                var result=resolver.resolveCreate(c,new JdbcRoomBillingPayerResolver.Subject(10,10,club),
+                        club==0?null:"default",false);
+                assertEquals(club==0?10:club==100?20:30,result.accountId());
+                assertEquals(club==0?"OWNER":club==100?"CLUB":"UNION",result.mode().name());
+            }
+            assertThrows(SecurityException.class,()->resolver.resolveCreate(c,
+                    new JdbcRoomBillingPayerResolver.Subject(10,10,102),"default",false));
+            assertThrows(SecurityException.class,()->resolver.resolveCreate(c,
+                    new JdbcRoomBillingPayerResolver.Subject(10,10,101),"unknown",true));
+        }
+    }
     @Test void hallCreatorAndAaAreChargingSubjects()throws Exception{
         try(var c=tx()){
             resolver.verify(c,operation(RoomChargeOperation.Context.HALL,40,40,false),subject(0));
@@ -118,7 +137,7 @@ final class JdbcRoomBillingPayerResolverTest {
         try(var c=DriverManager.getConnection(url)){
             c.createStatement().execute("CREATE TABLE aoo_room_billing_reservation(request_id VARCHAR(128) PRIMARY KEY,command_hash VARCHAR(64),account_id BIGINT,room_id BIGINT,currency_code VARCHAR(32),amount BIGINT,refunded_minor BIGINT,state VARCHAR(32),policy_publication_id BIGINT,policy_snapshot VARCHAR(1024),confirmation_id VARCHAR(128),confirmation_hash VARCHAR(64))");
             try(var q=c.prepareStatement("INSERT INTO aoo_room_billing_reservation VALUES(?,?,?,?,?,7,0,'RESERVED',1,'{}',NULL,NULL)")){
-                q.setString(1,operation.requestId());q.setString(2,operation.commandHash());q.setLong(3,operation.payerId());q.setLong(4,operation.roomId());q.setString(5,"ROOM_CARD");q.executeUpdate();
+                q.setString(1,operation.requestId());q.setString(2,new JdbcRoomChargeCoordinator.Subject(10,40,100).commandHash(operation));q.setLong(3,operation.payerId());q.setLong(4,operation.roomId());q.setString(5,"ROOM_CARD");q.executeUpdate();
             }
         }
     }

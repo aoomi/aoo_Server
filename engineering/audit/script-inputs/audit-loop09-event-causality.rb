@@ -4,7 +4,7 @@ root=File.expand_path('../../..',__dir__); client=File.expand_path('../Client',r
 j=File.read(File.join(root,'modules/common/CommonRoom/src/main/java/com/aoo/bcg/common/event/CausalDispatchGuard.java'))
 t=File.read(File.join(client,'assets/Common/Code/Runtime/CompatibilityApp/core/CausalEventGuard.ts'))
 p=File.read(File.join(client,'assets/Common/Code/Runtime/CompatibilityApp/platform/LegacyPlatformEvents.ts'))
-n_path=File.join(client,'assets/Common/Code/Runtime/network/ProtocolClient.ts')
+n_path=File.join(client,'assets/Common/Code/Net/ProtocolClient.ts')
 n=File.read(n_path)
 if (m=n.match(/from\s+['"]([^'"]*network\/ProtocolClient)['"]/))
   target=File.expand_path("#{m[1]}.ts",File.dirname(n_path))

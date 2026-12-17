@@ -9,6 +9,7 @@ import com.aoo.bcg.hall.http.HallRequestAuthenticator;
 import com.aoo.bcg.lobby.JdbcLobbyRepository;
 import com.aoo.bcg.club.ClubHttpRoutes;
 import com.aoo.bcg.club.JdbcClubService;
+import com.aoo.bcg.club.JdbcClubMemberHistoryRepository;
 import com.aoo.bcg.common.persistence.DriverManagerDataSource;
 import com.aoo.bcg.common.id.DistributedIdGenerator;
 import com.aoo.bcg.billing.*;
@@ -215,7 +216,9 @@ public final class BootstrapAPP {
         Clock clock=Clock.systemUTC();var storage=new S3ObjectStorage(java.net.URI.create(endpoint),bucket,region,access,secret);
         var service=new MediaUploadService(new JdbcMediaRepository(source),storage,new MediaPolicy(),clock,java.time.Duration.ofHours(1));
         JdbcAccountSessionService accounts=new JdbcAccountSessionService(source,clock);var sessionAuth=(MediaAuthenticator.SessionAuthorizer)(token,device,channel,version,ip)->{try{return accounts.authorize(token,new JdbcAccountSessionService.Client(device,channel,version,ip)).accountId();}catch(JdbcAccountSessionService.Unauthorized|JdbcAccountSessionService.Forbidden denied){throw new SecurityException(denied.getMessage());}};
-        ObjectMapper json=new ObjectMapper().findAndRegisterModules();HttpServer server=HttpServer.create(new InetSocketAddress(port),128);new MediaHttpRoutes(service,new MediaAuthenticator(sessionAuth),json,cleanup,roomToken).mount(server);
+        ObjectMapper json=new ObjectMapper().findAndRegisterModules();HttpServer server=HttpServer.create(new InetSocketAddress(port),128);var mediaRoutes=new MediaHttpRoutes(service,new MediaAuthenticator(sessionAuth),json,cleanup,roomToken);
+        if(Boolean.parseBoolean(System.getenv("AOO_ROOM_PORTRAITS_ENABLED")) || historyPortraitsEnabled())mediaRoutes.roomPortraits(source);
+        mediaRoutes.mount(server);
         var profileAuth=(PlayerProfileHttpRoutes.Authenticator)sessionAuth::authorize;
         new ProfileMediaHttpRoutes(new ProfileMediaOrchestrator(service,new JdbcPlayerProfileRepository(source,clock)),profileAuth,json).mount(server);
         server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());server.start();
@@ -319,6 +322,10 @@ public final class BootstrapAPP {
         return new JdbcRoomBillingLifecyclePort(source,ids,clock);
     }
 
+    private static boolean historyPortraitsEnabled(){
+        return Boolean.parseBoolean(System.getenv("AOO_HISTORY_PORTRAITS_ENABLED"));
+    }
+
     static HttpServer startHall(String[] args) throws Exception {
         LobbyApplication.start(args);
         String url=required("hall.database.url","HALL_DATABASE_URL","hall");
@@ -328,19 +335,44 @@ public final class BootstrapAPP {
         int port=Integer.parseInt(value("hall.http.port","HALL_HTTP_PORT","8093"));
         var source=new DriverManagerDataSource(url,user,password);
         try(var connection=source.getConnection();var query=connection.prepareStatement("SELECT 1 FROM aoo_compiled_index_active LIMIT 1")){query.executeQuery();}
-        var runtimeMetadataProjection=loadRegistry().requireRuntimeMetadataProjection();
-        ObjectMapper json=new ObjectMapper().findAndRegisterModules();HttpServer server=HttpServer.create(new InetSocketAddress(port),128);
+        var runtimeMetadataProjection=loadRegistry(source).requireRuntimeMetadataProjection();
+        var switchMode=com.aoo.bcg.common.authority.WaitingSwitchRollout.configured();
+        ObjectMapper json=new ObjectMapper().findAndRegisterModules();
+        HttpServer server=HttpServer.create(switchMode.acceptsNew()?new InetSocketAddress("127.0.0.1",port):new InetSocketAddress(port),128);
         if(com.aoo.bcg.lobby.XmlGameConfigurationRepository.enabled())com.aoo.bcg.lobby.XmlRoomConfigurationSnapshot.requireCompleteForActiveRooms(source);
         Clock hallClock=Clock.systemUTC();var roomAuthority=new com.aoo.bcg.lobby.LobbyHttpRoomAuthorityPort(java.net.URI.create(required("hall.room.authority.url","HALL_ROOM_AUTHORITY_URL","hall")),required("hall.room.authority.token","HALL_ROOM_AUTHORITY_TOKEN","hall"),json);JdbcLobbyRepository hallRepository=new JdbcLobbyRepository(source,json,hallClock,roomAuthority,runtimeMetadataProjection,com.aoo.bcg.lobby.XmlGameConfigurationRepository.configured(json));
+        switchMode.verifySchema(source); // before saga recovery or any new protocol is served
+        var switchPool=switchMode.servesReceipts()?new DriverManagerDataSource(url,user,password):null;
+        var switchGate=switchPool==null?null:new com.aoo.bcg.lobby.HallSeatCommandGate(switchPool,source,json);
         var sagaStore=new com.aoo.bcg.lobby.LobbyRoomCreateSagaStore(source,json);
         var sagaBilling=roomBillingLifecycle(source,new DistributedIdGenerator(Long.parseLong(value("hall.billing.node.id","HALL_BILLING_NODE_ID","38")),hallClock),hallClock);
         var saga=new com.aoo.bcg.lobby.LobbyRoomCreateSaga(sagaStore,sagaBilling,new com.aoo.bcg.lobby.LobbyRoomCreateSaga.RoomPort(){public void register(com.aoo.bcg.lobby.LobbyRoomCreateSaga.Command c){hallRepository.registerRoom(c);}public Map<String,Object>confirm(com.aoo.bcg.lobby.LobbyRoomCreateSaga.Command c,long v){return hallRepository.confirmRoom(c.accountId(),c.roomId());}public com.aoo.bcg.lobby.LobbyRoomCreateSaga.RoomConfirmation confirmCompletion(com.aoo.bcg.lobby.LobbyRoomCreateSaga.Command c,long v){return hallRepository.confirmRoomCompletion(c,v);}public void remove(com.aoo.bcg.lobby.LobbyRoomCreateSaga.Command c){hallRepository.compensateCreate(c.accountId(),c.requestId(),c.roomId());}},hallRepository::normalizeCreateCommand,roomAuthority);
+        if(switchGate!=null){
+            hallRepository.installSeatCommandGate(switchGate);
+            saga.installSeatCommandGate(switchGate);
+            Runtime.getRuntime().addShutdownHook(new Thread(switchPool::close));
+        }
         new com.aoo.bcg.lobby.LobbyRoomCreateRecoveryService(saga,32).start(java.time.Duration.ofSeconds(5));
         LobbyRequestAuthenticator hallAuthenticator=new LobbyRequestAuthenticator(source,Clock.systemUTC());
-        LobbyHttpRoutes.mount(server,hallRepository,hallAuthenticator,json,saga,new core.replay.RecordReplayQueryService(source,json),new core.replay.ReplayCodeService(new core.replay.JdbcReplayCodeRepository(source)),required("hall.internal.token","HALL_INTERNAL_TOKEN","hall"));
-        com.aoo.bcg.lobby.LobbyClubMemberHistoryHttpRoutes.mount(server,source,hallAuthenticator,json,hallClock);
+        var records=new core.replay.RecordReplayQueryService(source,json);
+        com.aoo.bcg.lobby.LobbyHistoryPortraitHttpRoute.Media portraitMedia=null;
+        if(historyPortraitsEnabled()){
+            var media=new RoomPortraitMediaClient(
+                java.net.URI.create(required("hall.media.url","HALL_MEDIA_URL","hall")),
+                required("media.room.token","MEDIA_ROOM_TOKEN","hall"),json);
+            portraitMedia=(owner,asset)->media.read(owner,asset)
+                .map(photo->new com.aoo.bcg.lobby.LobbyHistoryPortraitHttpRoute.Photo(photo.mime(),photo.bytes()));
+        }
+        LobbyHttpRoutes.mount(server,hallRepository,hallAuthenticator,json,saga,records,new core.replay.ReplayCodeService(new core.replay.JdbcReplayCodeRepository(source)),required("hall.internal.token","HALL_INTERNAL_TOKEN","hall"),portraitMedia);
+        LobbyHttpRoutes.mountWaitingSwitch(server,hallRepository,hallAuthenticator,json,roomAuthority,switchGate,switchMode);
+        com.aoo.bcg.lobby.LobbyOwnCarriedScore.mount(server,source,hallAuthenticator,json);
+        com.aoo.bcg.lobby.LobbyClubMemberHistoryHttpRoutes.mount(server,
+                new JdbcClubMemberHistoryRepository(source)::read,hallAuthenticator,json,hallClock);
         com.aoo.bcg.club.ClubDispatchService clubTemplates=new com.aoo.bcg.club.ClubDispatchService(source,json,hallClock);
         LobbyHttpRoutes.mountClubTemplates(server,hallRepository,hallAuthenticator,json,saga,clubTemplates::roomTemplateForEntry);
+        com.aoo.bcg.lobby.LobbyClubPointLedgerHttpRoute.mount(server,clubTemplates::readPointLedger,hallAuthenticator,json);
+        com.aoo.bcg.lobby.ChengduRematchRuntime.mount(server,source,hallClock,json,hallRepository,saga,
+                hallAuthenticator,clubTemplates::allowsChengduRematchTemplate);
         String inviteKey=required("invite.signing.key","INVITE_SIGNING_KEY","hall");
         String referralUrl=required("invite.referral.url","INVITE_REFERRAL_URL","hall"),referralToken=required("invite.referral.token","INVITE_REFERRAL_TOKEN","hall");
         new InviteLinkHttpRoutes(new JdbcInviteLinkRepository(source,Clock.systemUTC()),new InviteLinkSigner(inviteKey),new InviteAccountAuthenticator(secret,Clock.systemUTC()),new HttpInviteRewardPort(java.net.URI.create(referralUrl),referralToken,json),json).mount(server);
@@ -430,5 +462,11 @@ public final class BootstrapAPP {
 
     static GameRegistry loadRegistry() {
         return ProviderCatalogAssembler.production();
+    }
+    static GameRegistry loadRegistry(DataSource source) {
+        var projection = CanonicalRuntimeMetadataManifestReader.bundled().projection();
+        var proof = Chengdu1000RetirementPreflight.requireIfNumbered(source, projection);
+        return ProviderCatalogAssembler.production(null,
+                com.aoo.bcg.gamespi.RuntimeMetadataProjectionSource.of(projection), proof);
     }
 }

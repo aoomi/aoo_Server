@@ -29,23 +29,20 @@ abstract class RegionalPokerProvider implements GameProvider{
 }
 
 final class PdkGameProvider extends RegionalPokerProvider implements PokerGameProvider {
- static final int GAME_ID=2001; static final String VERSION="1.0.0";
  private static final System.Logger LOGGER=System.getLogger(PdkGameProvider.class.getName());
  private static final PaoDeKuaiConfig GENERIC_BASE=
    new PaoDeKuaiConfig(5,true,true,false,null,true).withCardsPerPlayer(16);
- private final String playVersion; private final boolean chengdu;
+ private final String playVersion; private final boolean published;
  private final PdkRegionRules regionalRules;
  private final PaoDeKuaiConfig baseConfig; private final PaoDeKuaiFamily family;
 
- PdkGameProvider(){this(new GameDescriptor(GAME_ID,PdkBusinessCodes.CHENGDU,"成都跑得快",
-   GameCategory.POKER,PaoDeKuaiFamily.CODE,RegionScope.CITY,"四川","成都",VERSION));}
  PdkGameProvider(GameDescriptor descriptor){
   super(descriptor.code(),descriptor.gameId(),descriptor.version(),PaoDeKuaiFamily.CODE,"");
   playVersion=descriptor.version();
-  chengdu=descriptor.gameId()==GAME_ID&&PdkBusinessCodes.CHENGDU.equals(descriptor.code());
+  published=PdkBusinessCodes.XML_OPENINGS.contains(code);
   regionalRules=switch(descriptor.code()){
    case PdkBusinessCodes.NEIJIANG->new NeijiangPdkRules();
-   case PdkBusinessCodes.LIANGSHAN->new LiangshanPdkRules();
+
    case PdkBusinessCodes.MIANNING->new MianningPdkRegionRules();
    case PdkBusinessCodes.ANYUE->new AnyuePdkRegionRules();
    case PdkBusinessCodes.PANZHIHUA->new PanzhihuaPdkRegionRules();
@@ -59,9 +56,8 @@ final class PdkGameProvider extends RegionalPokerProvider implements PokerGamePr
      PdkBusinessCodes.FUZHOU->new LegacyPdkRegionRules(descriptor.code());
    default->null;
   };
-  baseConfig=chengdu?ChengduPdkRules.defaults():regionalRules==null?GENERIC_BASE:regionalRules.defaults();
-  if(chengdu)family=familyForNewRoom(baseConfig,Map.of("deckMode","CUT_40"),false);
-  else if(regionalRules!=null){
+  baseConfig=regionalRules==null?GENERIC_BASE:regionalRules.defaults();
+  if(regionalRules!=null){
    Map<String,Object>defaults=regionalRules.authoritativeRules(Map.of(),regionalRules.defaultPlayers());
    PaoDeKuaiConfig config=PdkPublishedRuleOptions.apply(defaults,baseConfig);
    family=familyForRestore(config,defaults,false);
@@ -69,53 +65,101 @@ final class PdkGameProvider extends RegionalPokerProvider implements PokerGamePr
  }
  public PokerRuleFamily pokerFamily(){return family;}
  AuthoritativeGameSession create(RoomCreationContext c){
-  boolean reference=chengdu&&ChengduReferencePdkRules.selected(c.immutableRules());
-  Map<String,Object>publishedRules=reference?ChengduReferencePdkRules.compile(c.immutableRules()):
+
+  if(published){
+   var rules=new LinkedHashMap<>(PdkFrozenOpening.compile(c,code));
+   var inputs=c.immutableRules().asMap();
+   int seats=(int)rules.get("playerCount"), rounds=(int)rules.get("roundCount");
+   if(!Objects.equals(inputs.get("playerCount"),seats)||!Objects.equals(inputs.get("roundCount"),rounds))
+    throw new IllegalArgumentException("frozen PDK dimensions differ from Hall");
+   var score=PdkPublishedRuleOptions.publishedMinorBaseScore(inputs);
+   rules.put("baseScore",score.orElseThrow(()->new IllegalArgumentException("missing PDK locked base score")));
+   var config=PdkPublishedRuleOptions.apply(rules,baseConfig);
+   var selected=familyForRestore(config,rules,explicitlyAllowsPass(rules));
+   selected=selected.withXmlOpening();
+   selected.profile().validatePlayerCount(seats,config.cardsPerPlayer());
+   return new PokerAuthoritativeSession(c.roomId(),c.ownerId(),seats,
+     SeededGameRandomSource.create().seed(),selected,rounds).enablePublishedRoundLimit();
+  }
+  if(c.immutableRules().containsKey(PdkFrozenOpening.KEY))
+   throw new IllegalArgumentException("unsupported frozen PDK opening provider");
+  OptionalInt minorBase=
+    PdkPublishedRuleOptions.publishedMinorBaseScore(c.immutableRules().asMap());
+  Map<String,Object>publishedRules=
     PdkPublishedRuleOptions.normalizePublishedRoomFields(c.immutableRules(),id,playVersion);
-  int seats=number(publishedRules,"playerCount",chengdu?2:regionalRules==null?3:regionalRules.defaultPlayers());
+  int seats=number(publishedRules,"playerCount",regionalRules==null?3:regionalRules.defaultPlayers());
   int rounds=number(publishedRules,"roundCount",8);
   // Randomness is server-owned. Room ids and immutable room rules are public and
   // predictable, so neither may seed a production shuffle. The generated master
   // seed is persisted by PokerAuthoritativeSession for recovery and audit.
   long seed=SeededGameRandomSource.create().seed();
-  Map<String,Object>effectiveRules=chengdu?chengduRulesForSeats(publishedRules,seats):
-    regionalRules==null?publishedRules:regionalRules.authoritativeRules(publishedRules,seats);
+  Map<String,Object> regionalInputs=publishedRules;
+  if(minorBase.isPresent()&&regionalRules!=null){
+   // A verified display tuple is already in hundredths, not a published
+   // legacy whole-number choice. Region adapters validate their original
+   // vocabulary without any encoded score, then we apply the locked value.
+   regionalInputs=new LinkedHashMap<>(publishedRules);
+   regionalInputs.remove("baseScore");
+   regionalInputs.remove("baseScoreDisplay");
+   regionalInputs.remove("scoreScale");
+  }
+  Integer lockedOfflineSeconds=lockedOfflineDissolveSeconds(c);
+  Map<String,Object>effectiveRules=
+    regionalRules==null?publishedRules:regionalRules instanceof LegacyPdkRegionRules legacy
+      ?legacy.authoritativeRules(regionalInputs,seats,lockedOfflineSeconds)
+      :regionalRules.authoritativeRules(regionalInputs,seats);
+  if(minorBase.isPresent()){
+   // Preserve every other regional rule and the legacy path when no tuple was supplied.
+   effectiveRules=new LinkedHashMap<>(effectiveRules);
+   effectiveRules.put("baseScore",minorBase.getAsInt());
+  }
   PaoDeKuaiConfig config=PdkPublishedRuleOptions.apply(effectiveRules,baseConfig);
   if(regionalRules==null)config=config.withCardsPerPlayer(16);
   boolean allowPassByRoomRule=explicitlyAllowsPass(publishedRules);
-  PaoDeKuaiFamily selected=chengdu?familyForNewRoom(config,effectiveRules,allowPassByRoomRule):
+  PaoDeKuaiFamily selected=
     familyForRestore(config,effectiveRules,allowPassByRoomRule);
+  if(minorBase.isPresent())selected=selected.withPublishedHundredthsBase();
   selected.profile().validatePlayerCount(seats,config.cardsPerPlayer());
-  return new PokerAuthoritativeSession(c.roomId(),c.ownerId(),seats,seed,selected,rounds);
+  var session=new PokerAuthoritativeSession(c.roomId(),c.ownerId(),seats,seed,selected,rounds);
+  return session;
  }
+ private Integer lockedOfflineDissolveSeconds(RoomCreationContext context){
+  // Database releases publish one protected
+  // field; Gateway passes the verified immutable Hall room lock, not request rules.
+  if(regionalRules==null)return null;
+  var locked=context.immutableRules().asMap();
+  if(!locked.containsKey("offlineDissolveSeconds"))return null;
+  if(context.snapshotMetadataSource()==null||locked.containsKey("dissolveTimeoutSeconds")
+      ||!(locked.get("offlineDissolveSeconds") instanceof Integer seconds)||seconds<=0)
+   throw new IllegalArgumentException("invalid locked PDK offline dissolve rule");
+  return seconds;
+ }
+
  AuthoritativeGameSession restore(Map<String,Object>s){
   Object raw=s.get("pdkRuleOptions");
   if(!(raw instanceof Map<?,?>map))
    throw new IllegalStateException("missing immutable PDK rule options");
   Map<String,Object>options=new LinkedHashMap<>();
   map.forEach((k,v)->options.put(String.valueOf(k),v));
-  String persistedTripleMode=String.valueOf(options.get("tripleAttachmentMode"));
-  boolean repairLiangshanLooseTripleWings=PdkBusinessCodes.LIANGSHAN.equals(code)
-    && ("EITHER".equals(persistedTripleMode)||"SINGLES".equals(persistedTripleMode));
-  if(repairLiangshanLooseTripleWings)
-   options.put("tripleAttachmentMode",PaoDeKuaiConfig.AttachmentMode.SINGLE_OR_PAIR.name());
+  boolean publishedHundredths=PdkPublishedRuleOptions.publishedMinorBaseScore(options).isPresent();
+  if(published && !publishedHundredths)throw new IllegalStateException("missing current PDK score unit");
+  if(publishedHundredths!=PaoDeKuaiFamily.hasPublishedHundredthsKey(s.get("ruleSnapshotKey")))
+   throw new IllegalStateException("PDK score unit differs from the locked rule snapshot");
   boolean repairLegacyRequiredFirstCardRounds=
-    (PdkBusinessCodes.CHENGDU.equals(code)||PdkBusinessCodes.NEIJIANG.equals(code))
-      &&!"CHENGDU_REFERENCE_EFFECTIVE_BOMBS".equals(options.get("bombScoreMode"))
+    !publishedHundredths&&PdkBusinessCodes.NEIJIANG.equals(code)
+      &&!"EFFECTIVE_BOMBS".equals(options.get("bombScoreMode"))
       &&number(options,"requiredFirstCard",0)==103
       &&number(options,"requiredFirstCardRounds",0)>1;
   if(repairLegacyRequiredFirstCardRounds)
    options.put("requiredFirstCardRounds",1);
   PaoDeKuaiConfig restoredConfig=PdkPublishedRuleOptions.apply(options,baseConfig);
-  if(regionalRules==null)restoredConfig=restoredConfig.withCardsPerPlayer(16);
+  if(!published&&regionalRules==null)restoredConfig=restoredConfig.withCardsPerPlayer(16);
   PaoDeKuaiFamily restoredFamily=familyForRestore(restoredConfig,options,
     Boolean.TRUE.equals(options.get("allowPassByRoomRule")));
+  if(published)restoredFamily=restoredFamily.withXmlOpening();
+  else if(publishedHundredths)restoredFamily=restoredFamily.withPublishedHundredthsBase();
   Map<String,Object> restoredState;
-  if(repairLiangshanLooseTripleWings||repairLegacyRequiredFirstCardRounds){
-   // Early Liangshan publications accidentally persisted EITHER, which admits two
-   // unrelated loose wings. Liangshan only permits one single or one pair.
-   // Repair that known snapshot defect during recovery so reconnecting an old
-   // room cannot retain a play that new rooms already reject.
+  if(repairLegacyRequiredFirstCardRounds){
    Map<String,Object>corrected=new LinkedHashMap<>(s);
    corrected.put("pdkRuleOptions",Map.copyOf(options));
    corrected.put("ruleSnapshotKey",restoredFamily.ruleSnapshotKey());
@@ -137,9 +181,10 @@ final class PdkGameProvider extends RegionalPokerProvider implements PokerGamePr
       repairedOpeningTurn);
    }
    restoredState=Map.copyOf(corrected);
-  }else restoredState=PdkPublishedRuleOptions.migrateVerifiedLegacySnapshotIdentity(
-    s,restoredFamily);
-  return PokerAuthoritativeSession.restore(restoredState,restoredFamily);
+  }else if(published)restoredState=s;
+  else restoredState=PdkPublishedRuleOptions.migrateVerifiedLegacySnapshotIdentity(s,restoredFamily);
+  var session=PokerAuthoritativeSession.restore(restoredState,restoredFamily);
+  return published?session.enablePublishedRoundLimit():session;
  }
  private static int number(Map<String,Object>rules,String key,int fallback){
   Object value=rules.get(key); return value instanceof Number n?n.intValue():fallback;
@@ -187,36 +232,10 @@ final class PdkGameProvider extends RegionalPokerProvider implements PokerGamePr
     :rules.containsKey("mustBeatWhenPossible")
       &&Boolean.FALSE.equals(rules.get("mustBeatWhenPossible"));
  }
- /** 三人成都局必须使用 48 张标准牌组，确保三家各 16 张且只保留 3A/1个2。 */
- private static Map<String,Object>chengduRulesForSeats(Map<String,Object>rules,int seats){
-  if(seats!=3)return rules;
-  Map<String,Object>effective=new LinkedHashMap<>(rules);
-  effective.put("deckMode","STANDARD_48");
-  effective.remove("deckCards");
-  return Map.copyOf(effective);
- }
- /** Hall/client payloads can select a published deck mode, but never supply the deck itself. */
- private PaoDeKuaiFamily familyForNewRoom(PaoDeKuaiConfig config,Map<String,Object>rules,
-   boolean allowPassByRoomRule){
-  if(!chengdu)return familyForRestore(config,rules,allowPassByRoomRule);
-  boolean cut=ChengduPdkRules.cutDeckSelected(rules);
-  Map<String,Object>authoritative=new LinkedHashMap<>(rules);
-  authoritative.put("deckMode",cut?"CUT_40":"STANDARD_48");
-  authoritative.put("deckCards",cut?ChengduPdkRules.cutDeck():ChengduPdkRules.standardDeck());
-  PokerRuleProfile base=ChengduPdkRules.profile(playVersion,cut);
-  return new PaoDeKuaiFamily(config,
-    PdkPublishedRuleOptions.profile(playVersion,authoritative,config,base),allowPassByRoomRule);
- }
- /** Restore keeps an already-started historical release byte-for-byte replayable. */
  private PaoDeKuaiFamily familyForRestore(PaoDeKuaiConfig config,Map<String,Object>rules,
    boolean allowPassByRoomRule){
-  Object rawDeck=rules.get("deckCards");
-  boolean historicalGeneric=chengdu&&rawDeck instanceof List<?>deck
-    &&!ChengduPdkRules.standardDeck().equals(deck)&&!ChengduPdkRules.cutDeck().equals(deck);
-  PokerRuleProfile base=chengdu&&!historicalGeneric
-    ?ChengduPdkRules.profile(playVersion,ChengduPdkRules.cutDeckSelected(rules))
-    :regionalRules!=null?regionalRules.profile(playVersion,rules,config)
-    :PdkRuleProfiles.flexibleTwoToFourPlayers(playVersion,config.requiredFirstCard());
+  PokerRuleProfile base=regionalRules!=null?regionalRules.profile(playVersion,rules,config)
+    :PdkRuleProfiles.flexibleTwoToFourPlayers(playVersion,published?null:config.requiredFirstCard());
   return new PaoDeKuaiFamily(config,
     PdkPublishedRuleOptions.profile(playVersion,rules,config,base),allowPassByRoomRule);
  }
@@ -224,7 +243,7 @@ final class PdkGameProvider extends RegionalPokerProvider implements PokerGamePr
  public Map<String,Object>defaultConfiguration(){return Map.of("enabled",true,
    "playVersion",playVersion,"provider",regionalRules==null?"native-pdk":regionalRules.providerKey(),
    "gameCode",code,"deckSize",family.profile().deckSize(),
-   "deckMode",chengdu?"CUT_40":regionalRules==null?"GENERIC_48":regionalRules.defaultDeckMode(),
+   "deckMode",published?"PUBLISHED":regionalRules==null?"GENERIC_48":regionalRules.defaultDeckMode(),
    "minimumStraightLength",family.rules().config().minimumStraightLength(),"allowFourWithTwo",family.rules().config().allowFourWithTwo(),
    "cardsPerPlayer",regionalRules==null?16:regionalRules.defaultCardsPerPlayer());}
 }

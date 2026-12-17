@@ -5,8 +5,8 @@ import java.util.Map;
 
 /** Separate room input; the XML type 28 selection remains the default rule. */
 public final class ChengduMahjongBaseScore {
-    public static final long GAME_ID = 1001;
-    public static final String GAME_CODE = "chengdu1001";
+    public static final long GAME_ID = 1000;
+    public static final String GAME_CODE = "mahjong1000";
     public static final String REQUEST_KEY = "baseScoreDisplay";
     public static final String UI_KEY = "baseScoreInput";
     public static final int MAX_ROUNDS = 16;

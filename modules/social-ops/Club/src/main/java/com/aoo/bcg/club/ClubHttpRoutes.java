@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.security.MessageDigest;
 
@@ -30,10 +31,20 @@ public final class ClubHttpRoutes {
     }catch(SecurityException e){reply(ex,403,error("PERMISSION_DENIED",e));}catch(IllegalArgumentException e){reply(ex,400,error("INVALID_ENVELOPE",e));}catch(IllegalStateException e){String code=canonicalCode(e);System.err.println("[ClubError] code="+code+" type="+e.getClass().getSimpleName()+" message="+String.valueOf(e.getMessage()));reply(ex,409,error(code,e));}}
     private static long number(Map<String,String> m,String k){return Long.parseLong(m.getOrDefault(k,""));}
     static Object redactMembershipHistory(Object result) {
-        if(result instanceof JdbcClubService.State state)return ClubMemberLifecycle.withoutPrivateHistory(state);
+        if(result instanceof JdbcClubService.State state)return redactPrivateClubSettings(state);
         if(result instanceof ClubRoomKickCoordinator.Receipt receipt)return new ClubRoomKickCoordinator.Receipt(
-                receipt.authorityCommitted(),receipt.stateVersion(),ClubMemberLifecycle.withoutPrivateHistory(receipt.club()));
+                receipt.authorityCommitted(),receipt.stateVersion(),redactPrivateClubSettings(receipt.club()));
         return result;
+    }
+    private static JdbcClubService.State redactPrivateClubSettings(JdbcClubService.State state) {
+        JdbcClubService.State visible = ClubMemberLifecycle.withoutPrivateHistory(state);
+        Map<String, Object> settings = new LinkedHashMap<>(visible.settings());
+        boolean changed = settings.keySet().removeIf(key -> key.startsWith(PromotionFeeSectionConfig.PREFIX)
+                || key.startsWith(ClubDispatchService.UNION_ACTIVITY_SHARE_OVERRIDE_PREFIX));
+        if (!changed) return visible;
+        return JdbcClubService.copy(visible, visible.name(), visible.status(), visible.members(), visible.templates(),
+                visible.tables(), visible.invites(), visible.records(), visible.ledger(), Map.copyOf(settings),
+                visible.applications(), visible.memberExtras(), visible.groupings(), visible.roomBans(), visible.viewedRooms());
     }
     private static void authenticateGateway(HttpExchange ex,String token,long actor){if(token==null||token.length()<32)throw new SecurityException("gateway credential unavailable");String h=ex.getRequestHeaders().getFirst("Authorization");byte[] supplied=h!=null&&h.startsWith("Bearer ")?h.substring(7).getBytes(StandardCharsets.UTF_8):new byte[0];if(!MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),supplied))throw new SecurityException("invalid gateway credential");if(!Long.toString(actor).equals(ex.getRequestHeaders().getFirst("X-Authenticated-Player")))throw new SecurityException("actor identity mismatch");}
     private static Map<String,String> parse(String body){Map<String,String> out=new HashMap<>();for(String pair:body.split("&")){int i=pair.indexOf('=');if(i>0)out.put(decode(pair.substring(0,i)),decode(pair.substring(i+1)));}return out;}

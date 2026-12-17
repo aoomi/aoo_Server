@@ -155,10 +155,10 @@ def resolve_provider(play, server_root, poker_registry, pdk_codes, pdk_code_by_n
   if family == 'poker:pao-de-kuai'
     const_name = pdk_code_by_name[code]
     raise RegistryError, "PDK_CODE_NOT_PUBLISHED gameCode=#{code}" if const_name.nil?
-    if code == 'chengdu2001'
-      assertion = 'PdkGameProvider.defaultConfiguration uses regionalRules==null ? native-pdk : region provider; descriptor is current chengdu2001'
-      unless poker_registry.include?('regionalRules==null?"native-pdk"') && poker_registry.include?("PdkBusinessCodes.#{const_name}")
-        raise RegistryError, "PDK_CHENGDU_PROVIDER_EVIDENCE_MISSING gameCode=#{code}"
+    if %w[chengdu2001 liangshan2003].include?(code)
+      assertion = "PdkGameProvider uses the shared frozen XML provider for #{code}"
+      unless poker_registry.include?('regionalRules==null?"native-pdk"') && poker_registry.include?("PdkBusinessCodes.#{const_name}") && poker_registry.include?('PdkFrozenOpening.compile(c,code)')
+        raise RegistryError, "PDK_XML_PROVIDER_EVIDENCE_MISSING gameCode=#{code}"
       end
       return ['native-pdk', [
         source(File.join(server_root, 'modules/gameplay/games/poker/src/main/java/com/aoo/bcg/poker/PokerCatalogRuntimeRegistry.java'), assertion, 'provider')
@@ -167,7 +167,6 @@ def resolve_provider(play, server_root, poker_registry, pdk_codes, pdk_code_by_n
 
     special = {
       'neijiang2002' => 'NeijiangPdkRules.java',
-      'liangshan2003' => 'LiangshanPdkRules.java',
       'mianning2004' => 'MianningPdkRegionRules.java',
       'anyue2005' => 'AnyuePdkRegionRules.java',
       'panzhihua2006' => 'PanzhihuaPdkRegionRules.java'

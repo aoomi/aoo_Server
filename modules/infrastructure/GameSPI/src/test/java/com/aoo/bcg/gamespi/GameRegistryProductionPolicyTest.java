@@ -11,8 +11,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class GameRegistryProductionPolicyTest {
     @Test
-    void productionRegistryRejects516AsCompatibilityOnly() {
-        GameProvider legacy = provider(516, "chengdu1001", "legacy-equivalent-1");
+    void productionRegistryRejects516EvenWithNonLegacyVersion() {
+        GameProvider legacy = provider(516, "chengdu1001", "v1");
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
                 () -> GameRegistryFactory.production().register(legacy));
         assertEquals(true, error.getMessage().startsWith("IDENTITY_COMPATIBILITY_ONLY"));
@@ -20,10 +20,10 @@ class GameRegistryProductionPolicyTest {
 
     @Test
     void compatibilityRegistryStillAcceptsHistoricalProvider() {
-        GameProvider legacy = provider(516, "chengdu1001", "legacy-equivalent-1");
+        GameProvider legacy = jianyangProvider();
         GameRegistry registry = GameRegistryFactory.compatibility();
         assertDoesNotThrow(() -> registry.register(legacy));
-        assertEquals(516, registry.require(516).descriptor().gameId());
+        assertEquals(628, registry.require(628).descriptor().gameId());
     }
 
     @Test
@@ -44,14 +44,16 @@ class GameRegistryProductionPolicyTest {
     @Test
     void productionDiscoveryExcludesCompatibilityProvidersWithoutFallback() {
         GameProvider legacy = provider(516, "chengdu1001", "legacy-equivalent-1");
-        GameProvider canonical = provider(1001, "chengdu1001", "chengdu1001-v1.0.0");
+        GameProvider canonical = provider(1000, "mahjong1000", "mahjong1000-v1.0.0");
 
-        GameRegistry registry = GameRegistryFactory.productionFrom(List.of(legacy, canonical));
+        GameProvider historical = provider(1001, "chengdu1001", "chengdu1001-v1.0.0");
+        GameRegistry registry = GameRegistryFactory.productionFrom(List.of(legacy, historical, canonical));
 
-        assertEquals(List.of(1001), registry.descriptors().stream()
+        assertEquals(List.of(1000), registry.descriptors().stream()
                 .map(GameDescriptor::gameId).toList());
         assertThrows(IllegalArgumentException.class, () -> registry.require(516));
-        assertEquals(1001, registry.require(1001).descriptor().gameId());
+        assertEquals(1000, registry.require(1000).descriptor().gameId());
+        assertThrows(IllegalArgumentException.class, () -> registry.require(1001, "chengdu1001-v1.0.0"));
     }
 
     @Test
@@ -67,24 +69,15 @@ class GameRegistryProductionPolicyTest {
     @Test
     void productionDiscoveryExcludesStaleNonCompatibilityProviderImmediately() {
         GameProvider stale = provider(8, "old-room", "1.0.0");
-        GameProvider canonical = provider(1001, "chengdu1001", "chengdu1001-v1.0.0");
+        GameProvider canonical = provider(1000, "mahjong1000", "mahjong1000-v1.0.0");
 
-        GameRegistry registry = GameRegistryFactory.productionFrom(List.of(stale, canonical));
+        GameProvider historical = provider(1001, "chengdu1001", "chengdu1001-v1.0.0");
+        GameRegistry registry = GameRegistryFactory.productionFrom(List.of(stale, historical, canonical));
 
-        assertEquals(List.of(1001), registry.descriptors().stream()
+        assertEquals(List.of(1000), registry.descriptors().stream()
                 .map(GameDescriptor::gameId).toList());
         assertThrows(IllegalArgumentException.class, () -> registry.require(8, "1.0.0"));
-    }
-
-    @Test
-    void compatibilityDiscoveryRetainsHistoricalProviders() {
-        GameProvider legacy = provider(new GameDescriptor(516, "chengdu1001", "成都血战麻将",
-                GameCategory.MAHJONG, "mahjong-xue-zhan", RegionScope.CITY, "SC", "CD",
-                "legacy-equivalent-1"));
-
-        GameRegistry registry = GameRegistryFactory.compatibilityFrom(List.of(legacy));
-
-        assertEquals(516, registry.require(516).descriptor().gameId());
+        assertThrows(IllegalArgumentException.class, () -> registry.require(1001, "chengdu1001-v1.0.0"));
     }
 
     @Test
@@ -99,7 +92,9 @@ class GameRegistryProductionPolicyTest {
 
     @Test
     void compatibilityDiscoveryRejectsUnknownOrUnregisteredLegacyProvider() {
-        GameProvider unknown = provider(516, "chengdu1001", "legacy-equivalent-2");
+        GameProvider unknown = provider(new GameDescriptor(628, "scjymj", "简阳麻将",
+                GameCategory.MAHJONG, "mahjong-standard", RegionScope.CITY, "SC", "JY",
+                "legacy-equivalent-2"));
         GameProvider unregistered = provider(62, "zypk", "zypk-v1.0.0");
 
         assertThrows(IllegalStateException.class,
@@ -131,9 +126,10 @@ class GameRegistryProductionPolicyTest {
         GameProvider canonical = provider(1001, "chengdu1001", "chengdu1001-v1.0.0");
         GameProvider unregistered = provider(62, "zypk", "zypk-v1.0.0");
 
-        GameRegistry registry = GameRegistryFactory.compatibilityFrom(List.of(legacy, canonical, unregistered));
+        GameRegistry registry = GameRegistryFactory.compatibilityFrom(List.of(legacy, canonical, unregistered, jianyangProvider()));
 
-        assertEquals(List.of(516), registry.descriptors().stream()
+        assertThrows(IllegalArgumentException.class, () -> registry.require(516));
+        assertEquals(List.of(628), registry.descriptors().stream()
                 .map(GameDescriptor::gameId).toList());
         assertThrows(IllegalArgumentException.class, () -> registry.require(1001));
         assertThrows(IllegalArgumentException.class, () -> registry.require(62));
@@ -146,9 +142,11 @@ class GameRegistryProductionPolicyTest {
 
     @Test
     void currentRoomAdmissionAcceptsExactlyPublishedIdentityVersions() {
-        assertDoesNotThrow(() -> GameIdentityPolicy.requireCurrentPublished(1001, "chengdu1001-v1.0.0"));
+        assertDoesNotThrow(() -> GameIdentityPolicy.requireCurrentPublished(1000, "mahjong1000-v1.0.0"));
         assertDoesNotThrow(() -> GameIdentityPolicy.requireCurrentPublished(2001, "chengdu2001-v1.0.0"));
         assertDoesNotThrow(() -> GameIdentityPolicy.requireCurrentPublished(5, "nn-v1.0.0"));
+        assertThrows(IllegalArgumentException.class,
+                () -> GameIdentityPolicy.requireCurrentPublished(1001, "chengdu1001-v1.0.0"));
     }
 
     @Test
@@ -169,6 +167,11 @@ class GameRegistryProductionPolicyTest {
         registry.register(provider(8, "old-room", "1.0.0"));
         assertThrows(IllegalArgumentException.class, () -> registry.require(8, "1.0.0"));
         assertThrows(IllegalArgumentException.class, () -> registry.require("old-room"));
+    }
+
+    private static GameProvider jianyangProvider() {
+        return provider(new GameDescriptor(628, "scjymj", "简阳麻将", GameCategory.MAHJONG,
+                "mahjong-standard", RegionScope.CITY, "SC", "JY", "legacy-equivalent-1"));
     }
 
     private static GameProvider provider(int id, String code, String version) {

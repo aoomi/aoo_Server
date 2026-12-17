@@ -14,13 +14,13 @@ final class MianningPdkRegionRules implements PdkRegionRules {
     public String defaultDeckMode() { return "STANDARD_48"; }
     public int defaultPlayers() { return 2; }
     public int defaultCardsPerPlayer() { return 13; }
-    public PaoDeKuaiConfig defaults() { return ChengduPdkRules.defaults().withCardsPerPlayer(13); }
+    public PaoDeKuaiConfig defaults() { return PdkStandardRules.defaults().withCardsPerPlayer(13); }
 
     public Map<String,Object> authoritativeRules(Map<String,Object> published, int players) {
         if (!Set.of(2,3).contains(players)) throw new IllegalArgumentException("mianning2004 supports 2/3 players");
         Map<String,Object> rules = new LinkedHashMap<>(published);
         rules.put("cardsPerPlayer", 13); rules.put("deckMode", "STANDARD_48");
-        rules.put("deckCards", ChengduPdkRules.standardDeck());
+        rules.put("deckCards", PdkStandardRules.standardDeck());
         rules.put("operationTimeoutSeconds", 0);
         normalizePayer(rules);
         String dealer = String.valueOf(rules.getOrDefault("robDealerRule", "rob_dealer"));
@@ -46,7 +46,7 @@ final class MianningPdkRegionRules implements PdkRegionRules {
                 new PokerRuleProfile(version, 48, 2, 3,
                         PokerRuleProfile.FirstLead.MINIMUM_CARD_HOLDER, null, 5, 2,
                         false, false, true, true, 1, 16, 2, 13,
-                        ChengduPdkRules.standardDeck()));
+                        PdkStandardRules.standardDeck()));
     }
     private static void bomb(Map<String,Object> rules, PdkAdvancedRules.BombMode mode, int cap) {
         rules.put("bombScoreMode", mode.name()); rules.put("bombScoreCap", cap);

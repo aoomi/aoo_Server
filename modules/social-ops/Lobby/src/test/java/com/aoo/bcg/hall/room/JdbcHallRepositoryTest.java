@@ -24,6 +24,135 @@ import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 class JdbcHallRepositoryTest{
+ @Test void normalFinalExpiryActuallyReleasesOnlyTheOldHallMembershipAndKeepsItsSnapshot()throws Exception{
+  var f=JdbcHallFixture.create(false);
+  String ui="{\"bundle\":\"games-cd101\",\"roomRuleSourceHash\":\""+JdbcHallFixture.SOURCE_HASH+"\",\"scene\":\"Room\"}";
+  f.execute("UPDATE aoo_game_release SET ui_hash='"+JdbcHallFixture.sha256(ui)+"'");
+  f.execute("ALTER TABLE aoo_game_catalog ADD display_name VARCHAR DEFAULT 'room'");
+  f.execute("CREATE TABLE aoo_hall_game_ticket(room_id BIGINT,account_id BIGINT)");
+  f.repository.registerRoom(f.command(902006));
+  f.execute("UPDATE aoo_hall_room SET state='OPEN' WHERE room_id=902006");
+  f.execute("INSERT INTO aoo_hall_game_ticket VALUES(902006,7001),(902007,7002)");
+  f.execute("INSERT INTO aoo_room_snapshot VALUES(902006,'archive')");
+  f.execute("INSERT INTO aoo_hall_room_member VALUES(902007,7002,0,'JOINED',CURRENT_TIMESTAMP,NULL)");
+  assertEquals("FINISHED",f.repository.closeRoom(902006L,"final-room-expired","FINAL_SETTLEMENT_EXPIRED","trace").get("state"));
+  assertEquals("LEFT",f.value("aoo_hall_room_member","status",902006));
+  assertEquals("JOINED",f.value("aoo_hall_room_member","status",902007));
+  assertEquals(0,f.count("aoo_hall_game_ticket",902006));
+  assertEquals(1,f.count("aoo_hall_game_ticket",902007));
+  assertEquals("archive",f.value("aoo_room_snapshot","state_payload",902006));
+  assertEquals("FINISHED",f.repository.closeRoom(902006L,"final-room-expired-again","FINAL_SETTLEMENT_EXPIRED","trace").get("state"));
+ }
+ @Test void allianceEmptyTableChecksScoreBeforeBillingOrCreatingFirstSeat()throws Exception{
+  var f=JdbcHallFixture.create(false);
+  setupAllianceScore(f);
+  var command=scoreCommand(f,902001,"union-desk",100);
+  for(String balance:List.of("0","99.99")){
+   saveAllianceScore(f,"UNION:77",balance,"0",100);
+   try(Connection tx=f.database.getConnection()){
+    tx.setAutoCommit(false);
+    var error=assertThrows(HallError.class,()->com.aoo.bcg.lobby.AllianceRoomEntryScore.requireNewCreate(tx,command));
+    assertEquals("HALL_ALLIANCE_ENTRY_SCORE_INSUFFICIENT",error.code());tx.rollback();
+   }
+   assertEquals("HALL_ALLIANCE_ENTRY_SCORE_INSUFFICIENT",
+     assertThrows(HallError.class,()->f.repository.registerRoom(command)).code());
+   for(String table:List.of("aoo_hall_room","aoo_hall_room_member","aoo_room_rule_lock","aoo_hall_room_entry_policy"))
+    assertEquals(0,f.count(table,902001));
+  }
+  saveAllianceScore(f,"UNION:77","100","0",100);
+  f.repository.registerRoom(command);
+  assertEquals("JOINED",f.value("aoo_hall_room_member","status",902001));
+  assertEquals(1,f.count("aoo_hall_room_entry_policy",902001));
+  saveAllianceScore(f,"UNION:77","0","0",100);
+  f.repository.registerRoom(command); // already committed creator receipt, not a new seat
+  assertEquals(1,f.count("aoo_hall_room_member",902001));
+ }
+ @Test void existingAllianceRoomUsesFrozenMinimumAndResumesAnAlreadyJoinedSeat()throws Exception{
+  var f=JdbcHallFixture.create(false);
+  setupAllianceScore(f);
+  saveAllianceScore(f,"UNION:77","100","99.99",100);
+  f.repository.registerRoom(scoreCommand(f,902002,"union-desk",100));
+  f.execute("UPDATE aoo_hall_room SET state='OPEN' WHERE room_id=902002");
+  saveAllianceScore(f,"UNION:77","100","99.99",200);
+  var admitted=new AtomicInteger();
+  var hall=new JdbcLobbyRepository(f.database,new ObjectMapper(),Clock.systemUTC(),
+    new com.aoo.bcg.lobby.LobbyMembershipAuthorityPort(){
+     public Map<String,Object> join(long room,long account,int seat,String play,String key,String trace,Map<String,Object> data){
+      admitted.incrementAndGet();return Map.of("roomId",room,"accountId",account,"seatNo",seat);
+     }
+     public Map<String,Object> leave(long room,long account,String version,String key,String trace,Map<String,Object> identity){
+      throw new AssertionError("entry must not modify another active seat");
+     }
+    });
+  var error=assertThrows(HallError.class,()->hall.join(7002,"below-entry-902002",902002,"trace"));
+  assertEquals("HALL_ALLIANCE_ENTRY_SCORE_INSUFFICIENT",error.code());
+  assertTrue(error.getMessage().contains("100"));
+  assertEquals(1,f.count("aoo_hall_room_member",902002));assertEquals(0,admitted.get());
+  saveAllianceScore(f,"UNION:77","100","100",200);
+  assertEquals(1,hall.join(7002,"equal-entry-902002",902002,"trace").get("seatNo"));
+  saveAllianceScore(f,"UNION:77","100","0",200);
+  assertEquals(1,hall.join(7002,"same-seat-902002",902002,"trace").get("seatNo"));
+  assertEquals(2,f.count("aoo_hall_room_member",902002));assertEquals(2,admitted.get());
+ }
+ @Test void ordinaryTemplateInAnAllianceClubHasNoScoreGate()throws Exception{
+  var f=JdbcHallFixture.create(false);
+  setupAllianceScore(f);
+  saveAllianceScore(f,"CLUB","0","0",100);
+  f.repository.registerRoom(scoreCommand(f,902003,"union-desk",100));
+  assertEquals("JOINED",f.value("aoo_hall_room_member","status",902003));
+ }
+ @Test void ownerUsesUnallocatedPoolAndPublicCreateUsesTrustedTemplateFloor()throws Exception{
+  var f=JdbcHallFixture.create(false);
+  setupAllianceScore(f);
+  saveAllianceScore(f,"UNION:77","100.01","0",100);
+  var request=new RoomCreateSaga.Command(7004,"owner-alliance-entry-902004",902004L,101,"v1",
+    new RoomCreateSaga.RuleRevision("CD",11,3,JdbcHallFixture.SOURCE_HASH),"1.0.0",1,
+    Map.of("JoinGamePoint",0),
+    new RoomCreateSaga.Scope("CLUB",42,"template-3"),Map.of(),"trace",
+    RoomCreateSaga.CreationOrigin.PUBLIC,"owner-request").withValidatedRules(Map.of("JoinGamePoint",0));
+  try(Connection tx=f.database.getConnection()){
+   tx.setAutoCommit(false);
+   assertEquals("HALL_ALLIANCE_ENTRY_SCORE_INSUFFICIENT",
+     assertThrows(HallError.class,()->JdbcLobbyRepository.authorizeAllianceCreateScore(tx,request)).code());
+   tx.rollback();
+  }
+  saveAllianceScore(f,"UNION:77","100","0",100);
+  try(Connection tx=f.database.getConnection()){
+   tx.setAutoCommit(false);
+   JdbcLobbyRepository.authorizeAllianceCreateScore(tx,request);
+   tx.rollback();
+  }
+ }
+ private static void setupAllianceScore(JdbcHallFixture f)throws Exception{
+  f.execute("ALTER TABLE aoo_game_catalog ADD display_name VARCHAR DEFAULT 'room'");
+  f.execute("ALTER TABLE aoo_hall_room_member ADD UNIQUE(room_id,account_id)");
+  String sortedUi="{\"bundle\":\"games-cd101\",\"roomRuleSourceHash\":\""+JdbcHallFixture.SOURCE_HASH+"\",\"scene\":\"Room\"}";
+  f.execute("UPDATE aoo_game_release SET ui_hash='"+JdbcHallFixture.sha256(sortedUi)+"'");
+  f.execute("CREATE TABLE aoo_hall_idempotency(account_id BIGINT,idempotency_key VARCHAR,operation VARCHAR,response_json CLOB,created_at TIMESTAMP,PRIMARY KEY(account_id,idempotency_key))");
+  f.execute("CREATE TABLE aoo_club_state(club_id BIGINT PRIMARY KEY,state_json CLOB)");
+  f.execute("CREATE TABLE aoo_club_member(club_id BIGINT,player_id BIGINT,member_role VARCHAR,member_status VARCHAR)");
+  f.execute("INSERT INTO aoo_club_member VALUES(42,7001,'MEMBER','ACTIVE'),(42,7002,'MEMBER','ACTIVE'),(42,7004,'OWNER','ACTIVE')");
+ }
+ private static void saveAllianceScore(JdbcHallFixture f,String marker,String first,String second,int templateFloor)throws Exception{
+  var json=new ObjectMapper();var templateRules=json.writeValueAsString(Map.of("JoinGamePoint",templateFloor));
+  String state=json.writeValueAsString(Map.of("id",42,"status","ACTIVE",
+    "settings",Map.of("unionId",77,"unionTotalScore",200,"templateScope.3",marker),
+    "members",Map.of("7001","MEMBER","7002","MEMBER","7004","OWNER"),
+    "memberExtras",Map.of("7001",Map.of("clubCent",new java.math.BigDecimal(first)),
+      "7002",Map.of("clubCent",new java.math.BigDecimal(second)),"7004",Map.of("clubCent",50000)),
+    "templates",List.of(Map.of("id","union-desk","index",3,"rules",templateRules))));
+  try(Connection c=f.database.getConnection();PreparedStatement q=c.prepareStatement("MERGE INTO aoo_club_state KEY(club_id) VALUES(42,?)")){
+   q.setString(1,state);q.executeUpdate();
+  }
+ }
+ private static RoomCreateSaga.Command scoreCommand(JdbcHallFixture f,long room,String template,int floor){
+  var published=f.command(room);
+  return new RoomCreateSaga.Command(published.accountId(),published.requestId(),room,published.gameId(),
+    published.playVersion(),published.ruleRevision(),published.clientVersion(),1,
+    Map.of("playerCount",4,"JoinGamePoint",floor),new RoomCreateSaga.Scope("CLUB",42,template),
+    Map.of(),"trace",RoomCreateSaga.CreationOrigin.CLUB_TEMPLATE_ENTRY,"request-hash")
+    .withValidatedRules(Map.of("playerCount",4,"JoinGamePoint",floor));
+ }
  @Test void normalizedCreateCommandUsesPublishedDefaultsBeforeBillingHandoff() throws Exception{
   JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:normalized_rules_"+UUID.randomUUID().toString().replace("-","")+";MODE=MySQL;DB_CLOSE_DELAY=-1");source.setUser("sa");
   String schema="{\"gameId\":630,\"gameCode\":\"chengdu2999\",\"playVersion\":\"cd299-v1.0.0\",\"roomMeasureKind\":\"DURATION_MINUTES\",\"fields\":[{\"key\":\"roomDurationMinutes\",\"control\":\"radio\",\"defaultValue\":30,\"options\":[30,45,60]},{\"key\":\"maxPlayers\",\"control\":\"number\",\"defaultValue\":8,\"min\":8,\"max\":8,\"step\":1},{\"key\":\"payerMode\",\"control\":\"radio\",\"defaultValue\":\"OWNER\",\"options\":[\"OWNER\"]}]}";
@@ -338,6 +467,7 @@ class JdbcHallRepositoryTest{
    try(Connection c=database.getConnection();Statement s=c.createStatement()){
     s.execute("CREATE TABLE aoo_hall_room(room_id BIGINT PRIMARY KEY,game_id BIGINT,classification_region_code VARCHAR(32),play_version VARCHAR(64),release_id BIGINT,index_generation BIGINT,owner_account_id BIGINT,scope_type VARCHAR(16),club_id BIGINT,club_template_code VARCHAR(64),state VARCHAR(24),route_endpoint VARCHAR(255),rules_json CLOB,created_at TIMESTAMP,updated_at TIMESTAMP)");
     s.execute("CREATE TABLE aoo_game_catalog(game_id BIGINT,game_code VARCHAR(64),display_name VARCHAR(128),status VARCHAR(16))");
+    s.execute("CREATE TABLE aoo_hall_room_entry_policy(room_id BIGINT PRIMARY KEY,club_id BIGINT,union_id BIGINT,minimum_score VARCHAR(85),round_points BOOLEAN DEFAULT FALSE)");
     s.execute("CREATE TABLE aoo_hall_room_member(room_id BIGINT,account_id BIGINT,seat_no INT,status VARCHAR(16),joined_at TIMESTAMP,left_at TIMESTAMP)");
     s.execute("CREATE TABLE aoo_room_authority_route(room_id BIGINT,lifecycle_state VARCHAR(16))");
     s.execute("CREATE TABLE aoo_room_snapshot(room_id BIGINT,state_payload CLOB)");
@@ -380,6 +510,7 @@ class JdbcHallRepositoryTest{
    JdbcDataSource database=new JdbcDataSource();database.setURL("jdbc:h2:mem:hall-v244-"+UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1");database.setUser("sa");
    try(Connection c=database.getConnection();Statement s=c.createStatement()){
     s.execute("CREATE TABLE aoo_hall_room(room_id BIGINT PRIMARY KEY,game_id BIGINT,classification_region_code VARCHAR(32),play_version VARCHAR(64),release_id BIGINT,index_generation BIGINT,owner_account_id BIGINT,scope_type VARCHAR(16),club_id BIGINT,club_template_code VARCHAR(64),state VARCHAR(24),route_endpoint VARCHAR(255),rules_json CLOB,created_at TIMESTAMP,updated_at TIMESTAMP)");
+    s.execute("CREATE TABLE aoo_hall_room_entry_policy(room_id BIGINT PRIMARY KEY,club_id BIGINT,union_id BIGINT,minimum_score VARCHAR(85),round_points BOOLEAN DEFAULT FALSE)");
     s.execute("CREATE TABLE aoo_hall_room_member(room_id BIGINT,account_id BIGINT,seat_no INT,status VARCHAR(16),joined_at TIMESTAMP,left_at TIMESTAMP)");
     s.execute("CREATE TABLE aoo_room_rule_lock(room_id BIGINT PRIMARY KEY,game_id BIGINT,region_code VARCHAR(32),play_version VARCHAR(64),index_generation BIGINT,release_id BIGINT,component_chain CLOB,immutable_rules CLOB,bundle_hash VARCHAR(64),rule_hash VARCHAR(64),component_hash VARCHAR(64),card_codec_version VARCHAR(64),event_interpreter_version VARCHAR(64),protocol_version VARCHAR(64),source_hash VARCHAR(64),snapshot_schema_version VARCHAR(64))");
     s.execute("CREATE TABLE aoo_compiled_index_active(game_id BIGINT,region_code VARCHAR(32),play_version VARCHAR(64),release_id BIGINT,index_generation BIGINT,cache_epoch BIGINT)");

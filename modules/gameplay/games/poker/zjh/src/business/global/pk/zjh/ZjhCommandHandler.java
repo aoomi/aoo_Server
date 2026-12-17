@@ -35,11 +35,11 @@ public final class ZjhCommandHandler implements GameCommandHandler {
         Map<String, Object> body;
         switch (command.msgId()) {
             case SIT -> { table.sit(playerId); body = table.viewFor(playerId); }
-            // Old protocol compatibility remains centralized here; no new client emits JOIN or READY.
+            // Legacy JOIN reserves a seat; READY is a separate authenticated command.
             case JOIN -> { table.sit(playerId); body = table.viewFor(playerId); }
-            case READY -> { requireSeat(table, playerId, command.seatId()); table.ready(command.seatId(), booleanValue(command.body(), "ready")); body = table.viewFor(playerId); }
-            case START -> { requireOwner(table, playerId); requireSeated(table, playerId); table.start(); body = table.viewFor(playerId); }
-            case CONTINUE -> { requireOwner(table, playerId); requireSeated(table, playerId); table.continueRound(); body = table.viewFor(playerId); }
+            case READY -> { if (command.roundNo() != 0) throw new IllegalArgumentException("ZJH_INVALID_FIRST_READY"); requireSeat(table, playerId, command.seatId()); table.ready(command.seatId(), booleanValue(command.body(), "ready")); body = table.viewFor(playerId); }
+            case START -> { requireRoundControl(table, playerId); requireSeated(table, playerId); table.start(); body = table.viewFor(playerId); }
+            case CONTINUE -> { requireRoundControl(table, playerId); requireSeated(table, playerId); table.continueRound(); body = table.viewFor(playerId); }
             case LOOK -> { table.look(requireSeated(table, playerId)); body = table.viewFor(playerId); }
             case BET -> { table.bet(requireSeated(table, playerId), number(command.body(), "amount")); body = table.viewFor(playerId); }
             case PRE_BET -> { table.preBet(requireSeated(table, playerId), number(command.body(), "amount")); body = table.viewFor(playerId); }
@@ -97,8 +97,8 @@ public final class ZjhCommandHandler implements GameCommandHandler {
         if (!(value instanceof Boolean result)) throw new IllegalArgumentException(name + " is required");
         return result;
     }
-    private static void requireOwner(ZjhTable table, long playerId) {
-        if (table.ownerId() != playerId) throw new SecurityException("only room owner may start");
+    private static void requireRoundControl(ZjhTable table, long playerId) {
+        if (!table.scopeBinding.permits(playerId,table.ownerId())) throw new SecurityException("verified seated actor required");
     }
     private static void requireSeat(ZjhTable table, long playerId, int seatId) {
         if (!table.ownsSeat(playerId, seatId)) throw new SecurityException("seat is not owned by authenticated player");

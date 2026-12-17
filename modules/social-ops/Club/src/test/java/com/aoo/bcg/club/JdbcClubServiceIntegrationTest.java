@@ -11,6 +11,108 @@ import java.util.Map;
 import java.math.BigDecimal;
 
 class JdbcClubServiceIntegrationTest {
+    @Test void promoterAndMemberDefaultsUseDurableRecentGameScoreActivity() throws Exception {
+        JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:recent_game_score;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        schema(source); var mapper=new ObjectMapper().findAndRegisterModules();
+        var when=java.time.Instant.parse("2026-12-15T02:00:00Z");
+        var first=Clock.fixed(when,java.time.ZoneOffset.UTC);
+        var next=Clock.fixed(when.plusSeconds(60),java.time.ZoneOffset.UTC);
+        var later=Clock.fixed(when.plusSeconds(120),java.time.ZoneOffset.UTC);
+        var clubs=new JdbcClubService(source,mapper,first);
+        clubs.create("create-recent",98,980,"Recent");
+        clubs.addInvitedMember("join-recent-1",98,980,981);
+        clubs.addInvitedMember("join-recent-2",98,980,982);
+        clubs.addInvitedMember("join-recent-3",98,980,983);
+        clubs.postLedger("club-match:98:900:score:981",98,980,981,BigDecimal.ONE,"MATCH_SCORE");
+        new JdbcClubService(source,mapper,next).postLedger("club-match:98:901:score:982",98,980,982,BigDecimal.ONE.negate(),"MATCH_SCORE");
+        new JdbcClubService(source,mapper,later).postLedger("manual-982",98,980,981,BigDecimal.TEN,"MANUAL");
+        new JdbcClubService(source,mapper,later).postLedger("club-match:98:901:fee:983",98,980,983,BigDecimal.ONE,"ENTRY_FEE");
+        clubs.create("create-other-recent",97,980,"Other");
+        clubs.addInvitedMember("join-other-recent",97,980,983);
+        new JdbcClubService(source,mapper,later).postLedger("club-match:97:902:score:983",97,980,983,BigDecimal.ONE,"MATCH_SCORE");
+        var dispatch=new ClubDispatchService(source,mapper,later);
+        var promotion=(Map<?,?>)dispatch.dispatch(980,"recent-promo","club.CClubPromotionLevelList",Map.of("clubId",98));
+        var members=(java.util.List<?>)dispatch.dispatch(980,"recent-members","club.CClubGetMemberManage",Map.of("clubId",98));
+        for (var rows : java.util.List.of((java.util.List<?>)promotion.get("clubPromotionLevelItemList"),members)) {
+            var order=rows.stream().map(Map.class::cast).map(row->((Number)row.get("pid")).longValue()).toList();
+            assertEquals(java.util.List.of(982L,981L,980L,983L),order);
+            assertEquals(when.plusSeconds(60).toEpochMilli(),((Map<?,?>)rows.get(0)).get("lastGameScoreChangeAt"));
+            assertEquals(when.toEpochMilli(),((Map<?,?>)rows.get(1)).get("lastGameScoreChangeAt"));
+            assertEquals(0L,((Map<?,?>)rows.get(3)).get("lastGameScoreChangeAt"));
+        }
+    }
+
+    @Test void teamTotalFollowsLiveCarryAndOnlyConfirmedSameClubDescendants()throws Exception{
+        JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:team_live_cents;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        schema(source);
+        var json=new ObjectMapper().findAndRegisterModules();
+        var clock=Clock.systemUTC();
+        var service=new JdbcClubService(source,json,clock);
+        service.create("team-create",77,1,"team");
+        for(long id:new long[]{2,3,4,5})service.addInvitedMember("team-member-"+id,77,1,id);
+        service.create("outside-club",78,6,"other");
+        service.addInvitedMember("outside-member",78,6,2);
+        service.update("set-team-wallets",77,state->{
+            var extra=Map.of(1L,teamWallet(0,false,"2.25"),2L,teamWallet(2,true,"10.50"),
+                    3L,teamWallet(2,false,"-4.25"),4L,teamWallet(3,false,"1.00"),
+                    5L,teamWallet(1,false,"100"),6L,teamWallet(2,false,"99999"));
+            var settings=Map.<String,Object>of("unionId",9,"unionTotalScore",999999,
+                    "personalWarningStatus.2",1,"teamWarningStatus.2",1,"teamWarning.2",new BigDecimal("123.45"));
+            return JdbcClubService.copy(state,state.name(),state.status(),state.members(),state.templates(),
+                    state.tables(),state.invites(),state.records(),state.ledger(),settings,state.applications(),
+                    extra,state.groupings(),state.roomBans(),state.viewedRooms());
+        });
+        service.update("outside-wallets",78,state->JdbcClubService.copy(state,state.name(),state.status(),
+                state.members(),state.templates(),state.tables(),state.invites(),state.records(),state.ledger(),
+                state.settings(),state.applications(),Map.of(2L,teamWallet(6,false,"8080")),state.groupings(),
+                state.roomBans(),state.viewedRooms()));
+        var dispatch=new ClubDispatchService(source,json,clock);
+        assertTeamAmount("7.25",teamRow(dispatch,1,77,2));
+        assertTeamAmount("109.50",teamRow(dispatch,1,77,1));
+        for(int round=1;round<=2;round++){
+            try(var tx=source.getConnection()){
+                tx.setAutoCommit(false);
+                service.applyVerifiedRound(tx,77,9,"club-round:77:700:"+round+":score",
+                        Map.of(2L,new BigDecimal("5"),5L,new BigDecimal("-5")));
+                tx.commit();
+            }
+            var row=teamRow(dispatch,2,77,2);
+            assertTeamAmount(round==1?"12.25":"17.25",row);
+            assertEquals(new BigDecimal("123.45"),new BigDecimal(row.get("teamWarning").toString()));
+            assertEquals(1,row.get("personalWarningStatus"));
+            assertEquals(1,row.get("teamWarningStatus"));
+            assertTeamAmount(round==1?"12.25":"17.25",teamRow(dispatch,2,77,2));
+        }
+        assertTeamAmount("109.50",teamRow(dispatch,1,77,1)); // exactly +5/-5 twice, no team wallet
+        assertTeamAmount("8080",teamRow(dispatch,2,78,2));
+        assertThrows(SecurityException.class,()->teamRow(dispatch,1,78,2));
+        service.update("corrupt-cycle-probe",77,state->{
+            var extras=new LinkedHashMap<>(state.memberExtras());
+            extras.put(2L,teamWallet(4,true,"20.50")); // 2→4→3→2
+            return JdbcClubService.copy(state,state.name(),state.status(),state.members(),state.templates(),
+                    state.tables(),state.invites(),state.records(),state.ledger(),state.settings(),state.applications(),
+                    extras,state.groupings(),state.roomBans(),state.viewedRooms());
+        });
+        assertFalse(teamRow(dispatch,2,77,2).containsKey("sumClubCent"));
+        assertTeamAmount("92.25",teamRow(dispatch,1,77,1)); // malformed disconnected team not borrowed
+        assertEquals(4,service.get(77).ledger().size());
+    }
+
+    private static JdbcClubService.MemberExtraState teamWallet(long parent,boolean captain,String carry){
+        return new JdbcClubService.MemberExtraState("",captain,parent,new BigDecimal(carry),
+                new BigDecimal("7777"),new BigDecimal("555"),0);
+    }
+
+    private static Map<?,?> teamRow(ClubDispatchService dispatch,long actor,long club,long pid){
+        var result=(Map<?,?>)dispatch.dispatch(actor,"team-list","club.CClubPromotionLevelList",Map.of("clubId",club));
+        return ((java.util.List<?>)result.get("clubPromotionLevelItemList")).stream().map(Map.class::cast)
+                .filter(row->((Number)row.get("pid")).longValue()==pid).findFirst().orElseThrow();
+    }
+
+    private static void assertTeamAmount(String value,Map<?,?> row) {
+        assertEquals(0,new BigDecimal(value).compareTo(new BigDecimal(row.get("sumClubCent").toString())));
+    }
+
     @Test void promotionColumnsPersistWithWhitelistAndRowsNeverInventUnavailableStatistics() throws Exception {
         JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:promotion_columns;MODE=MySQL;DB_CLOSE_DELAY=-1");
         schema(source);var mapper=new ObjectMapper().findAndRegisterModules();var clock=Clock.systemUTC();
@@ -41,7 +143,8 @@ class JdbcClubServiceIntegrationTest {
         assertEquals(2L,subordinateRow.get("winner"),"one sole maximum plus one tied maximum");
         assertTrue(ownerRow.containsKey("clubCent"));
         assertTrue(ownerRow.containsKey("personalClubCentWarning"));
-        for(String unavailable:java.util.List.of("scorePoint","sportsPointConsume","sumClubCent","sumSportsPoint","clubCentWarning","sportsPointWarning")) {
+        assertEquals(BigDecimal.ZERO,ownerRow.get("sumClubCent"));
+        for(String unavailable:java.util.List.of("scorePoint","sportsPointConsume","sumSportsPoint","clubCentWarning","sportsPointWarning")) {
             assertFalse(ownerRow.containsKey(unavailable),unavailable+" must not be fabricated from another metric");
         }
 

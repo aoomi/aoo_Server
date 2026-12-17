@@ -116,7 +116,7 @@ public interface PdkScoringPolicy {
     private static void applyBombTransfers(PdkSettlementContext context,
             PdkAdvancedRules rules, Map<Integer,Long> seats) {
         PdkAdvancedRules.BombMode mode = rules.bombScore().mode();
-        if(mode==PdkAdvancedRules.BombMode.CHENGDU_REFERENCE_EFFECTIVE_BOMBS){
+        if(mode==PdkAdvancedRules.BombMode.EFFECTIVE_BOMBS){
             // NewServer PDKRoom.java: remaining-score branch. Each loser receives
             // points * base * (its effective bombs - everyone else's) * (players - 1).
             // The round winner takes the negative sum, rather than pairwise transfers.
@@ -147,7 +147,8 @@ public interface PdkScoringPolicy {
                 && mode != PdkAdvancedRules.BombMode.FIXED_POINTS) return;
         long unit = mode == PdkAdvancedRules.BombMode.FIXED_POINTS
                 ? Math.multiplyExact((long) rules.bombScore().points(), rules.baseScore())
-                : rules.bombScore().points();
+                // PAIRWISE is an absolute whole-point award, not a multiple of the room base.
+                : Math.multiplyExact((long) rules.bombScore().points(), context.scoreScale());
         var ordered = context.players().keySet().stream().sorted().toList();
         // Each bomb is paid for by every other seat, regardless of who won the hand.
         for (int first = 0; first < ordered.size(); first++)

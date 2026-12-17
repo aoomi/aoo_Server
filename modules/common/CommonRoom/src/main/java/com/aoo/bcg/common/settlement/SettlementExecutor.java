@@ -10,6 +10,13 @@ public final class SettlementExecutor {
         this.repository = Objects.requireNonNull(repository, "repository");
     }
 
+    public SettlementResult persistRoundWithin(java.sql.Connection connection,SettlementResult result) throws Exception {
+        SettlementValidator.validate(result,result.roomId(),result.roundNo(),result.playVersion(),SettlementBalancePolicy.ZERO_SUM);
+        if(!(repository instanceof JdbcSettlementRepository jdbc))
+            throw new IllegalStateException("transactional JDBC settlement is required");
+        return jdbc.saveWithin(connection,SettlementBusinessId.round(result.roomId(),result.roundNo(),result.playVersion()),result);
+    }
+
     public SettlementResult execute(SettlementScope scope, SettlementBalancePolicy balancePolicy,
             long roomId, int roundNo, String playVersion, SettlementResult result) {
         Objects.requireNonNull(scope, "scope");

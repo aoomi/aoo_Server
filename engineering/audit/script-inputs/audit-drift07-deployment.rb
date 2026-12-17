@@ -45,19 +45,11 @@ current_entries_valid = current_services.all? do |service|
     service['resources']['cpuLimit'] && service['resources']['memoryLimit']
 end
 
-compatibility_entry = compatibility_workloads.find do |workload|
-  workload.is_a?(Hash) && workload['name'] == 'cdxzmj'
+# Development publishes no retired Chengdu compatibility workload.
+compatibility_contract_ok = compatibility_workloads.none? do |workload|
+  !workload.is_a?(Hash) || workload['name'] == 'cdxzmj' ||
+    Array(workload['allowedGameIds']).map(&:to_s).include?('516')
 end
-
-compatibility_contract_ok = compatibility_workloads.count { |workload| workload.is_a?(Hash) && workload['name'] == 'cdxzmj' } == 1 &&
-  compatibility_entry.is_a?(Hash) &&
-  compatibility_entry['mode'] == 'compatibility' &&
-  compatibility_entry['currentProduction'] == false &&
-  compatibility_entry['render'] == false &&
-  compatibility_entry['recoveryOnly'] == true &&
-  compatibility_entry['admission'] == 'deny-current-production' &&
-  compatibility_entry['allowedGameIds'] == [516] &&
-  compatibility_entry['allowedPlayVersions'] == ['legacy-equivalent-1']
 
 external_facilities = Array(catalog['externalFacilities'])
 managed_facilities = Array(catalog['managedFacilities'])

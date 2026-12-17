@@ -37,7 +37,15 @@ public final class GameRegistry {
 
     public synchronized void register(GameProvider provider) {
         GameDescriptor descriptor = provider.descriptor();
-        if (mode == RegistrationMode.PRODUCTION) GameIdentityPolicy.requireProduction(descriptor);
+        if (mode == RegistrationMode.PRODUCTION) {
+            GameIdentityPolicy.requireProduction(descriptor);
+            if (ChengduMahjongIdentity.find(descriptor).filter(ChengduMahjongIdentity.NUMBERED::equals).isPresent()) {
+                GameIdentityPolicy.requireCurrentPublished(descriptor.gameId(),descriptor.version());
+            }
+        }
+        if (mode == RegistrationMode.COMPATIBILITY && GameIdentityPolicy.isRetiredProviderId(descriptor.gameId())) {
+            GameRegistryFactory.requireCompatibilityIdentity(descriptor);
+        }
         if (runtimeMetadataProjection != null) {
             RuntimeMetadataProjectionValidator.validate(descriptor, runtimeMetadataProjection);
         }

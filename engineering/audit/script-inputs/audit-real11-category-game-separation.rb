@@ -9,7 +9,6 @@ category_paths = {
   'WordCard' => 'long-card/compatibility/WordCard'
 }
 game_paths = {
-  'CDXZMJ' => 'mahjong/CDXZMJ',
   'SCJYMJ' => 'mahjong/SCJYMJ',
   'XCPDK' => 'poker/PDK',
   'ZJH' => 'poker/zjh',
@@ -22,7 +21,6 @@ provider_sources = game_paths.to_h { |name, path| [name, Dir[File.join(root, "mo
 category_poms = category_paths.to_h { |name, path| [name, File.read(File.join(root, "modules/gameplay/games/#{path}/pom.xml"))] }
 game_poms = game_paths.to_h { |name, path| [name, File.read(File.join(root, "modules/gameplay/games/#{path}/pom.xml"))] }
 expected = {
-  'CDXZMJ' => 'game-category-mahjong',
   'SCJYMJ' => 'game-category-mahjong',
   'XCPDK' => 'game-category-poker',
   'ZJH' => 'game-category-poker',

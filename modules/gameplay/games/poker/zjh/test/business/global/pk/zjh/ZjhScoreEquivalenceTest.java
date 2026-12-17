@@ -232,14 +232,18 @@ final class ZjhScoreEquivalenceTest {
         assertThrows(IllegalStateException.class, () -> table.bet(folded, 1));
     }
 
-    @Test void x35_timeoutFoldsSeat() { // X35, D07
-        ZjhTable table = started(RULES, 3);
-        int timedOut = table.operatorSeat();
-        Map<String, Object> snapshot = mutableSnapshot(table);
+    @Test void x35_timeoutAfterRestoreDoesNotReplaceTheHumanFold() { // X35: current human-control policy
+        ZjhTable live = started(RULES, 3);
+        int timedOut = live.operatorSeat();
+        Map<String, Object> snapshot = mutableSnapshot(live);
         snapshot.put("operationDeadlineEpochMillis", 0L);
-        table = ZjhTable.restore(table.roomId(), snapshot);
-        table.timeout(timedOut, 0L);
-        assertEquals(false, seatState(table, timedOut).get("active"));
+        ZjhTable table = ZjhTable.restore(live.roomId(), snapshot);
+        var before=table.authoritativeState();
+        assertThrows(IllegalStateException.class,()->table.timeout(timedOut,0L));
+        assertEquals(before,table.authoritativeState());
+        assertEquals(true,seatState(table,timedOut).get("active"));
+        table.fold(timedOut);
+        assertEquals(false,seatState(table,timedOut).get("active"));
     }
 
     @Test void x36_reconnectViewDeltaUnchanged() { // X36

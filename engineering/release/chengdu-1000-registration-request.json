@@ -1,0 +1,27 @@
+{
+  "status": "PENDING_LITERAL_REGISTRATION",
+  "activationAllowed": false,
+  "baselineSha256": "d96312208aec77f30eea336213729529807ca4cfa959c4fd8f12745f071069b7",
+  "previousSourceHash": "0fe74bf0ddc3526fa1d02a80c9e474678807153f8089aab7db15c598422be8e5",
+  "gameId": 1000,
+  "gameCode": "mahjong1000",
+  "playVersion": "mahjong1000-v1.0.0",
+  "baselineXml": {
+    "work/runtime-backups/mj-dingque-publication.yJlWhLP5/old-xml/chessAreaRule_1000_chengdu_mahjong.xml": "5aaa0398fcb1defaaf44bf7259ac6cfb4c3cb011b55080b2d99eb106477bdf02",
+    "work/runtime-backups/mj-dingque-publication.yJlWhLP5/old-xml/chessAreaRule_2000_chengdu_paodekuai.xml": "6be0ed5cf6abb1a613c2e8c14005d8c8897013d8771ce5ec82b0f8d13b26988a",
+    "work/runtime-backups/mj-dingque-publication.yJlWhLP5/old-xml/chessGame_1_allgame.xml": "0b8b1473a6febac5d7d67130cfaeff278f3ca283877e96047815db3d5adcbdc9",
+    "work/runtime-backups/mj-dingque-publication.yJlWhLP5/old-xml/chessRoomCardCost_6000_chengdu_mahjong.xml": "6183299100faffae5b458b648f3f4f336e173af55da675004ae60b12e150872c",
+    "work/runtime-backups/mj-dingque-publication.yJlWhLP5/old-xml/chessRoomCardCost_7000_chengdu_paodekuai.xml": "e8d2b6d8f76c1c77cf59ced6acada2da383671ff35ed62a37ebda5f4097f3470",
+    "work/runtime-backups/mj-dingque-publication.yJlWhLP5/old-xml/chessRule_5000_all_game.xml": "b4f3e078620793bc7d33bc46decf48666804bf3832c7d87c44e9a67dac69fbfa",
+    "work/runtime-backups/mj-dingque-publication.yJlWhLP5/old-xml/chessRule_5100_mahjong.xml": "623ae4d8d9f0af2cf021f59cf5acb2ac3ca51b891c9921f1bdb93204c888106b",
+    "work/runtime-backups/mj-dingque-publication.yJlWhLP5/old-xml/chessRule_5200_paodekuai.xml": "2a1d9b126eb9826cb559b1ed0dcec6cc69632ac7fbae79e83f56679611bd30bf"
+  },
+  "candidateProviderClass": "com.aoo.bcg.mahjong.CatalogMahjongFamilyProvider",
+  "candidateArtifact": "Server/modules/gameplay/games/mahjong/target/game-category-mahjong-1.0.0-SNAPSHOT.jar",
+  "candidateArtifactSha256": "9257b0139239abadde027e3958e6d8df61537368e18147110d258a5ab2dc812e",
+  "requestedFields": [
+    "releaseId",
+    "indexGeneration",
+    "releaseVersion"
+  ]
+}

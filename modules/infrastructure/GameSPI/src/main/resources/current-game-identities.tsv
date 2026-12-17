@@ -2,7 +2,7 @@ gameId	gameCode	playVersion	family
 5	quanguo2998	nn-v1.0.0	poker:betting
 9	quanguo2997	zjh-v1.0.0	poker:compare-hand
 2999	chengdu2999	cx-v1.0.0	poker:cx
-1001	chengdu1001	chengdu1001-v1.0.0	mahjong:xue-zhan
+1000	mahjong1000	mahjong1000-v1.0.0	mahjong:xue-zhan
 2001	chengdu2001	chengdu2001-v1.0.0	poker:pao-de-kuai
 2002	neijiang2002	neijiang2002-v1.0.0	poker:pao-de-kuai
 2003	liangshan2003	liangshan2003-v1.0.0	poker:pao-de-kuai

@@ -232,7 +232,9 @@ class NnXqpEquivalenceVectorTest {
   }
 
   private static NnSession session(NnRules rules, long roomId) {
-    return new NnSession(roomId, 1001, 77, rules);
+    var game=new NnSession(roomId, 1001, 77, rules);
+    game.scopeBinding.bind(game.creatorAccount(),1001,true);
+    return game;
   }
 
   private static NnSession startedSession(long roomId) {

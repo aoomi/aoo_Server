@@ -71,15 +71,10 @@ final class JianyangPdkEquivalentRulesTest {
                 rankComparison.recognize(TRIPLE_PAIR, null), null));
 
         assertEquals(PaoDeKuaiConfig.AttachmentMode.EITHER,
-                ChengduPdkRules.defaults().tripleAttachmentMode());
+                PdkStandardRules.defaults().tripleAttachmentMode());
         assertEquals(PaoDeKuaiConfig.AttachmentMode.EITHER,
                 new NeijiangPdkRules().defaults().tripleAttachmentMode());
-        LiangshanPdkRules liangshan = new LiangshanPdkRules();
-        assertEquals(PaoDeKuaiConfig.AttachmentMode.DISABLED,
-                liangshan.defaults().tripleAttachmentMode());
         assertEquals(PaoDeKuaiConfig.AttachmentMode.SINGLE_OR_PAIR,
-                PdkPublishedRuleOptions.apply(liangshan.authoritativeRules(Map.of(
-                        "playRule", List.of("triple_with_one")), 2), liangshan.defaults())
-                        .tripleAttachmentMode());
+                XmlFixture.config("liangshan2003").tripleAttachmentMode());
     }
 }

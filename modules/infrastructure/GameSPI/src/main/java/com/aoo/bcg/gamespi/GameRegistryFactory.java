@@ -14,8 +14,6 @@ import java.util.function.Predicate;
  */
 public final class GameRegistryFactory {
     private static final Set<CompatibilityIdentity> HISTORICAL_COMPATIBILITY_ALLOWLIST = Set.of(
-            new CompatibilityIdentity(516, "chengdu1001", GameCategory.MAHJONG,
-                    "mahjong-xue-zhan", RegionScope.CITY, "SC", "CD", "legacy-equivalent-1"),
             new CompatibilityIdentity(618, "xcpdk", GameCategory.POKER,
                     "poker:pao-de-kuai", RegionScope.CITY, "AH", "XC", "legacy-equivalent-1"),
             new CompatibilityIdentity(628, "scjymj", GameCategory.MAHJONG,

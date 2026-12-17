@@ -5,7 +5,7 @@ errors = []
 mahjong = File.read('server/Games/Mahjong/src/main/java/com/aoo/bcg/mahjong/MahjongAuthoritativeSession.java')
 poker = File.read('server/Games/Poker/src/main/java/com/aoo/bcg/poker/PokerAuthoritativeSession.java')
 god = File.read('server/gameServer/src/business/global/mj/set/GodInfo.java')
-provider_paths = %w[Games/Mahjong/CDXZMJ Games/Mahjong/SCJYMJ Games/Poker/PDK Games/Poker/ZJH Games/Poker/ZYPK]
+provider_paths = %w[Games/Mahjong/SCJYMJ Games/Poker/PDK Games/Poker/ZJH Games/Poker/ZYPK]
 providers = provider_paths.flat_map { |path| Dir["server/#{path}/src/**/*GameProvider.java"] }.map { |p| File.read(p) }.join("\n")
 poker_catalog = File.read('server/Games/Poker/src/main/java/com/aoo/bcg/poker/PokerCatalogRuntimeRegistry.java')
 

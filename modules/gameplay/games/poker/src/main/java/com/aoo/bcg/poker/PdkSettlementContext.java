@@ -1,5 +1,6 @@
 package com.aoo.bcg.poker;
 
+import com.aoo.bcg.gamespi.RoomBaseScoreValue;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,8 +14,21 @@ public record PdkSettlementContext(long roomId, int roundNo, String playVersion,
         Map<Integer,List<Integer>> hands, Map<Integer,Integer> plays,
         Map<Integer,Integer> bombs, Map<Integer,Integer> playedCardCounts,
         Map<Integer,Integer> initialPatternCounts, int jinHuaWinnerSeat,
-        int competeDealerSeat, PokerRuleProfile ruleProfile, PaoDeKuaiConfig config) {
+        int competeDealerSeat, PokerRuleProfile ruleProfile, PaoDeKuaiConfig config, int scoreScale) {
+    public PdkSettlementContext(long roomId, int roundNo, String playVersion,
+            int winnerSeat, int initialLeadSeat, Map<Integer,Long> players,
+            Map<Integer,List<Integer>> hands, Map<Integer,Integer> plays,
+            Map<Integer,Integer> bombs, Map<Integer,Integer> playedCardCounts,
+            Map<Integer,Integer> initialPatternCounts, int jinHuaWinnerSeat,
+            int competeDealerSeat, PokerRuleProfile ruleProfile, PaoDeKuaiConfig config) {
+        this(roomId, roundNo, playVersion, winnerSeat, initialLeadSeat, players, hands,
+                plays, bombs, playedCardCounts, initialPatternCounts, jinHuaWinnerSeat,
+                competeDealerSeat, ruleProfile, config, 1);
+    }
+
     public PdkSettlementContext {
+        if (scoreScale != 1 && scoreScale != RoomBaseScoreValue.SCALE)
+            throw new IllegalArgumentException("invalid PDK score scale");
         players = Map.copyOf(players);
         Map<Integer,List<Integer>> copiedHands = new LinkedHashMap<>();
         hands.forEach((seat, cards) -> copiedHands.put(seat, List.copyOf(cards)));

@@ -101,11 +101,9 @@ public final class JdbcRoomChargeCoordinator {
             // Unique insertion loser performs one read after rollback, never a second debit attempt.
             if(!"23000".equals(failure.sqlState))throw failure;
             return transaction(connection -> {
-                verifyBound(connection,bound);
-                verifyPayer(connection,operation,subject);
-                Charge winner=read(connection,operation.requestId(),true);
+                Charge winner=lockExistingOrVerifyPayer(connection,operation,subject,bound);
                 if(winner==null)throw failure;
-                requireSame(winner,operation,subject);return winner;
+                return winner;
             });
         }
     }
@@ -129,12 +127,28 @@ public final class JdbcRoomChargeCoordinator {
     static void requireCallerTransaction(Connection connection)throws SQLException {
         if(Objects.requireNonNull(connection).getAutoCommit())throw new IllegalStateException("caller transaction required");
     }
+    private Charge lockExistingOrVerifyPayer(Connection connection,RoomChargeOperation operation,Subject subject,
+            RoomBillingSourceBinding.BoundIntent bound)throws SQLException {
+        verifyBound(connection,bound);
+        if(bound==null)verifyPayer(connection,operation,subject);
+        Charge original=read(connection,operation.requestId(),true);
+        if(original!=null){
+            requireSame(original,operation,subject);
+            // Exact durable source + original ledger record take precedence over
+            // current organization roles; a retry cannot charge another account.
+            return original;
+        }
+        if(bound!=null){
+            if(operation.payerMode()==RoomChargeOperation.Payer.AA)
+                throw new SecurityException("new room cannot be split billed");
+            verifyPayer(connection,operation,subject);
+        }
+        return null;
+    }
     private Charge reserveAt(Connection connection,RoomChargeOperation operation,Subject subject,
             RoomBillingSourceBinding.BoundIntent bound,RoomBillingSourceBinding.AuthorityReference authority,RoomAaCreation.PolicyIdentity creationPolicy)throws SQLException {
-        verifyBound(connection,bound);
-        verifyPayer(connection,operation,subject);
-        Charge original=read(connection,operation.requestId(),true);
-        if(original!=null) { requireSame(original,operation,subject);return original; }
+        Charge original=lockExistingOrVerifyPayer(connection,operation,subject,bound);
+        if(original!=null)return original;
         var policy=creationPolicy!=null?policies.loadAtPublication(connection,operation,authority,clock.instant(),creationPolicy.publicationId()):bound==null?policies.load(connection,operation):policies.load(connection,bound,clock.instant());
         if(creationPolicy!=null&&(!creationPolicy.snapshot().equals(policy)||!creationPolicy.policyKey().equals(RoomChargeOperation.hash(operation.gameId(),operation.playVersion(),operation.regionCode(),operation.kind(),operation.context(),operation.playerCount(),operation.measureKind(),operation.measureValue(),operation.payerMode(),0L))))
             throw new IllegalArgumentException("AA creation policy identity conflict");
@@ -231,7 +245,9 @@ public final class JdbcRoomChargeCoordinator {
     }
     private static void requireSame(Charge charge,RoomChargeOperation operation,Subject subject) {
         if(charge.commandHash()==null)throw new IllegalStateException("UNMIGRATED_LEGACY");
-        if(!charge.commandHash().equals(commandHash(operation,subject)))throw new IllegalArgumentException("operation identity conflict");
+        if(!charge.commandHash().equals(commandHash(operation,subject))
+                || charge.payerId()!=operation.payerId() || charge.roomId()!=operation.roomId())
+            throw new IllegalArgumentException("operation identity conflict");
     }
     private Charge read(Connection connection,String requestId,boolean lock)throws SQLException {
         try(var s=connection.prepareStatement("SELECT request_id,command_hash,account_id,room_id,currency_code,amount,refunded_minor,state,policy_publication_id,policy_snapshot,confirmation_id,confirmation_hash FROM aoo_room_billing_reservation WHERE request_id=?"+(lock?" FOR UPDATE":""))) {

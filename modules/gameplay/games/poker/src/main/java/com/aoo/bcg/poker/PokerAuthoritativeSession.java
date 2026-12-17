@@ -10,23 +10,38 @@ import java.util.*;
 
 /** 跑得快唯一权威房间状态机。生命周期、座位、轮转、牌权、超时、重连、回放和解散均在此闭环； 地方牌型与算分只能经 PdkVariantPolicy 注入，避免形成地区状态机或反向依赖。 */
   public final class PokerAuthoritativeSession
-    implements AuthoritativeGameSession, DevelopmentActionPlanner,
+    implements AuthoritativeGameSession, com.aoo.bcg.gamespi.WaitingSeatAuthority, DevelopmentActionPlanner,
         CommonRoomPublicViewProvider,
         RoomLifecycleAuthority,
         ParticipantPresenceAuthority,
-        RoomAdmissionAuthority {
+        RoomAdmissionAuthority, ScoredRoundAuthority, AutomaticNextRoundAuthority, com.aoo.bcg.common.room.RoomOwnerBinding.Bound {
+    private final com.aoo.bcg.common.room.RoomOwnerBinding.Scope scopeBinding = new com.aoo.bcg.common.room.RoomOwnerBinding.Scope();
+    @Override public com.aoo.bcg.common.room.RoomOwnerBinding.Scope roomScope() { return scopeBinding; }
+    @Override public long roomCreator() { return ownerId; }
+
+  @Override public synchronized RoomSocialDispatch.Roster roomSocialRoster(Map<String,Object> authorityState) {
+    var governance = family.rules().config().advancedRules().governance();
+    return new RoomSocialDispatch.Roster(players, observers.values(),
+        governance.textChatEnabled(), governance.interactionEnabled());
+  }
+
   private static final System.Logger LOGGER = System.getLogger(PokerAuthoritativeSession.class.getName());
   private static final Map<String, Boolean> DEFAULT_UI_CAPABILITIES =
       Map.of("addDouble", false, "robDoor", false, "openCard", false, "manualStart", false);
   private static final Duration DISSOLVE_VOTE_TIMEOUT = Duration.ofSeconds(120);
-  /** FLOATING keeps the landed terminal hand visible for 1.5 seconds before the next deal. */
-  private static final Duration FLOATING_SETTLEMENT_NEXT_ROUND_DELAY = Duration.ofMillis(1500);
+  private static final Duration FLOATING_SETTLEMENT_NEXT_ROUND_DELAY =
+      com.aoo.bcg.gamespi.RoundSettlementPresentation.FLOATING.displayDuration();
+  private static final Set<String> PUBLISHED_PDK_VERSIONS = java.util.stream.IntStream.rangeClosed(2001,2028)
+      .mapToObj(GameIdentityPolicy::currentById).flatMap(Optional::stream)
+      .filter(id -> "poker:pao-de-kuai".equals(id.family()))
+      .map(GameIdentityPolicy.PublishedIdentity::playVersion)
+      .collect(java.util.stream.Collectors.toUnmodifiableSet());
   private final long roomId, seed;
   /** Seed used by the current dealt round; persisted for recovery and audit. */
   private long currentRoundSeed;
   /** Monotonic deal identity, including an aborted pre-deal dealer competition. */
   private long shuffleSequence;
-  private long ownerId;
+  private final long ownerId;
   private final int seatLimit, roundLimit;
   private Integer previousWinnerSeat;
   private final PdkVariantPolicy policy;
@@ -68,8 +83,19 @@ import java.util.*;
       roundNo;
   private boolean roundScored, competeDealerPhase, automaticNextRoundCancelled;
   private boolean referenceAutomaticOperation;
+  // Process-local proof only. A room restore/rebind must not invent continuous presence.
+  private final Set<Long> connectedPopupParticipants = new HashSet<>();
+  private int continuousPopupOfferRound;
+
+  private PokerTurnState checkedResponseState;
+  private boolean checkedResponseContainsLegalPlay;
   private PokerTurnState state;
   private final AuthoritativeTimeSource time = AuthoritativeTimeSource.systemUtc();
+  // Independent of the per-turn timer. The published round duration is separate from turn expiry.
+  private static final int PUBLISHED_ROUND_LIMIT_SECONDS = 86_400;
+  private static final String ROUND_LIMIT_AT = "roundLimitAtEpochMillis";
+  private boolean publishedRoundLimit;
+  private long roundLimitAtEpochMillis;
   private OperationDeadline deadline = OperationDeadline.none();
   private OperationDeadline nextRoundDeadline = OperationDeadline.none();
   private long nextRoundDeadlineStateVersion = -1;
@@ -144,6 +170,27 @@ import java.util.*;
     ensureStatistics(0);
   }
 
+  PokerAuthoritativeSession enablePublishedRoundLimit() {
+    publishedRoundLimit = family.rules().config().advancedRules().governance().declaredRoundTimeoutSeconds()
+        == PUBLISHED_ROUND_LIMIT_SECONDS;
+    // Missing legacy timestamps must never be invented at restore time.
+    if (!publishedRoundLimit || state == null || roundFinished() || competeDealerPhase || dissolved)
+      roundLimitAtEpochMillis = 0;
+    return this;
+  }
+
+  private void armPublishedRoundLimit() {
+    if (publishedRoundLimit && roundLimitAtEpochMillis == 0L)
+      roundLimitAtEpochMillis = Math.addExact(time.epochMillis(), Duration.ofSeconds(PUBLISHED_ROUND_LIMIT_SECONDS).toMillis());
+  }
+
+  private boolean publishedRoundLimitReached(java.time.Instant now) {
+    return publishedRoundLimit && roundLimitAtEpochMillis > 0L && !dissolved
+        && state != null && !competeDealerPhase && !roundFinished()
+        && now.toEpochMilli() >= roundLimitAtEpochMillis
+        && players.values().stream().anyMatch(id -> id > 0);
+  }
+
   private void ensureStatistics(int seat) {
     winCounts.putIfAbsent(seat, 0);
     loseCounts.putIfAbsent(seat, 0);
@@ -164,6 +211,24 @@ import java.util.*;
     return new CommonRoomPublicView(seatLimit, viewerSeat == null ? -1 : viewerSeat, seats);
   }
 
+  private static void requireCurrentSnapshot(Map<String,Object> snapshot) {
+    for (String field : List.of("stateVersion", "trickId", "shuffleSequence", "currentRoundSeed",
+        "roundNo", "roundLimit", "bankerSeat", "initialLeadSeat")) {
+      if (!(snapshot.get(field) instanceof Number))
+        throw new IllegalStateException("missing current PDK field: " + field);
+    }
+    if (!(snapshot.get("variantPolicyId") instanceof String)
+        || !(snapshot.get("roundScored") instanceof Boolean)
+        || !(snapshot.get("readySeats") instanceof Collection<?>)
+        || !(snapshot.get("players") instanceof Map<?,?>)
+        || !(snapshot.get("operationDeadline") instanceof Map<?,?>)
+        || !(snapshot.get("playedCardsBySeat") instanceof Map<?,?>)
+        || !(snapshot.get("tableOperations") instanceof Collection<?>)
+        || !(snapshot.get("undealtCards") instanceof Collection<?>)
+        || !(snapshot.get("playHistory") instanceof Collection<?>))
+      throw new IllegalStateException("invalid current PDK snapshot");
+  }
+
   public static PokerAuthoritativeSession restore(Map<String, Object> s, PaoDeKuaiFamily family) {
     return restore(s, PdkVariantPolicy.standard(family));
   }
@@ -173,6 +238,7 @@ import java.util.*;
     if (!family.profile().version().equals(String.valueOf(s.get("ruleVersion")))
         || !family.ruleSnapshotKey().equals(String.valueOf(s.get("ruleSnapshotKey"))))
       throw new IllegalStateException("rule snapshot mismatch");
+    if (family.usesXmlOpening()) requireCurrentSnapshot(s);
     if (s.containsKey("variantPolicyId")
         && !policy.policyId().equals(String.valueOf(s.get("variantPolicyId"))))
       throw new IllegalStateException("variant policy mismatch");
@@ -259,19 +325,21 @@ import java.util.*;
     x.lastActions.putAll(lastActions(s.get("lastActions")));
     x.tableOperations.addAll(tableOperations(s.get("tableOperations")));
     // Older recovery snapshots omitted playHistory. Preserve the committed
-    // ledger's ordinals and faces; an unrecorded historical time stays zero.
-    if (x.playHistory.isEmpty()) {
+    // ledger's ordinals and faces without assigning a time to unrecorded plays.
+    if (!family.usesXmlOpening() && x.playHistory.isEmpty()) {
       for (Map<String,Object> operation : x.tableOperations) {
         if (!"play".equals(operation.get("action"))) continue;
-        x.playHistory.add(Map.of(
+        var play = new LinkedHashMap<String,Object>(Map.of(
             "playIndex", x.playHistory.size() + 1,
-            "playedAtEpochMillis", lng(operation.getOrDefault("occurredAtEpochMillis", 0L)),
             "seat", num(operation.get("seat")),
             "type", String.valueOf(operation.get("cardType")),
             "cards", operation.get("cards")));
+        if (operation.containsKey("occurredAtEpochMillis"))
+          play.put("playedAtEpochMillis", operation.get("occurredAtEpochMillis"));
+        x.playHistory.add(Map.copyOf(play));
       }
     }
-    if (x.tableOperations.isEmpty()) {
+    if (!family.usesXmlOpening() && x.tableOperations.isEmpty()) {
       int playIndex = 1;
       for (Map<String, Object> legacyAction : x.lastActions.values()) {
         Map<String, Object> operation = new LinkedHashMap<>(legacyAction);
@@ -300,25 +368,21 @@ import java.util.*;
     x.shuffleSequence = s.get("shuffleSequence") instanceof Number n
         ? n.longValue() : Math.max(0, x.roundNo);
     x.roundScored = bool(s.getOrDefault("roundScored", x.state != null && x.state.finished()));
+    if (s.get(ROUND_LIMIT_AT) instanceof Number n && n.longValue() > 0)
+      x.roundLimitAtEpochMillis = n.longValue();
     x.automaticNextRoundCancelled = bool(s.getOrDefault("automaticNextRoundCancelled", false));
     x.deadline = OperationDeadline.from(s.get("operationDeadline"));
-    // Disabled reference automatic flow has no expiry. Repair old finite windows
-    // without changing the operation identity, hand, scores or state version.
-    var restoredRules = family.rules().config().advancedRules();
-    if (x.deadline.open() && restoredRules.bombScore().mode()
-        == PdkAdvancedRules.BombMode.CHENGDU_REFERENCE_EFFECTIVE_BOMBS
-        && restoredRules.hostingMissThreshold() < 0
-        && !x.hostingSeats.contains(x.deadline.seatId())) {
-      x.deadline = OperationDeadline.unlimited(x.deadline.operationId(), x.deadline.seatId());
-    }
     x.nextRoundDeadline = OperationDeadline.from(s.get("nextRoundDeadline"));
     x.nextRoundDeadlineStateVersion =
         s.get("nextRoundDeadlineStateVersion") instanceof Number n ? n.longValue() : -1;
+    // An old local timer isn't proof of a durable settlement or retained sockets.
+    if (x.usesSharedReadiness()) x.clearAutomaticNextRound();
     x.dissolved = bool(s.getOrDefault("dissolved", false));
     x.dissolveReason = String.valueOf(s.getOrDefault("dissolveReason", ""));
     if (s.get("dissolveVote") instanceof Map<?, ?> m)
       x.dissolveVote = DissolveVoteState.from(stringMap(m));
-    x.deadline = migrateLegacyContinueOperationDeadline(x.deadline, x.state, x.roundNo, x.stateVersion);
+    if (!family.usesXmlOpening())
+      x.deadline = migrateLegacyContinueOperationDeadline(x.deadline, x.state, x.roundNo, x.stateVersion);
     return com.aoo.bcg.gamespi.fsm.RestoredAuthorityValidator.requireConsistent(x);
   }
 
@@ -350,6 +414,15 @@ import java.util.*;
               && Boolean.TRUE.equals(dissolveVote.votes().get(player))))
         return new GameCommandResult(r.msgId().replace("_req", "_resp"), r.requestId(), viewFor(player));
       throw new IllegalStateException("room is dissolved");
+    }
+    if (publishedRoundLimit && !op.equals("state")) {
+      java.time.Instant now = java.time.Instant.ofEpochMilli(time.epochMillis());
+      // The serialized lifecycle writer owns terminal persistence and broadcast.
+      // Don't let a late play beat its next tick or bypass an existing vote.
+      if (publishedRoundLimitReached(now) && !(dissolveVote != null
+          && dissolveVote.decision(now) == DissolveDecision.WAITING
+          && (op.equals("dissolve_agree") || op.equals("dissolve_refuse"))))
+        throw new IllegalStateException("round time limit reached");
     }
     Map<String, Object> body;
     boolean changed = !op.equals("state");
@@ -443,8 +516,9 @@ import java.util.*;
       case "trusteeship" -> {
         own(player, r.seatId());
         requirePlaying();
-        boolean enabled = bool(commandBody(r).getOrDefault("trusteeship", true));
-        if(enabled&&family.rules().config().advancedRules().bombScore().mode()==PdkAdvancedRules.BombMode.CHENGDU_REFERENCE_EFFECTIVE_BOMBS
+        if (!(commandBody(r).get("trusteeship") instanceof Boolean enabled))
+          throw new IllegalArgumentException("trusteeship must be boolean");
+        if(enabled&&family.usesXmlOpening()
             &&family.rules().config().advancedRules().hostingMissThreshold()<0)throw new IllegalStateException("automatic flow disabled");
         if (enabled) hostingSeats.add(r.seatId());
         else resetHosting(r.seatId());
@@ -452,7 +526,7 @@ import java.util.*;
       }
       case "state" -> body = viewFor(player);
       case "select_cards" -> {
-        if (player != ownerId) throw new SecurityException("only room owner can select cards");
+        if (!hasPlayerOwner() || player != ownerId || seatOfNullable(player) == null) throw new SecurityException("only seated owner can select cards");
         Map<String, Object> command = commandBody(r);
         int targetSeat = num(command.get("targetSeat"));
         long targetPlayerId = lng(command.get("targetPlayerId"));
@@ -476,6 +550,7 @@ import java.util.*;
       case "pass" -> {
         own(player, r.seatId());
         requirePlaying();
+        if (Boolean.TRUE.equals(commandBody(r).get("automaticPass"))) requireAutomaticPass(r);
         Map<String, Object> committed = lastAction(r.seatId(), "pass", List.of(), "PASS", r.requestId());
         tableOperations.add(committed);
         state = new PokerCoreEngine<Void>().pass(state, r.seatId());
@@ -536,7 +611,7 @@ import java.util.*;
           if ((family.rules().config().advancedRules().bombScore().mode()
                   == PdkAdvancedRules.BombMode.FIXED_POINTS
                   || family.rules().config().advancedRules().bombScore().mode()
-                  == PdkAdvancedRules.BombMode.CHENGDU_REFERENCE_EFFECTIVE_BOMBS)
+                  == PdkAdvancedRules.BombMode.EFFECTIVE_BOMBS)
               && previous != null
               && family.rules().isBomb(previous))
             bombs.computeIfPresent(previousSeat, (seat, count) -> Math.max(0, count - 1));
@@ -554,7 +629,7 @@ import java.util.*;
         own(player, r.seatId());
         if (!roundFinished()) throw new IllegalStateException("round not finished");
         if (roundNo >= roundLimit) throw new IllegalStateException("match already finished");
-        if (usesAutomaticNextRound())
+        if (usesAutomaticNextRound() && !usesSharedReadiness())
           throw new IllegalStateException("floating settlement advances by authoritative timer");
         continueSeats.add(r.seatId());
         if (continueSeats.containsAll(players.keySet())) {
@@ -619,47 +694,9 @@ import java.util.*;
           throw new SecurityException("interaction disabled by room rule");
         body = Map.of("accepted", true);
       }
-      case "quick_text" -> {
-        ownRoomSeat(player, r.seatId());
-        if (!family.rules().config().advancedRules().governance().textChatEnabled())
-          throw new SecurityException("text chat disabled by room rule");
-        CommandPayload command = commandBody(r);
-        int quickId = num(command.getOrDefault("quickId", 0));
-        if (quickId < 0 || quickId > 9999) throw new IllegalArgumentException("quickId out of range");
-        String content = String.valueOf(command.getOrDefault("content", "")).trim();
-        if (content.length() > 80) throw new IllegalArgumentException("content has invalid length");
-        changed = false;
-        body = Map.of(
-            "messageId", r.requestId(),
-            "requestId", r.requestId(),
-            "serverSeq", r.sequence(),
-            "seatId", r.seatId(),
-            "sourceSeatId", r.seatId(),
-            "senderPid", player,
-            "quickId", quickId,
-            "content", content);
-      }
-      case "magic_expression" -> {
-        ownRoomSeat(player, r.seatId());
-        if (!family.rules().config().advancedRules().governance().interactionEnabled())
-          throw new SecurityException("interaction disabled by room rule");
-        CommandPayload command = commandBody(r);
-        int expressionId = num(command.getOrDefault("expressionId", 0));
-        int targetSeatId = num(command.getOrDefault("targetSeatId", -1));
-        if (expressionId < 1 || expressionId > 9999)
-          throw new IllegalArgumentException("expressionId out of range");
-        if (!players.containsKey(targetSeatId) || targetSeatId == r.seatId())
-          throw new IllegalArgumentException("target seat does not exist");
-        changed = false;
-        body = Map.of(
-            "messageId", r.requestId(),
-            "requestId", r.requestId(),
-            "serverSeq", r.sequence(),
-            "seatId", r.seatId(),
-            "sourceSeatId", r.seatId(),
-            "senderPid", player,
-            "targetSeatId", targetSeatId,
-            "expressionId", expressionId);
+      case "quick_text", "magic_expression" -> {
+        var action = op.equals("quick_text") ? RoomSocialDispatch.Action.QUICK_TEXT : RoomSocialDispatch.Action.MAGIC_EXPRESSION;
+        return RoomSocialDispatch.accept(action, r, roomSocialRoster(Map.of()));
       }
       case "voice" -> {
         ownRoomSeat(player, r.seatId());
@@ -805,6 +842,7 @@ import java.util.*;
         family.rules().config().advancedRules().requiredFirstCardRounds(),
         activeRequiredFirstCard);
     roundNo = Math.addExact(roundNo, 1);
+    roundLimitAtEpochMillis = 0;
     roundScored = false;
     automaticNextRoundCancelled = false;
     continueSeats.clear();
@@ -832,7 +870,7 @@ import java.util.*;
     if (dealer.enabled() && !(dealer.skipFirstRound() && roundNo == 1)) {
       competeDealerPhase = true;
       competeCursor = dealer.startAfterBanker() ? nextSeat(bankerSeat) : bankerSeat;
-    }
+    } else armPublishedRoundLimit();
   }
 
   private int resolveBanker(
@@ -858,7 +896,8 @@ import java.util.*;
     if (profile.firstLead() == PokerRuleProfile.FirstLead.REQUIRED_CARD_HOLDER)
       return minimumCardHolder(hands);
     return PokerFirstLeadResolver.resolve(
-        profile, hands, seatOf(ownerId), previousWinnerSeat, currentRoundSeed);
+        profile, hands, seatOfNullable(ownerId) != null ? seatOf(ownerId)
+            : hands.keySet().stream().min(Integer::compareTo).orElseThrow(), previousWinnerSeat, currentRoundSeed);
   }
 
   private Integer resolveRequiredFirstCard(Map<Integer, List<Integer>> hands, int nextRound) {
@@ -949,6 +988,7 @@ import java.util.*;
     competeDealerPhase = false;
     competeCursor = -1;
     state = new PokerTurnState(state.hands(), seat, null, -1, Set.of(), false, -1);
+    armPublishedRoundLimit();
     LOGGER.log(System.Logger.Level.INFO,
         "[PdkCompeteDealer] resolved roomId={0} roundNo={1} stateVersion={2} bankerSeat={3} competeDealerSeat={4}",
         roomId, roundNo, stateVersion, bankerSeat, competeDealerSeat);
@@ -981,6 +1021,10 @@ import java.util.*;
               else loseCounts.merge(seat, 1, Integer::sum);
             });
     roundScored = true;
+    roundLimitAtEpochMillis = 0;
+    continuousPopupOfferRound = usesSharedReadiness() && roundNo < roundLimit
+        && players.size() == seatLimit && players.values().stream().allMatch(id -> id > 0 && connectedPopupParticipants.contains(id))
+        ? roundNo : 0;
   }
 
   private PaoDeKuaiContext context(GameCommandRequest r) {
@@ -1016,9 +1060,9 @@ import java.util.*;
     boolean matchFinished = roundFinished() && roundNo >= roundLimit;
     Map<String, Object> o = new LinkedHashMap<>();
     o.put("roomId", roomId);
-    if (family.rules().config().advancedRules().bombScore().mode()
-        == PdkAdvancedRules.BombMode.CHENGDU_REFERENCE_EFFECTIVE_BOMBS) o.put("scoreScale", 100);
+    if (family.scoreScale() != 1) o.put("scoreScale", family.scoreScale());
     o.put("ownerId", ownerId);
+    o.put("playerOwnerId", hasPlayerOwner() && players.containsValue(ownerId) ? ownerId : 0L);
     o.put("family", family.familyCode());
     o.put("playerCount", seatLimit);
     o.put("seatLimit", seatLimit);
@@ -1032,9 +1076,8 @@ import java.util.*;
     o.put("stateVersion", stateVersion);
     o.put("serverEpochMillis", time.epochMillis());
     o.put("capabilities", DEFAULT_UI_CAPABILITIES);
-    o.put(
-        "ruleOptions", PdkPublishedRuleOptions.snapshot(family.rules().config(), family.profile(),
-            family.allowPassByRoomRule()));
+    o.put("ruleOptions", PdkPublishedRuleOptions.snapshot(family));
+    o.put("authoritativeAutomaticPass", true);
     o.put(
         "phase",
         dissolved
@@ -1073,7 +1116,7 @@ import java.util.*;
     }));
     o.put("publicPlayedRankCounts", List.copyOf(publicPlayedRankCounts));
     o.put("observers", Map.copyOf(observers));
-    if (viewer == ownerId)
+    if (hasPlayerOwner() && viewer == ownerId)
       o.put("selectedInitialHands", selectedInitialHands.entrySet().stream()
           .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey,
               entry -> List.copyOf(entry.getValue()))));
@@ -1211,6 +1254,8 @@ import java.util.*;
     return Map.copyOf(view);
   }
 
+  public synchronized int settlementScoreScale(){return family.scoreScale();}
+
   @Override
   public synchronized Map<String, Object> authoritativeState() {
     Map<String, Object> o = new LinkedHashMap<>();
@@ -1250,10 +1295,7 @@ import java.util.*;
     o.put("ruleVersion", family.profile().version());
     o.put("ruleSnapshotKey", family.ruleSnapshotKey());
     o.put("variantPolicyId", policy.policyId());
-    o.put(
-        "pdkRuleOptions",
-        PdkPublishedRuleOptions.snapshot(family.rules().config(), family.profile(),
-            family.allowPassByRoomRule()));
+    o.put("pdkRuleOptions", PdkPublishedRuleOptions.snapshot(family));
     o.put("playedCards", List.copyOf(playedCards));
     o.put("selectedInitialHands", selectedInitialHands.entrySet().stream()
         .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, e -> List.copyOf(e.getValue()))));
@@ -1276,6 +1318,8 @@ import java.util.*;
     o.put("operationDeadline", deadline.toMap());
     o.put("nextRoundDeadline", nextRoundDeadline.toMap());
     o.put("nextRoundDeadlineStateVersion", nextRoundDeadlineStateVersion);
+    if (publishedRoundLimit && roundLimitAtEpochMillis > 0L)
+      o.put(ROUND_LIMIT_AT, roundLimitAtEpochMillis);
     o.put("stateVersion", stateVersion);
     o.put("dissolved", dissolved);
     o.put("dissolveReason", dissolveReason);
@@ -1359,7 +1403,57 @@ import java.util.*;
                 jinHuaWinnerSeat,
                 competeDealerSeat,
                 family.profile(),
-                family.rules().config()));
+                family.rules().config(),
+                family.scoreScale()));
+  }
+
+  @Override
+  public synchronized int scoredRoundForPersistence() {
+    // Negative trustee placeholders are not durable settlement principals.
+    return roundNo > 0 && roundScored && roundFinished() && players.values().stream().allMatch(id -> id > 0)
+        ? roundNo : 0;
+  }
+
+  private boolean usesSharedReadiness() {
+    return PUBLISHED_PDK_VERSIONS.contains(family.profile().version());
+  }
+
+  @Override public Optional<AutomaticNextRoundAuthority> automaticNextRound() {
+    return usesSharedReadiness() ? Optional.of(this) : Optional.empty();
+  }
+
+  @Override public Duration settlementDisplayDuration() {
+    return usesAutomaticNextRound() ? FLOATING_SETTLEMENT_NEXT_ROUND_DELAY
+        : AutomaticNextRoundAuthority.super.settlementDisplayDuration();
+  }
+
+  @Override
+  public synchronized Optional<SettledRound> settledRoundForAutomaticReadiness(java.time.Instant now) {
+    if (continuousPopupOfferRound <= 0 || continuousPopupOfferRound != roundNo
+        || scoredRoundForPersistence() != roundNo || roundNo >= roundLimit
+        || dissolved || automaticNextRoundCancelled || competeDealerPhase
+        || players.size() != seatLimit || !connectedPopupParticipants.containsAll(players.values())
+        || dissolveVote != null && dissolveVote.decision(now) == DissolveDecision.WAITING)
+      return Optional.empty();
+    return Optional.of(new SettledRound(roundNo, players, true));
+  }
+
+  @Override
+  public synchronized Optional<Advance> advanceAfterAutomaticReadiness(SettledRound verified,
+      java.time.Instant now) {
+    if (!settledRoundForAutomaticReadiness(now).filter(verified::equals).isPresent()) return Optional.empty();
+    previousWinnerSeat = winnerSeat();
+    continuousPopupOfferRound = 0;
+    state = null;
+    readySeats.clear();
+    readySeats.addAll(players.keySet());
+    start();
+    stateVersion = Math.addExact(stateVersion, 1);
+    deadline = OperationDeadline.none();
+    if (!roundFinished()) openDeadline("popup-automatic-ready", now);
+    events.add(Map.of("version", stateVersion, "after", authoritativeState()));
+    return Optional.of(new Advance(roundNo, players, scoredRoundForPersistence() == roundNo,
+        new ReplayFrame(roundNo - 1, "replay.pdk.lifecycle_resp", ReplayView.CARD_TABLE_PRIVATE)));
   }
 
   private boolean roundFinished() {
@@ -1388,11 +1482,15 @@ import java.util.*;
   }
 
   private void openDeadline(String operation) {
+    openDeadline(operation, time.now());
+  }
+
+  private void openDeadline(String operation, java.time.Instant now) {
     String operationId = roundNo + "-" + stateVersion + "-" + operation;
     int seat = currentSeat();
     PdkAdvancedRules rules = family.rules().config().advancedRules();
     if (!hostingSeats.contains(seat) && (rules.unlimitedOperationTime()
-        || rules.bombScore().mode() == PdkAdvancedRules.BombMode.CHENGDU_REFERENCE_EFFECTIVE_BOMBS
+        || family.usesXmlOpening()
             && rules.hostingMissThreshold() < 0)) {
       deadline = OperationDeadline.unlimited(operationId, seat);
       LOGGER.log(System.Logger.Level.INFO,
@@ -1401,7 +1499,7 @@ import java.util.*;
       return;
     }
     int timeoutSeconds = hostingSeats.contains(seat) ? 1 : rules.operationTimeoutSeconds();
-    deadline = OperationDeadline.open(operationId, seat, Duration.ofSeconds(timeoutSeconds), time);
+    deadline = new OperationDeadline(operationId, seat, now.plusSeconds(timeoutSeconds));
   }
 
   private boolean usesAutomaticNextRound() {
@@ -1410,7 +1508,7 @@ import java.util.*;
   }
 
   private void armAutomaticNextRound() {
-    if (!usesAutomaticNextRound()
+    if (usesSharedReadiness() || !usesAutomaticNextRound()
         || automaticNextRoundCancelled
         || dissolved
         || roundNo >= roundLimit) {
@@ -1551,22 +1649,102 @@ import java.util.*;
   }
 
   private boolean tickReferenceOperation(java.time.Instant now) {
-    int threshold=family.rules().config().advancedRules().hostingMissThreshold();
-    if(threshold<0)return false;
-    int seat=state.currentSeat();
-    List<Integer> selected=referenceAutomaticCards(seat);
-    if(selected==null&&state.previous()==null)throw new IllegalStateException("reference lead has no legal automatic play");
-    List<Integer> cards=selected==null?List.of():selected;
-    String action=cards.isEmpty()?"pass":"play";
-    OperationDeadline expired=deadline;boolean[] committed={false};
-    AuthoritativeTimeSource fixed=new AuthoritativeTimeSource(java.time.Clock.fixed(now,java.time.ZoneOffset.UTC));
-    arbiter.resolveTimeout(expired,fixed,()->{
-      int misses=missedOperations.merge(seat,1,Integer::sum);if(misses>=threshold)hostingSeats.add(seat);
-      referenceAutomaticOperation=true;
-      try {execute(referenceAutomaticRequest(seat,action,cards));committed[0]=true;}
-      finally {referenceAutomaticOperation=false;}
+    int threshold = family.rules().config().advancedRules().hostingMissThreshold();
+    int seat = state.currentSeat();
+    boolean hosted = hostingSeats.contains(seat);
+    boolean forcedPass = state.previous() != null && !hasLegalResponse(seat);
+    if (forcedPass || hosted) {
+      List<Integer> selected = forcedPass ? null : referenceAutomaticCards(seat);
+      if (!forcedPass && selected == null) return false; // no verified automatic play
+      List<Integer> cards = selected == null ? List.of() : selected;
+      return applyTimedPdkAction(now, seat, forcedPass ? "pass" : "play", cards, hosted);
+    }
+    // The first expiry with a legal choice cannot commit a play. Only a ruleset
+    // that explicitly opted into miss-based hosting opens another timed window;
+    // activating hosting and executing a player's card are separate transitions.
+    return recordPdkMissAndWait(now, threshold);
+  }
+
+  private boolean applyTimedPdkAction(java.time.Instant now, int seat, String action, List<Integer> cards, boolean hosted) {
+    if (state.currentSeat() != seat) return false;
+    OperationDeadline expired = deadline;
+    boolean[] committed = {false};
+    AuthoritativeTimeSource fixed = new AuthoritativeTimeSource(java.time.Clock.fixed(now, java.time.ZoneOffset.UTC));
+    arbiter.resolveTimeout(expired, fixed, () -> {
+      referenceAutomaticOperation = hosted;
+      try { execute(referenceAutomaticRequest(seat, action, cards)); committed[0] = true; }
+      finally { referenceAutomaticOperation = false; }
     });
     return committed[0];
+  }
+
+  private boolean recordPdkMissAndWait(java.time.Instant now, int threshold) {
+    int seat = deadline.seatId();
+    OperationDeadline expired = deadline;
+    boolean[] committed = {false};
+    AuthoritativeTimeSource fixed = new AuthoritativeTimeSource(java.time.Clock.fixed(now, java.time.ZoneOffset.UTC));
+    arbiter.resolveTimeout(expired, fixed, () -> {
+      if (threshold > 0) {
+        int misses = missedOperations.merge(seat, 1, Integer::sum);
+        if (misses >= threshold) hostingSeats.add(seat);
+      }
+      stateVersion = Math.addExact(stateVersion, 1);
+      String next = roundNo + "-" + stateVersion + "-timeout-awaiting-player";
+      deadline = threshold <= 0 && !hostingSeats.contains(seat)
+          ? OperationDeadline.unlimited(next, seat)
+          : new OperationDeadline(next, seat,
+              now.plusSeconds(hostingSeats.contains(seat) ? 1 : family.rules().config().advancedRules().operationTimeoutSeconds()));
+      events.add(Map.of("version", stateVersion, "after", authoritativeState()));
+      committed[0] = true;
+    });
+    return committed[0];
+  }
+
+  private void requireAutomaticPass(GameCommandRequest request) {
+    CommandPayload payload = commandBody(request);
+    if (!deadline.open() || deadline.seatId() != request.seatId()
+        || state.currentSeat() != request.seatId() || state.previous() == null
+        || !(payload.get("expectedStateVersion") instanceof Number expected) || expected.longValue() != stateVersion
+        || !(payload.get("trickId") instanceof Number trick) || trick.longValue() != trickId
+        || !deadline.operationId().equals(payload.get("operationId"))) {
+      throw new IllegalStateException("automatic PDK pass requires the current response turn");
+    }
+    if (hasLegalResponse(request.seatId())) throw new IllegalStateException("cannot automatically pass while a legal response exists");
+  }
+
+  /** A missing/unsupported proof fails closed; the hint ranking never decides if PASS is legal. */
+  private boolean hasLegalResponse(int seat) {
+    if (state.currentSeat() != seat || state.previous() == null) return true;
+    if (checkedResponseState != state) {
+      checkedResponseContainsLegalPlay = findLegalResponse(seat);
+      checkedResponseState = state;
+    }
+    return checkedResponseContainsLegalPlay;
+  }
+
+  private boolean findLegalResponse(int seat) {
+    List<Integer> hand = state.hands().get(seat);
+    if (hand == null || hand.isEmpty() || hand.size() > 18) return true;
+    GameCommandRequest probe = referenceAutomaticRequest(seat, "play", List.of());
+    PaoDeKuaiContext context = context(probe);
+    var rules = family.rules();
+    Map<Integer,Integer> ranks = new HashMap<>();
+    for (int card : hand) ranks.merge(PokerCardCodec.rank(card),1,Integer::sum);
+    boolean handCouldContainBomb = ranks.entrySet().stream().anyMatch(entry -> entry.getValue() >= 4
+        || entry.getValue() >= 3 && rules.config().specialTripleBombRanks().contains(entry.getKey()));
+    boolean[] possibleCounts = new boolean[hand.size()+1];
+    for (int size=1;size<=hand.size();size++)
+      possibleCounts[size] = rules.couldBeatWithCardCount(size,state.previous(),hand.size(),handCouldContainBomb);
+    // Exhaust all possible physical subsets at legal sizes, including different
+    // suits and all configured bomb families, rather than ranking one suggestion.
+    for (int mask = 1; mask < (1 << hand.size()); mask++) {
+      int size = Integer.bitCount(mask);
+      if (!possibleCounts[size]) continue;
+      List<Integer> candidate = new ArrayList<>(size);
+      for (int i = 0; i < hand.size(); i++) if ((mask & (1 << i)) != 0) candidate.add(hand.get(i));
+      if (referenceLegalPlay(candidate, probe, context)) return true;
+    }
+    return false;
   }
 
   /** Legal-intent planning only; no state, deadline or score is changed here. */
@@ -1633,11 +1811,21 @@ import java.util.*;
         recordLifecycleMutation();
         return true;
       }
-      if (decision == DissolveDecision.EXPIRED_REJECTED) {
+      if (decision == DissolveDecision.EXPIRED_REJECTED
+          && (!publishedRoundLimit || !"VOTE_TIMEOUT_REJECTED".equals(dissolveReason))) {
         dissolveReason = "VOTE_TIMEOUT_REJECTED";
         recordLifecycleMutation();
         return true;
       }
+      // At the cap, leave an existing vote to resolve; don't auto-play anymore.
+      if (decision == DissolveDecision.WAITING && publishedRoundLimitReached(now)) return false;
+    }
+    if (publishedRoundLimitReached(now)) {
+      // Like an approved dissolve, only previously settled rounds survive.
+      // Do not synthesize a poker move, winner, settlement, or fee.
+      markDissolved("ROUND_TIME_LIMIT");
+      recordLifecycleMutation();
+      return true;
     }
     if (nextRoundDeadline.open()) {
       if (now.isBefore(nextRoundDeadline.deadline())) return false;
@@ -1654,26 +1842,29 @@ import java.util.*;
       return false;
     }
     if (!deadline.open() || deadline.unlimited() || now.isBefore(deadline.deadline()) || roundFinished()) return false;
-    if (family.rules().config().advancedRules().bombScore().mode()
-        == PdkAdvancedRules.BombMode.CHENGDU_REFERENCE_EFFECTIVE_BOMBS && !competeDealerPhase)
+    if (family.usesXmlOpening() && !competeDealerPhase)
       return tickReferenceOperation(now);
+    if (!competeDealerPhase) {
+      if (state.previous() != null && !hasLegalResponse(deadline.seatId()))
+        return applyTimedPdkAction(now,deadline.seatId(),"pass",List.of(),hostingSeats.contains(deadline.seatId()));
+      // The ordinary regional engine's genuine trustee remains a client-side
+      // authority-driven mode. A normal expiry does not pick a card or loop each tick.
+      if (hostingSeats.contains(deadline.seatId())) return false;
+      return recordPdkMissAndWait(now, family.rules().config().advancedRules().hostingMissThreshold());
+    }
+    // A normal player must make their own optional dealer decision, too.
+    // Existing genuine trusteeship may decline using its already authorized policy.
+    if (!hostingSeats.contains(deadline.seatId()))
+      return recordPdkMissAndWait(now, family.rules().config().advancedRules().hostingMissThreshold());
     OperationDeadline expired = deadline;
     AuthoritativeTimeSource fixed =
         new AuthoritativeTimeSource(java.time.Clock.fixed(now, java.time.ZoneOffset.UTC));
+    boolean[] committed = {false};
     arbiter.resolveTimeout(expired, fixed, () -> {
-      int seat = expired.seatId();
-      if (competeDealerPhase) {
-        competeDealer(seat, false);
-        return;
-      }
-      int misses = missedOperations.merge(seat, 1, Integer::sum);
-      int threshold = family.rules().config().advancedRules().hostingMissThreshold();
-      if (threshold > 0 && misses >= threshold && hostingSeats.add(seat)) {
-        LOGGER.log(System.Logger.Level.INFO,
-            "[PdkTrusteeship] entered roomId={0} playerId={1} seat={2} misses={3} threshold={4}",
-            roomId, players.get(seat), seat, misses, threshold);
-      }
+      competeDealer(expired.seatId(), false);
+      committed[0] = true;
     });
+    if (!committed[0]) return false;
     stateVersion = Math.addExact(stateVersion, 1);
     if (roundFinished()) {
       deadline = OperationDeadline.none();
@@ -1759,6 +1950,47 @@ import java.util.*;
     return dissolveReason.isBlank() ? "ROOM_DISSOLVED" : dissolveReason;
   }
 
+  @Override
+  public boolean usesFrozenWaitingRoster() { return family.usesXmlOpening(); }
+
+  @Override
+  public synchronized Map<Integer, Long> waitingSeats() {
+    if (state != null || roundNo != 0 || dissolved || competeDealerPhase || roundScored
+        || !selectedInitialHands.isEmpty() || ownerId <= 0) return Map.of();
+    return Map.copyOf(players);
+  }
+
+  @Override
+  public synchronized void releaseWaitingSeats(Map<Integer, Long> departures) {
+    var seats = Map.copyOf(departures);
+    if (seats.isEmpty() || !waitingSeats().entrySet().containsAll(seats.entrySet()))
+      throw new IllegalStateException("WAITING_MEMBER_CONFLICT");
+    long next = Math.addExact(stateVersion, 1L);
+    seats.forEach((seat, accountId) -> {
+      clearWaitingSeat(seat);
+      admissions.remove(accountId);
+      offlineSinceEpochMillis.remove(accountId);
+      if (connectedPopupParticipants.remove(accountId)) continuousPopupOfferRound = 0;
+    });
+    stateVersion = next;
+  }
+
+  private void clearWaitingSeat(int seat) {
+    players.remove(seat);
+    readySeats.remove(seat);
+    continueSeats.remove(seat);
+    hostingSeats.remove(seat);
+    plays.remove(seat);
+    bombs.remove(seat);
+    playedCardCounts.remove(seat);
+    initialPatternCounts.remove(seat);
+    initialPatternsBySeat.remove(seat);
+    missedOperations.remove(seat);
+    totalScores.remove(seat);
+    winCounts.remove(seat);
+    loseCounts.remove(seat);
+  }
+
   private void leave(long player, int seat) {
     if (Long.valueOf(player).equals(observers.get(seat))) {
       observers.remove(seat);
@@ -1778,30 +2010,18 @@ import java.util.*;
       players.put(seat, -Math.addExact(Math.multiplyExact(roomId, 10L), seat + 1L));
       hostingSeats.add(seat);
     } else {
-      players.remove(seat);
-      readySeats.remove(seat);
-      continueSeats.remove(seat);
-      hostingSeats.remove(seat);
-      plays.remove(seat);
-      bombs.remove(seat);
-      playedCardCounts.remove(seat);
-      initialPatternCounts.remove(seat);
-      initialPatternsBySeat.remove(seat);
-      missedOperations.remove(seat);
-      totalScores.remove(seat);
-      winCounts.remove(seat);
-      loseCounts.remove(seat);
+      clearWaitingSeat(seat);
     }
     admissions.remove(player);
     offlineSinceEpochMillis.remove(player);
-    if (player == ownerId) {
-      ownerId = players.values().stream().filter(id -> id > 0).findFirst().orElse(0L);
-      if (ownerId == 0L) markDissolved("EMPTY_ROOM");
-    }
+    if (connectedPopupParticipants.remove(player)) continuousPopupOfferRound = 0;
+    // Keep the immutable creation identity for recovery. Leaving never elects a new owner.
+    if (players.values().stream().noneMatch(id -> id > 0)) markDissolved("EMPTY_ROOM");
   }
 
   private void abortUndealtRound() {
     state = null;
+    roundLimitAtEpochMillis = 0;
     roundNo = Math.max(0, roundNo - 1);
     roundScored = false;
     competeDealerPhase = false;
@@ -1825,7 +2045,7 @@ import java.util.*;
     clearAutomaticNextRound();
     java.time.Instant now = java.time.Instant.ofEpochMilli(time.epochMillis());
     if (state == null) {
-      if (player != ownerId)
+      if (!hasPlayerOwner() || player != ownerId)
         throw new SecurityException("only owner can directly dissolve an unstarted room");
       markDissolved("OWNER_DISSOLVED");
       return;
@@ -1863,6 +2083,7 @@ import java.util.*;
   private void markDissolved(String reason) {
     dissolved = true;
     dissolveReason = reason;
+    roundLimitAtEpochMillis = 0;
     automaticNextRoundCancelled = true;
     deadline = OperationDeadline.none();
     clearAutomaticNextRound();
@@ -1874,8 +2095,14 @@ import java.util.*;
     Objects.requireNonNull(observedAt);
     if (seatOfNullable(playerId) == null && observerSeatOf(playerId) == null)
       throw new IllegalStateException("player is not a room member");
-    if (online) offlineSinceEpochMillis.remove(playerId);
-    else offlineSinceEpochMillis.putIfAbsent(playerId, observedAt.toEpochMilli());
+    if (online) {
+      offlineSinceEpochMillis.remove(playerId);
+      if (usesSharedReadiness() && seatOfNullable(playerId) != null) connectedPopupParticipants.add(playerId);
+    } else {
+      offlineSinceEpochMillis.putIfAbsent(playerId, observedAt.toEpochMilli());
+      if (connectedPopupParticipants.remove(playerId) && seatOfNullable(playerId) != null)
+        continuousPopupOfferRound = 0;
+    }
   }
 
   @Override
@@ -2138,16 +2365,17 @@ import java.util.*;
       List<Integer> cards = numbers(entry.get("cards"));
       if (index != out.size() + 1 || seat < 0)
         throw new IllegalArgumentException("invalid play history order");
-      out.add(
-          Map.of(
-              "playIndex",
-              index,
-              "seat",
-              seat,
-              "type",
-              String.valueOf(entry.get("type")),
-              "cards",
-              List.copyOf(cards)));
+      var restored = new LinkedHashMap<String,Object>(Map.of(
+          "playIndex", index,
+          "seat", seat,
+          "type", String.valueOf(entry.get("type")),
+          "cards", List.copyOf(cards)));
+      Object timestamp = entry.get("playedAtEpochMillis");
+      if (timestamp instanceof Long epochMillis)
+        restored.put("playedAtEpochMillis", epochMillis);
+      else if (timestamp instanceof Integer epochMillis)
+        restored.put("playedAtEpochMillis", epochMillis.longValue());
+      out.add(Map.copyOf(restored));
     }
     return List.copyOf(out);
   }

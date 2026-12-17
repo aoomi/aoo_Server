@@ -521,18 +521,6 @@ public class PlayerUnionRoom extends Feature {
             sportsPointWarnResult.setMsg("CLUB_SPORT_POINT_WARN");
             return sportsPointWarnResult;
         }
-        //中至检查联盟生存积分
-        SData_Result alivePointWarnResult = UnionMgr.getInstance().getUnionMemberMgr().checkAlivePoint((Union) room.getRoomTyepImpl().getSpecialRoom(), clubId);
-        if (!ErrorCode.Success.equals(alivePointWarnResult.getCode())) {
-            alivePointWarnResult.setMsg("您所在的俱乐部生存积分过低，无法加入比赛，请联系管理");
-            return alivePointWarnResult;
-        }
-
-        //中至检查检查个人的生存积分
-        SData_Result personallivePointWarnResult = ClubMgr.getInstance().getClubMemberMgr().checkAlivePointWarning(clubMember);
-        if (!ErrorCode.Success.equals(result.getCode())) {
-            return personallivePointWarnResult;
-        }
         return SData_Result.make(ErrorCode.Success);
     }
 

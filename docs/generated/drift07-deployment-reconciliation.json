@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 2,
+  "manifest": "deploy/production-services.yaml",
+  "currentServices": [
+    {
+      "name": "account",
+      "ports": [
+        904
+      ],
+      "readiness": {
+        "type": "http",
+        "port": 904,
+        "path": "/health",
+        "initialDelaySeconds": 30,
+        "timeoutSeconds": 5
+      },
+      "resources": {
+        "cpuRequest": "500m",
+        "cpuLimit": "2",
+        "memoryRequest": "512Mi",
+        "memoryLimit": "2Gi"
+      }
+    },
+    {
+      "name": "hall",
+      "ports": [
+        9998,
+        9888
+      ],
+      "readiness": {
+        "type": "tcp",
+        "port": 9998,
+        "initialDelaySeconds": 30,
+        "timeoutSeconds": 5
+      },
+      "resources": {
+        "cpuRequest": "500m",
+        "cpuLimit": "2",
+        "memoryRequest": "512Mi",
+        "memoryLimit": "2Gi"
+      }
+    },
+    {
+      "name": "njpdk",
+      "ports": [
+        9996,
+        9886
+      ],
+      "readiness": {
+        "type": "tcp",
+        "port": 9996,
+        "initialDelaySeconds": 30,
+        "timeoutSeconds": 5
+      },
+      "resources": {
+        "cpuRequest": "500m",
+        "cpuLimit": "2",
+        "memoryRequest": "512Mi",
+        "memoryLimit": "2Gi"
+      }
+    }
+  ],
+  "compatibilityWorkloads": [
+
+  ],
+  "checks": {
+    "currentServicesDeclared": true,
+    "currentServicesExcludeCompatibility": true,
+    "compatibilityWorkloadContract": true,
+    "currentHealthAndReadiness": true,
+    "currentResourceLimits": true,
+    "externalFacilities": true
+  }
+}

@@ -159,6 +159,17 @@ public final class PaoDeKuaiRuleSet implements PokerRuleSet<PaoDeKuaiContext> {
                 || maximumAttachmentRank(candidate) > maximumAttachmentRank(previous);
     }
 
+    // Mirrors the only exceptions in canBeat to same-length responses:
+    // bomb shapes and the configured whole-hand attachment exception.
+    boolean couldBeatWithCardCount(int count, CardCombination previous, int handSize, boolean handCouldContainBomb) {
+        if (handCouldContainBomb && (count == 4
+                || count == 3 && !config.specialTripleBombRanks().isEmpty()
+                || count == 5 && config.allowFourBombWithOne()
+                || count >= 8 && count % 4 == 0 && config.allowConsecutiveBomb())) return true;
+        return !isBomb(previous) && (count == previous.cards().size()
+                || count == handSize && config.allowTerminalAttachmentShortage());
+    }
+
     public boolean isBomb(CardCombination combination) {
         return "BOMB".equals(combination.type()) || combination.type().contains("_BOMB");
     }

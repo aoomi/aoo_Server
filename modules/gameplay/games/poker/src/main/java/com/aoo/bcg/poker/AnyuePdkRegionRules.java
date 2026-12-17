@@ -16,13 +16,13 @@ final class AnyuePdkRegionRules implements PdkRegionRules {
     public String defaultDeckMode() { return "CUT_40"; }
     public int defaultPlayers() { return 2; }
     public int defaultCardsPerPlayer() { return 16; }
-    public PaoDeKuaiConfig defaults() { return ChengduPdkRules.defaults(); }
+    public PaoDeKuaiConfig defaults() { return PdkStandardRules.defaults(); }
 
     public Map<String,Object> authoritativeRules(Map<String,Object> published, int players) {
         if (!Set.of(2,3).contains(players)) throw new IllegalArgumentException("anyue2005 supports 2/3 players");
         Map<String,Object> rules = new LinkedHashMap<>(published);
         rules.put("cardsPerPlayer", 16); rules.put("deckMode", "CUT_40");
-        rules.put("deckCards", ChengduPdkRules.cutDeck());
+        rules.put("deckCards", PdkStandardRules.cutDeck());
         rules.put("bankerSelectionCard", 105); rules.put("requiredFirstCard", 105);
         rules.put("requiredFirstCardRounds", 1); rules.put("selectBankerEveryRound", false);
         rules.put("operationTimeoutSeconds", integer(rules, "operationTimeoutSeconds", 10));
@@ -52,7 +52,7 @@ final class AnyuePdkRegionRules implements PdkRegionRules {
                 new PokerRuleProfile(version, 40, 2, 3,
                         PokerRuleProfile.FirstLead.REQUIRED_CARD_HOLDER, 105, 5, 2,
                         false, false, true, true, 1, 16, 2, 16,
-                        ChengduPdkRules.cutDeck()));
+                        PdkStandardRules.cutDeck()));
     }
     private static int integer(Map<String,Object> rules, String key, int fallback) {
         Object raw = rules.get(key); return raw instanceof Number number ? number.intValue() : fallback;

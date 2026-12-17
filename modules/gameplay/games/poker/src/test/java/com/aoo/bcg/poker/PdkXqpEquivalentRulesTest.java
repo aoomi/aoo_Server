@@ -147,25 +147,17 @@ final class PdkXqpEquivalentRulesTest {
     }
 
     @Test void liangshanRobberSpringRequirementIsInTheImmutableRuleSnapshot() {
-        LiangshanPdkRules regional = new LiangshanPdkRules();
-        PaoDeKuaiConfig compete = PdkPublishedRuleOptions.apply(
-                regional.authoritativeRules(Map.of("robDealerRule", "dealer_first"), 2),
-                regional.defaults());
-        PaoDeKuaiConfig noCompete = PdkPublishedRuleOptions.apply(
-                regional.authoritativeRules(Map.of("robDealerRule", "no_compete"), 2),
-                regional.defaults());
+        var compete=XmlFixture.config("liangshan2003");
+        var noCompete=XmlFixture.config("chengdu2001");
         assertTrue(compete.advancedRules().dealerRule().mustSpringToWin());
         assertFalse(noCompete.advancedRules().dealerRule().mustSpringToWin());
         Map<String,Object> snapshot = PdkPublishedRuleOptions.snapshot(compete);
         assertEquals(true, snapshot.get("competeDealerMustSpringToWin"));
-        assertEquals(compete, PdkPublishedRuleOptions.apply(snapshot, regional.defaults()));
+        assertEquals(compete, PdkPublishedRuleOptions.apply(snapshot, PdkStandardRules.defaults()));
     }
 
     @Test void liangshanUsesFixedMultiBoardPatternScoring() {
-        LiangshanPdkRules regional = new LiangshanPdkRules();
-        PaoDeKuaiConfig config = PdkPublishedRuleOptions.apply(
-                regional.authoritativeRules(Map.of("baseScore", 5, "playRule", List.of(
-                        "four_ace_rank", "all_red")), 2), regional.defaults());
+        var config=XmlFixture.config("liangshan2003");
         assertEquals(1, config.advancedRules().baseScore());
         assertTrue(config.advancedRules().initialPatterns().contains(
                 PdkAdvancedRules.InitialPattern.FOUR_ACES));
@@ -348,8 +340,8 @@ final class PdkXqpEquivalentRulesTest {
         assertEquals(settledVersion,
                 ((Number) session.authoritativeState().get("nextRoundDeadlineStateVersion"))
                         .longValue());
-        assertTrue(dueAt > observedAt && dueAt <= observedAt + 1_500L,
-                () -> "floating settlement deadline outside 1500ms bound: observed="
+        assertTrue(dueAt > observedAt && dueAt <= observedAt + 1_200L,
+                () -> "floating settlement deadline outside 1200ms bound: observed="
                         + observedAt + ", due=" + dueAt);
         assertFalse(session.tickLifecycle(Instant.ofEpochMilli(dueAt - 1)));
         session.participantPresence(11, false, Instant.ofEpochMilli(dueAt - 1));

@@ -84,7 +84,7 @@ final class MahjongCompleteRoundSpineTest {
     }
 
     @Test void chengdu1001ProfileLocksChengdu1001ContinuationAndOpeningSelections() {
-        MahjongRegionRuntimeProfile chengdu1001=MahjongRegionRuntimeProfiles.all().stream().filter(item->item.gameId()==1001).findFirst().orElseThrow();
+        MahjongRegionRuntimeProfile chengdu1001=MahjongRegionRuntimeProfiles.all().stream().filter(item->item.gameId()==1000).findFirst().orElseThrow();
         MahjongRuleSet<MahjongState> chengdu1001Rules=new ProfiledMahjongRuleFamily(chengdu1001).ruleSet();
         assertEquals("mahjong:xue-zhan",chengdu1001.family());
         assertTrue(chengdu1001Rules.continueAfterWin());
@@ -95,7 +95,7 @@ final class MahjongCompleteRoundSpineTest {
     }
 
     @Test void chengdu1001ProfileContinuesAfterFirstWinAndFinishesWhenOneSeatRemains() {
-        MahjongRegionRuntimeProfile chengdu1001=MahjongRegionRuntimeProfiles.all().stream().filter(item->item.gameId()==1001).findFirst().orElseThrow();
+        MahjongRegionRuntimeProfile chengdu1001=MahjongRegionRuntimeProfiles.all().stream().filter(item->item.gameId()==1000).findFirst().orElseThrow();
         MahjongRuleSet<MahjongState> rules=new ProfiledMahjongRuleFamily(chengdu1001).ruleSet();
         List<Integer> winning=List.of(21,22,23,24,25,26,27,28,29,31,32,33,34,34);
         List<Integer> waiting=winning.subList(0,13);
@@ -126,10 +126,12 @@ final class MahjongCompleteRoundSpineTest {
     }
 
     @Test void chengdu1001DispatchAppliesExchangeAndDingqueBlocksForbiddenSuitWin() {
-        MahjongRegionRuntimeProfile profile=MahjongRegionRuntimeProfiles.all().stream().filter(item->item.gameId()==1001).findFirst().orElseThrow();
+        MahjongRegionRuntimeProfile profile=MahjongRegionRuntimeProfiles.all().stream().filter(item->item.gameId()==1000).findFirst().orElseThrow();
         CatalogMahjongFamilyProvider provider=(CatalogMahjongFamilyProvider)MahjongCatalogRuntimeRegistry.providerFor(descriptor(profile)).orElseThrow();
         AuthoritativeGameSession session=provider.roomFactory().create(new RoomCreationContext(100111,10,RulePayload.copyOf(Map.of("playerNum",2,"shuffleSeed",9)))).requireAuthoritativeSession();
-        execute(session,profile,1,0,10,"join",Map.of());execute(session,profile,2,1,20,"join",Map.of());execute(session,profile,3,0,10,"start",Map.of());
+        execute(session,profile,1,0,10,"join",Map.of());execute(session,profile,2,1,20,"join",Map.of());
+        execute(session,profile,101,0,10,"ready",Map.of());execute(session,profile,102,1,20,"ready",Map.of());
+        execute(session,profile,3,0,10,"start",Map.of());
         MahjongState before=state(session);List<Integer>first=exchangeChoice(before.hands().get(0)),second=exchangeChoice(before.hands().get(1));
         execute(session,profile,4,0,10,"exchange",Map.of("tiles",first));execute(session,profile,5,1,20,"exchange",Map.of("tiles",second));
         MahjongState exchanged=state(session);assertTrue(exchanged.hands().get(0).containsAll(second));assertTrue(exchanged.hands().get(1).containsAll(first));
@@ -146,6 +148,6 @@ final class MahjongCompleteRoundSpineTest {
         public boolean canWin(int seat,List<Integer>hand,int tile,MahjongState state){return new StandardMahjongWinDetector().isWinning(hand,tile);}
     };}
     private static MahjongState state(AuthoritativeGameSession session){return (MahjongState)((Map<?,?>)session.authoritativeState().get("mahjongAuthority")).get("state");}
-    private static void execute(AuthoritativeGameSession session,MahjongRegionRuntimeProfile profile,long sequence,int seat,long player,String action,Map<String,Object>payload){session.execute(new GameCommandRequest("mahjong."+profile.code()+".dispatch","spine"+sequence,sequence,100111,1,"1.0.0",String.valueOf(player),seat,Map.of("action",action,"payload",payload)));}
-    private static GameDescriptor descriptor(MahjongRegionRuntimeProfile profile){return new GameDescriptor(profile.gameId(),profile.code(),profile.code(),GameCategory.MAHJONG,profile.family().replace(':','-'),RegionScope.PROVINCE,"四川省","","1.0.0");}
+    private static void execute(AuthoritativeGameSession session,MahjongRegionRuntimeProfile profile,long sequence,int seat,long player,String action,Map<String,Object>payload){session.execute(new GameCommandRequest(profile.gameId()==1000?"mahjong.chengdu1001.dispatch":"mahjong."+profile.code()+".dispatch","spine"+sequence,sequence,100111,1,descriptor(profile).version(),String.valueOf(player),seat,Map.of("action",action,"payload",payload)));}
+    private static GameDescriptor descriptor(MahjongRegionRuntimeProfile profile){if(profile.gameId()==1000)return new GameDescriptor(1000,profile.code(),profile.code(),GameCategory.MAHJONG,profile.family(),RegionScope.CITY,"SC","CD","mahjong1000-v1.0.0");return new GameDescriptor(profile.gameId(),profile.code(),profile.code(),GameCategory.MAHJONG,profile.family().replace(':','-'),RegionScope.PROVINCE,"四川省","","1.0.0");}
 }

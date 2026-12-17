@@ -12,6 +12,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
+import java.util.Optional;
+import com.aoo.bcg.gamespi.FirstRoundReadiness;
+import com.aoo.bcg.gamespi.AutomaticNextRoundAuthority;
 
 /**
  * NN 真人牌局状态机。该类不依赖大厅或跑得快实现，接入层只需把鉴权后的玩家命令映射到这里。
@@ -26,6 +29,8 @@ public final class NnSession {
 
   private final long roomId;
   private final long ownerId;
+    final com.aoo.bcg.common.room.RoomOwnerBinding.Scope scopeBinding = new com.aoo.bcg.common.room.RoomOwnerBinding.Scope();
+    long creatorAccount() { return ownerId; }
   private final long seed;
   private final long seatRandomSeed;
   private final NnRules rules;
@@ -33,6 +38,7 @@ public final class NnSession {
   private final Map<Integer, String> playerNames = new LinkedHashMap<>();
   private final Map<Long, String> observers = new LinkedHashMap<>();
   private final List<Map<String, Object>> historyRecords = new ArrayList<>();
+  private final Set<Integer> readySeats = new LinkedHashSet<>();
   private final Set<Integer> continuationSeats = new LinkedHashSet<>();
   private final Map<Integer, List<Integer>> hands = new LinkedHashMap<>();
   private final Map<Integer, Integer> fifthCards = new LinkedHashMap<>();
@@ -83,7 +89,7 @@ public final class NnSession {
     bullBullRounds.put(seat, 0); maxRoundWins.put(seat, 0L);
     seatRandomSequence++;
     changed(operationId);
-    if (players.size() == rules.maxPlayers()) startRound();
+    // Filling the table reserves seats only. Round zero always waits for the explicit start.
     System.out.printf("[NnSeat] allocated roomId=%d playerId=%d operationId=%s stateVersion=%d seat=%d sequence=%d%n",
         roomId, playerId, operationId, stateVersion, seat, seatRandomSequence);
     return seat;
@@ -95,22 +101,42 @@ public final class NnSession {
     }
   }
 
+  /** A profile display name belongs to the same seat transition, not another play revision. */
+  synchronized void initializePlayerName(int seat, String nickname) {
+    if (players.containsKey(seat) && nickname != null && !nickname.isBlank()) playerNames.putIfAbsent(seat, nickname);
+  }
+
   public synchronized boolean hasPlayerName(int seat) { return playerNames.containsKey(seat); }
   public synchronized String playerName(int seat) { return playerNames.get(seat); }
 
   public synchronized void observe(long playerId, String nickname) {
     if (players.containsValue(playerId)) { observers.remove(playerId); return; }
     String visibleName = nickname == null || nickname.isBlank() ? "玩家" + playerId : nickname;
-    if (!visibleName.equals(observers.put(playerId, visibleName))) stateVersion++;
+    // A state query refreshes online spectator presence, not gameplay authority.
+    // Bumping the durable command revision here leaves the room fence stale before sit/ready.
+    observers.put(playerId, visibleName);
+  }
+
+  synchronized void setReady(int seat, long playerId, boolean ready, String operationId) {
+    requireMutable(operationId);
+    if (phase != Phase.WAITING || round != 0) throw new IllegalStateException("NN_READY_NOT_ALLOWED");
+    FirstRoundReadiness.record(readySeats, players, seat, playerId, ready);
+    changed(operationId);
+  }
+
+  private boolean firstRoundReady() {
+    return phase == Phase.WAITING && round == 0 && (scopeBinding.club() || (scopeBinding.personal() && players.containsValue(ownerId)))
+        && FirstRoundReadiness.allReady(readySeats, players.keySet(), rules.startPlayers());
   }
 
   public synchronized void start(long playerId, String operationId) {
     requireMutable(operationId);
     if (phase != Phase.WAITING || round != 0) throw new IllegalStateException("NN_START_NOT_ALLOWED");
-    if (playerId != ownerId) throw new IllegalStateException("NN_ONLY_OWNER_CAN_START");
-    if (players.size() < rules.startPlayers()) throw new IllegalStateException("NN_NOT_ENOUGH_PLAYERS");
-    changed(operationId);
+    if (!scopeBinding.permits(playerId, ownerId) || !players.containsValue(playerId)) throw new IllegalStateException("NN_ONLY_OWNER_CAN_START");
+    if (!firstRoundReady()) throw new IllegalStateException("NN_FIRST_ROUND_NOT_READY");
+    // startRound owns this command's single version increment for the Gateway execute fence.
     startRound();
+    consumedOperations.add(operationId);
   }
 
   public synchronized void rob(int seat, int multiplier, String operationId) {
@@ -140,7 +166,6 @@ public final class NnSession {
       });
       fifthCards.clear();
       phase = Phase.SPLITTING;
-      stateVersion++;
     }
   }
 
@@ -156,25 +181,22 @@ public final class NnSession {
     if (splitSeats.containsAll(players.keySet())) settle();
   }
 
-  /** 真人超时的确定性保底；不包含机器人选择或策略。 */
+  /** NN has no authoritative trusteeship for human seats; an expiry cannot choose their operation. */
   public synchronized void timeout(int seat, String operationId) {
     requireMutable(operationId); requirePlayer(seat);
-    switch (phase) {
-      case ROBBING -> rob(seat, 0, operationId);
-      case BETTING -> {
-        if (seat == bankerSeat) throw new IllegalStateException("banker does not bet");
-        bet(seat, betOptions(seat).getFirst(), operationId);
-      }
-      case SPLITTING -> split(seat, autoSplitSelection(seat), operationId);
-      default -> throw new IllegalStateException("NN has no pending operation");
-    }
+    throw new IllegalStateException("NN timeout requires manual operation");
   }
 
   public synchronized void continueNextRound(int seat, String operationId) {
     requireMutable(operationId); requirePlayer(seat);
     if (phase != Phase.SETTLEMENT) throw new IllegalStateException("NN continuation is not allowed");
-    continuationSeats.add(seat); changed(operationId);
-    if (continuationSeats.containsAll(players.keySet())) startRound();
+    if (!continuationSeats.add(seat)) throw new IllegalStateException("NN_CONTINUATION_ALREADY_RECORDED");
+    if (continuationSeats.containsAll(players.keySet()) && players.size() >= rules.startPlayers()) {
+      consumedOperations.add(operationId);
+      startRound();
+    } else {
+      changed(operationId);
+    }
   }
 
   public synchronized void leave(int seat, String operationId) {
@@ -187,6 +209,7 @@ public final class NnSession {
     historyRecords.add(Map.of("seat", seat, "playerId", players.get(seat),
         "nickname", playerNames.getOrDefault(seat, "玩家" + players.get(seat)),
         "totalScore", totalScores.getOrDefault(seat, 0L)));
+    readySeats.remove(seat);
     continuationSeats.remove(seat);
     players.remove(seat);
     playerNames.remove(seat);
@@ -205,10 +228,14 @@ public final class NnSession {
     snapshot.put("gameCode", NnRules.GAME_CODE); snapshot.put("roomId", roomId);
     snapshot.put("playVersion", NnRules.PLAY_VERSION);
     snapshot.put("stateVersion", stateVersion); snapshot.put("round", round);
-    snapshot.put("ownerPlayerId", ownerId);
+    snapshot.put("ownerPlayerId", scopeBinding.personal() ? ownerId : 0L);
+    snapshot.put("roundControlAllowed", scopeBinding.permits(playerId,ownerId) && players.containsValue(playerId));
     snapshot.put("roundLimit", rules.rounds()); snapshot.put("maxPlayers", rules.maxPlayers());
     snapshot.put("startPlayers", rules.startPlayers());
     snapshot.put("phase", phase.name());
+    snapshot.put("manualFirstReady", true);
+    snapshot.put("readySeats", List.copyOf(readySeats));
+    snapshot.put("firstRoundReady", firstRoundReady());
     snapshot.put("players", Map.copyOf(players));
     snapshot.put("rules", Map.of("baseScore", rules.baseScore(), "enterScore", rules.enterScore(),
         "leaveScore", rules.leaveScore(), "minCarryToRob", robMinCarryScore,
@@ -218,7 +245,6 @@ public final class NnSession {
         "playerId", entry.getKey(), "nickname", entry.getValue())).toList());
     snapshot.put("historyRecords", List.copyOf(historyRecords));
     // Ready is derived from seating. There is intentionally no mutable ready command or independent ready state.
-    snapshot.put("readySeats", Set.copyOf(players.keySet()));
     snapshot.put("viewerStatus", viewerSeat == null ? "SPECTATOR" : "SEATED");
     snapshot.put("viewerSeat", viewerSeat == null ? -1 : viewerSeat);
     snapshot.put("bankerSeat", bankerSeat); snapshot.put("robs", Map.copyOf(robMultipliers));
@@ -232,6 +258,7 @@ public final class NnSession {
     snapshot.put("roundSettlement", lastResult == null ? Map.of() : resultSnapshot(lastResult));
     snapshot.put("playerStats", playerStats());
     snapshot.put("finalSettlement", phase == Phase.FINISHED ? playerStats() : Map.of());
+    snapshot.put("commonRoom", commonRoomPublicView(playerId).asMap());
     return Collections.unmodifiableMap(snapshot);
   }
 
@@ -247,11 +274,12 @@ public final class NnSession {
         Map.entry("standPolicy", rules.standPolicy().name()), Map.entry("fastModeEnabled", rules.fastModeEnabled()),
         Map.entry("kanShunDouEnabled", rules.kanShunDouEnabled()), Map.entry("baseScore", rules.baseScore()),
         Map.entry("enterScore", rules.enterScore()), Map.entry("leaveScore", rules.leaveScore())));
-    state.put("phase", phase.name()); state.put("round", round); state.put("stateVersion", stateVersion);
+    state.put("phase", phase.name()); state.put("round", round); state.put("started", round > 0); state.put("stateVersion", stateVersion);
     state.put("bankerSeat", bankerSeat); state.put("players", Map.copyOf(players));
     // players is the single join-order authority; this list preserves its order across map serialization.
     state.put("joinOrderSeats", List.copyOf(players.keySet()));
     state.put("playerNames", Map.copyOf(playerNames));
+    state.put("readySeats", List.copyOf(readySeats));
     state.put("observers", Map.copyOf(observers));
     state.put("historyRecords", List.copyOf(historyRecords));
     state.put("continuationSeats", List.copyOf(continuationSeats)); state.put("hands", Map.copyOf(hands));
@@ -262,6 +290,11 @@ public final class NnSession {
     state.put("bullBullRounds", Map.copyOf(bullBullRounds)); state.put("maxRoundWins", Map.copyOf(maxRoundWins));
     state.put("consumedOperations", List.copyOf(consumedOperations));
     state.put("lastResultDelta", lastResult == null ? Map.of() : lastResult.scoreDelta());
+    state.put("lastResultRound", lastResult == null ? 0 : lastResult.round());
+    state.put("lastResultBanker", lastResult == null ? -1 : lastResult.bankerSeat());
+    Map<Integer,List<Integer>> resultHands = new LinkedHashMap<>();
+    if (lastResult != null) lastResult.hands().forEach((seat, hand) -> resultHands.put(seat, hand.arrangedCards()));
+    state.put("lastResultHands", Map.copyOf(resultHands));
     state.put("lastSettledAtEpochMillis", lastResult == null ? 0L : lastResult.settledAtEpochMillis());
     return Collections.unmodifiableMap(state);
   }
@@ -326,7 +359,8 @@ public final class NnSession {
     copyIntListMap(state.get("hands"), restored.hands);
     restored.seatRandomSequence = schemaVersion == 1 ? restored.players.size()
         : longNumber(state, "seatRandomSequence");
-    if (restored.seatRandomSequence != restored.players.size()) {
+    if (restored.seatRandomSequence < restored.players.size()
+        || (restored.round == 0 && restored.seatRandomSequence != restored.players.size())) {
       throw new IllegalArgumentException("NN_INVALID_SEAT_RANDOM_SEQUENCE");
     }
     copyIntMap(state.get("fifthCards"), restored.fifthCards); copyIntMap(state.get("robs"), restored.robMultipliers);
@@ -334,16 +368,28 @@ public final class NnSession {
     copyIntMap(state.get("winRounds"), restored.winRounds); copyIntMap(state.get("lossRounds"), restored.lossRounds);
     copyIntMap(state.get("bankerRounds"), restored.bankerRounds); copyIntMap(state.get("bullBullRounds"), restored.bullBullRounds);
     copyLongMap(state.get("maxRoundWins"), restored.maxRoundWins);
+    restored.readySeats.addAll(intList(state.get("readySeats")));
+    if (!restored.players.keySet().containsAll(restored.readySeats))
+      throw new IllegalArgumentException("NN_INVALID_READY_SEATS");
     restored.continuationSeats.addAll(intList(state.get("continuationSeats")));
     restored.splitSeats.addAll(intList(state.get("splitSeats")));
     restored.consumedOperations.addAll(stringList(state.get("consumedOperations")));
     Map<Integer, Long> delta = new LinkedHashMap<>(); copyLongMap(state.get("lastResultDelta"), delta);
     if (!delta.isEmpty()) {
       Map<Integer, NnHandEvaluator.Hand> evaluated = new LinkedHashMap<>();
-      restored.hands.forEach((seat, cards) -> evaluated.put(seat,
-          NnHandEvaluator.evaluate(cards, restored.rules.kanShunDouEnabled())));
-      restored.lastResult = new Result(restored.round, restored.bankerSeat,
-          longNumber(state, "lastSettledAtEpochMillis", 0L), Map.copyOf(delta), Map.copyOf(evaluated));
+      Map<Integer, List<Integer>> resultHands = new LinkedHashMap<>();
+      if (state.containsKey("lastResultHands")) copyIntListMap(state.get("lastResultHands"), resultHands);
+      else if (restored.phase == Phase.SETTLEMENT || restored.phase == Phase.FINISHED)
+        resultHands.putAll(restored.hands);
+      int resultRound = (int) longNumber(state, "lastResultRound", restored.round);
+      int resultBanker = (int) longNumber(state, "lastResultBanker", restored.bankerSeat);
+      if (resultHands.keySet().equals(delta.keySet()) && resultHands.containsKey(resultBanker)
+          && resultRound > 0 && resultRound <= restored.round) {
+        resultHands.forEach((seat, cards) -> evaluated.put(seat,
+            NnHandEvaluator.evaluate(cards, restored.rules.kanShunDouEnabled())));
+        restored.lastResult = new Result(resultRound, resultBanker,
+            longNumber(state, "lastSettledAtEpochMillis", 0L), Map.copyOf(delta), Map.copyOf(evaluated));
+      }
     }
     return restored;
   }
@@ -354,6 +400,34 @@ public final class NnSession {
   public synchronized Phase phase() { return phase; }
   public synchronized Result lastResult() { return lastResult; }
   public synchronized Map<Integer, Long> players() { return Map.copyOf(players); }
+  synchronized int nativeSettledRound() {
+    return lastResult == null ? 0 : lastResult.round();
+  }
+
+  synchronized Optional<AutomaticNextRoundAuthority.SettledRound> nextRoundOffer() {
+    if (phase != Phase.SETTLEMENT || round <= 0 || round >= rules.rounds() || lastResult == null
+        || lastResult.round() != round || !lastResult.scoreDelta().keySet().equals(players.keySet())
+        || players.size() < rules.startPlayers()) return Optional.empty();
+    return Optional.of(new AutomaticNextRoundAuthority.SettledRound(round, players, true));
+  }
+
+  synchronized Optional<AutomaticNextRoundAuthority.Advance> automaticReady(
+      AutomaticNextRoundAuthority.SettledRound expected) {
+    if (nextRoundOffer().filter(expected::equals).isEmpty()) return Optional.empty();
+    continuationSeats.addAll(players.keySet());
+    startRound();
+    return Optional.of(new AutomaticNextRoundAuthority.Advance(round, players, false,
+        new AutomaticNextRoundAuthority.ReplayFrame(round - 1, "replay.nn.lifecycle_resp",
+            AutomaticNextRoundAuthority.ReplayView.SEAT_PRIVATE)));
+  }
+
+  synchronized com.aoo.bcg.gamespi.CommonRoomPublicView commonRoomPublicView(long viewerId) {
+    return com.aoo.bcg.gamespi.CommonRoomPublicView.fromOccupiedSeats(rules.maxPlayers(), viewerId, players,
+        playerNames::get, seat -> totalScores.getOrDefault(seat,0L));
+  }
+  synchronized com.aoo.bcg.gamespi.RoomSocialDispatch.Roster roomSocialRoster() {
+    return new com.aoo.bcg.gamespi.RoomSocialDispatch.Roster(players, observers.keySet(), true, true);
+  }
 
   void setRobMinCarryScore(long robMinCarryScore) {
     if (robMinCarryScore < 0) throw new IllegalArgumentException("NN rob threshold must not be negative");
@@ -373,7 +447,7 @@ public final class NnSession {
       if (players.isEmpty()) { phase = Phase.FINISHED; return; }
     }
     if (round >= rules.rounds()) { phase = Phase.FINISHED; return; }
-    round++; continuationSeats.clear(); hands.clear(); fifthCards.clear(); robMultipliers.clear(); bets.clear(); splitSeats.clear();
+    round++; readySeats.clear(); continuationSeats.clear(); hands.clear(); fifthCards.clear(); robMultipliers.clear(); bets.clear(); splitSeats.clear();
     List<Integer> deck = new ArrayList<>(52);
     for (int suit = 1; suit <= 4; suit++) for (int rank = 1; rank <= 13; rank++) deck.add(suit * 100 + rank);
     Collections.shuffle(deck, new Random(seed + round));
@@ -390,7 +464,7 @@ public final class NnSession {
     List<Integer> candidates = robMultipliers.entrySet().stream().filter(e -> e.getValue() == best)
         .map(Map.Entry::getKey).sorted().toList();
     bankerSeat = candidates.get(new Random(seed + round * 31L).nextInt(candidates.size()));
-    phase = Phase.BETTING; stateVersion++;
+    phase = Phase.BETTING;
   }
 
   private void settle() {
@@ -421,7 +495,7 @@ public final class NnSession {
       if (hand.type() == NnHandEvaluator.Type.BULL_BULL) bullBullRounds.merge(seat, 1, Integer::sum);
     });
     lastResult = new Result(round, bankerSeat, System.currentTimeMillis(), Map.copyOf(delta), Map.copyOf(evaluated));
-    continuationSeats.clear(); phase = round >= rules.rounds() ? Phase.FINISHED : Phase.SETTLEMENT; stateVersion++;
+    continuationSeats.clear(); phase = round >= rules.rounds() ? Phase.FINISHED : Phase.SETTLEMENT;
   }
 
   /** XQP下注档位：抢庄倍率低于庄家为底分/2倍；达到庄家倍率才拥有推注档位。 */
@@ -493,10 +567,6 @@ public final class NnSession {
     value = (value ^ (value >>> 30)) * 0xbf58476d1ce4e5b9L;
     value = (value ^ (value >>> 27)) * 0x94d049bb133111ebL;
     return value ^ (value >>> 31);
-  }
-  private List<Integer> autoSplitSelection(int seat) {
-    return NnHandEvaluator.evaluate(hands.get(seat), rules.kanShunDouEnabled())
-        .arrangedCards().subList(0, 3);
   }
   private static boolean validSplitSelection(List<Integer> hand, List<Integer> selected) {
     return hand != null && hand.size() == 5 && selected.size() == 3

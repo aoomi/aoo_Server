@@ -12,13 +12,14 @@ sdk_package_names = /(?:\A|[\/@._-])(?:#{sdk_alternation})(?:\z|[\/@._-])/i
 
 def strip_javascript_comments(text)
   output = +''
+  chars = text.each_char.to_a
   index = 0
   block_comment = false
   quote = nil
 
-  while index < text.length
-    pair = text.byteslice(index, 2)
-    character = text[index]
+  while index < chars.length
+    pair = chars[index].to_s + chars[index + 1].to_s
+    character = chars[index]
 
     if block_comment
       if pair == '*/'
@@ -31,7 +32,7 @@ def strip_javascript_comments(text)
     elsif quote
       output << character
       if character == '\\'
-        output << text[index + 1] if index + 1 < text.length
+        output << chars[index + 1] if index + 1 < chars.length
         index += 2
       else
         quote = nil if character == quote
@@ -42,7 +43,7 @@ def strip_javascript_comments(text)
       index += 2
     elsif pair == '//'
       index += 2
-      index += 1 while index < text.length && text[index] != "\n"
+      index += 1 while index < chars.length && chars[index] != "\n"
     elsif %w[' " `].include?(character)
       quote = character
       output << character
@@ -69,9 +70,9 @@ sdk_packages = manifest_files.flat_map do |path|
 end
 
 compat = assets.join('Common/Code/Runtime/CompatibilityApp/platform')
-runtime = assets.join('Common/Code/Runtime/platform/LegacyPlatformRuntime.ts')
+runtime = assets.join('Common/Code/Platform/LegacyPlatformRuntime.ts')
 required = %w[LegacyAnalyticsService.ts LegacyVoiceService.ts].map { |name| compat.join(name) }
-duplicate = %w[LegacyAnalyticsService.ts LegacyVoiceService.ts].map { |name| assets.join('Common/Code/Runtime/platform', name) }.select(&:exist?)
+duplicate = %w[LegacyAnalyticsService.ts LegacyVoiceService.ts].map { |name| assets.join('Common/Code/Platform', name) }.select(&:exist?)
 runtime_text = runtime.exist? ? runtime.read : ''
 initialized = required.to_h { |path| [path.basename.to_s, path.exist? && runtime_text.include?(path.basename('.ts').to_s)] }
 

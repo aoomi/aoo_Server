@@ -17,10 +17,10 @@ public final class MahjongCoreEngine {
             case DISCARD -> discard(state, command, rules);
             case PASS -> pass(state, command);
             case CHI, PENG, GANG, WEI, PAO, TI -> {
-                if(rules instanceof ChengduReferenceMahjongRuleSet && !state.window().isEmpty()
+                if(rules instanceof ConfiguredMahjongRuleSet && !state.window().isEmpty()
                     &&state.window().candidates().entrySet().stream().anyMatch(e->e.getKey()!=command.seatId()&&e.getValue().contains(MahjongOperation.HU)))
                     throw new IllegalStateException("pending hu has priority over a meld claim");
-                yield claim(state, command);
+                yield claim(state, command, rules instanceof ConfiguredMahjongRuleSet);
             }
             case HU -> win(state, command, rules);
         };
@@ -65,9 +65,9 @@ public final class MahjongCoreEngine {
         return window.isEmpty()&&result.wall().isEmpty()?finishDraw(result):result;
     }
 
-    private MahjongState claim(MahjongState state, MahjongCommand command) {
+    private MahjongState claim(MahjongState state, MahjongCommand command, boolean requiresDrawForSelfGang) {
         if (command.operation() == MahjongOperation.GANG && (command.gangType() == 3 || command.gangType() == 4))
-            return selfGang(state, command);
+            return selfGang(state, command, requiresDrawForSelfGang);
         if (!state.window().allows(command.seatId(), command.operation())) throw new IllegalStateException("claim is not allowed");
         if (command.operation() == MahjongOperation.CHI) {
             if (command.consumedTiles().size() != 2) throw new IllegalStateException("chi requires two hand tiles");
@@ -109,8 +109,9 @@ public final class MahjongCoreEngine {
                 MahjongOperationWindow.empty(),false,claimed.winnerSeat(),claimed.melds(),claimed.winners(),replacement.replacementTile(),claimed.openingSelections());
     }
 
-    private MahjongState selfGang(MahjongState state, MahjongCommand command) {
-        if (state.currentSeat() != command.seatId() || !state.currentSeatHasDrawn() || !state.window().isEmpty())
+    private MahjongState selfGang(MahjongState state, MahjongCommand command, boolean requiresDrawForSelfGang) {
+        if (state.currentSeat() != command.seatId() || !state.currentSeatHasDrawn() || !state.window().isEmpty()
+                || (requiresDrawForSelfGang && state.lastDrawnTile() <= 0))
             throw new IllegalStateException("self gang is not allowed");
         int tile = command.tile();
         List<Integer> hand = state.mutableHand(command.seatId());
@@ -153,7 +154,7 @@ public final class MahjongCoreEngine {
         boolean finished=!rules.continueAfterWin()||winners.size()>=state.hands().size()-1;
         int next=finished?state.currentSeat():nextActiveSeat(state,command.seatId(),winners);
         MahjongOperationWindow remaining=MahjongOperationWindow.empty();
-        if(rules instanceof ChengduReferenceMahjongRuleSet&&!selfDraw){
+        if(rules instanceof ConfiguredMahjongRuleSet&&!selfDraw){
             Map<Integer,Set<MahjongOperation>> pending=new LinkedHashMap<>();
             state.window().candidates().forEach((seat,ops)->{
                 if(!winners.contains(seat)&&ops.contains(MahjongOperation.HU))pending.put(seat,Set.of(MahjongOperation.HU,MahjongOperation.PASS));

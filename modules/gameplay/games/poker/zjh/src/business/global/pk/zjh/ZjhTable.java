@@ -10,6 +10,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.Optional;
+import com.aoo.bcg.gamespi.FirstRoundReadiness;
+import com.aoo.bcg.gamespi.AutomaticNextRoundAuthority;
 import java.util.LinkedHashSet;
 import java.time.Instant;
 
@@ -24,6 +27,8 @@ public final class ZjhTable {
 
     private final long roomId;
     private final long ownerId;
+    final com.aoo.bcg.common.room.RoomOwnerBinding.Scope scopeBinding = new com.aoo.bcg.common.room.RoomOwnerBinding.Scope();
+    long creatorAccount() { return ownerId; }
     private final int seatLimit;
     private final ZjhRules rules;
     private final GameRandomSource random;
@@ -80,7 +85,6 @@ public final class ZjhTable {
                 mixSeatSeed(seatRandomSeed ^ SEAT_RANDOM_DOMAIN_HASH ^ seatRandomSequence));
         int seatId = SEAT_ALLOCATOR.allocate(seatLimit, Set.copyOf(players.keySet()), seatRandom);
         players.put(seatId, playerId);
-        readySeats.add(seatId);
         seatRandomSequence = nextSequence;
         stateVersion++;
         return seatId;
@@ -96,7 +100,7 @@ public final class ZjhTable {
 
     public synchronized void start() {
         requireState(State.WAITING);
-        if (players.size() < rules.minimumPlayers()) throw new IllegalStateException("minimum player count is not met");
+        if (!firstRoundReady()) throw new IllegalStateException("ZJH_FIRST_ROUND_NOT_READY");
         roundNo = 1;
         beginRound();
     }
@@ -165,9 +169,33 @@ public final class ZjhTable {
 
     public synchronized void ready(int seatId, boolean ready) {
         requireState(State.WAITING);
-        if (!players.containsKey(seatId)) throw new IllegalArgumentException("seat not found");
-        // Legacy requests are acknowledged without reintroducing a readiness state:
-        // every seated player is ready by definition in ZJH.
+        FirstRoundReadiness.record(readySeats, players, seatId, players.getOrDefault(seatId, 0L), ready);
+        stateVersion++;
+    }
+
+    private boolean firstRoundReady() {
+        return state == State.WAITING && roundNo == 0 && (scopeBinding.club() || (scopeBinding.personal() && players.containsValue(ownerId)))
+                && FirstRoundReadiness.allReady(readySeats, players.keySet(), rules.minimumPlayers());
+    }
+
+    synchronized int nativeSettledRound() {
+        return winnerSeat() == null ? 0 : roundNo;
+    }
+
+    synchronized Optional<AutomaticNextRoundAuthority.SettledRound> nextRoundOffer() {
+        if (state != State.ROUND_FINISHED || roundNo <= 0 || roundNo >= rules.totalRounds()
+                || winnerSeat() == null || !players.keySet().equals(hands.keySet())
+                || players.size() < rules.minimumPlayers()) return Optional.empty();
+        return Optional.of(new AutomaticNextRoundAuthority.SettledRound(roundNo, players, true));
+    }
+
+    synchronized Optional<AutomaticNextRoundAuthority.Advance> automaticReady(
+            AutomaticNextRoundAuthority.SettledRound expected) {
+        if (nextRoundOffer().filter(expected::equals).isEmpty()) return Optional.empty();
+        continueRound();
+        return Optional.of(new AutomaticNextRoundAuthority.Advance(roundNo, players, false,
+                new AutomaticNextRoundAuthority.ReplayFrame(roundNo - 1, "replay.zjh.lifecycle_resp",
+                        AutomaticNextRoundAuthority.ReplayView.SEAT_PRIVATE)));
     }
 
     public synchronized void fold(int seatId) {
@@ -206,11 +234,11 @@ public final class ZjhTable {
         stateVersion++;
     }
 
-    /** Human operation timeout. The authoritative fallback is fold; no robot decision is involved. */
+    /** No trustee status is available; timing out cannot fold a human player's hand. */
     public synchronized void timeout(int seatId, long nowEpochMillis) {
         requireTurn(seatId);
         if (nowEpochMillis < operationDeadlineEpochMillis) throw new IllegalStateException("operation deadline has not elapsed");
-        fold(seatId);
+        throw new IllegalStateException("ZJH timeout requires manual operation");
     }
 
     public synchronized int compare(int seatId, int targetSeatId) {
@@ -269,11 +297,15 @@ public final class ZjhTable {
         view.put("playVersion", ZjhGameProvider.PLAY_VERSION);
         view.put("roomId", roomId);
         // Client permissions must be derived from the room aggregate, never inferred from a handoff player.
-        view.put("ownerPlayerId", ownerId);
+        view.put("ownerPlayerId", scopeBinding.personal() ? ownerId : 0L);
+    view.put("roundControlAllowed", scopeBinding.permits(viewerPlayerId,ownerId) && players.containsValue(viewerPlayerId));
         view.put("seatLimit", seatLimit);
         view.put("minimumPlayers", rules.minimumPlayers());
         view.put("viewerRole", players.containsValue(viewerPlayerId) ? "SEATED" : "SPECTATOR");
         view.put("state", state.name());
+        view.put("manualFirstReady", true);
+        view.put("readySeats", List.copyOf(readySeats));
+        view.put("firstRoundReady", firstRoundReady());
         view.put("roundNo", roundNo);
         view.put("roundLimit", rules.totalRounds());
         view.put("operatorSeat", operatorSeat);
@@ -288,7 +320,13 @@ public final class ZjhTable {
         view.put("stateVersion", stateVersion);
         view.put("winnerSeat", winnerSeat() == null ? -1 : winnerSeat());
         view.put("seats", Map.copyOf(seats));
+        view.put("commonRoom", commonRoomPublicView(viewerPlayerId).asMap());
         return Map.copyOf(view);
+    }
+
+    public synchronized com.aoo.bcg.gamespi.CommonRoomPublicView commonRoomPublicView(long viewerId) {
+        return com.aoo.bcg.gamespi.CommonRoomPublicView.fromOccupiedSeats(seatLimit,viewerId,players,
+                seat -> null, seat -> cumulativeScoreDeltas.getOrDefault(players.get(seat),0L));
     }
 
     /** Server-only durable state. Never return this map directly to a client. */
@@ -310,7 +348,9 @@ public final class ZjhTable {
         snapshot.put("seatRandomSeed", seatRandomSeed);
         snapshot.put("seatRandomSequence", seatRandomSequence);
         snapshot.put("seatJoinOrder", List.copyOf(players.keySet()));
-        snapshot.put("readySeats", Set.copyOf(readySeats)); snapshot.put("seats", Map.copyOf(seats));
+        snapshot.put("explicitReadySeats", List.copyOf(readySeats));
+        snapshot.put("players", Map.copyOf(players));
+        snapshot.put("seats", Map.copyOf(seats));
         snapshot.put("bettingRound", bettingRound); snapshot.put("actionsInRound", actionsInRound);
         snapshot.put("pot", pot); snapshot.put("stateVersion", stateVersion);
         snapshot.put("currentBlindBet", currentBlindBet);
@@ -377,8 +417,12 @@ public final class ZjhTable {
         if (table.seatRandomSequence < table.players.size()) {
             throw new IllegalArgumentException("invalid ZJH seatRandomSequence");
         }
-        // Normalize legacy snapshots to the current invariant: seated means ready.
-        table.readySeats.addAll(table.players.keySet());
+        // Old readySeats were auto-filled by sit; never import them as manual evidence.
+        if (source.containsKey("explicitReadySeats")) {
+            table.readySeats.addAll(integerList(source.get("explicitReadySeats")));
+            if (!table.players.keySet().containsAll(table.readySeats))
+                throw new IllegalArgumentException("invalid ZJH explicitReadySeats");
+        }
         table.state = com.aoo.bcg.gamespi.StrictEnumDecoder.byName(State.class, String.valueOf(source.get("state")));
         table.operatorSeat = number(source, "operatorSeat").intValue();
         table.bettingRound = optionalNumber(source, "bettingRound", 0).intValue();
@@ -526,6 +570,11 @@ public final class ZjhTable {
         return type == ZjhGameLogic.ZJH_SHUNJIN ? rules.straightFlushBonus() : 0;
     }
     private void accumulateFinishedRound() {
+        finishedRoundDeltas().forEach((actor,delta)->cumulativeScoreDeltas.merge(actor,delta,Math::addExact));
+    }
+
+    synchronized Map<Long,Long> finishedRoundDeltas(){
+        Map<Long,Long> deltas=new LinkedHashMap<>();
         Integer winner = winnerSeat();
         if (winner == null) throw new IllegalStateException("finished round has no winner");
         int winnerBonus = winnerBonusPerOpponent();
@@ -533,10 +582,11 @@ public final class ZjhTable {
         for (Map.Entry<Integer, Long> seat : players.entrySet()) {
             if (seat.getKey().equals(winner)) continue;
             long loss = Math.negateExact(Math.addExact(committedBet(seat.getKey()), winnerBonus));
-            cumulativeScoreDeltas.merge(seat.getValue(), loss, Math::addExact);
+            deltas.put(seat.getValue(),loss);
             winnerDelta = Math.addExact(winnerDelta, winnerBonus);
         }
-        cumulativeScoreDeltas.merge(players.get(winner), winnerDelta, Math::addExact);
+        deltas.put(players.get(winner),winnerDelta);
+        return Map.copyOf(deltas);
     }
     public synchronized Map<Long, Long> cumulativeScoreDeltas() { return Map.copyOf(cumulativeScoreDeltas); }
     public synchronized long stateVersion() { return stateVersion; }

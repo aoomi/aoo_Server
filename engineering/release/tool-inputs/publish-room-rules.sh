@@ -4,6 +4,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 MODE="${1:-}"
 shift || true
+# XML 5100 uses current32, not the legacy workbook/MySQL publisher below.
+# Dispatch before the old SQL path acquires any locks or opens a database.
+if [[ "$MODE" == local-5100-gate ]]; then
+  exec python3 "$ROOT/engineering/local-dev/tool-inputs/local-5100-publication-gate.py" "$@"
+fi
 ENV_FILE="$ROOT/work/local-runtime/local-dev.env"
 SQL_FILE="$(mktemp -t aoo-pdk-room-rules.XXXXXX.sql)"
 LOCK_DIR="$ROOT/work/local-runtime/room-rules-publish.lock"

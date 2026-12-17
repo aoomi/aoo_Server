@@ -18,16 +18,6 @@ GAMES = (
             "paixing": [], "teshu": [], "sign": 1,
         },
     ),
-    (
-        "CDXZMJ", 19996, "chengdu1001", "SCDXZMJ_SetStart",
-        {
-            "jushu": 4, "renshu": 2, "setCount": 4,
-            "playerNum": 2, "playerMinNum": 2,
-            "paymentRoomCardType": 0, "createType": 1,
-            "kexuanwanfa": [], "gaoji": [], "fangjian": [],
-            "sign": 1, "fengDing": 0,
-        },
-    ),
 )
 
 

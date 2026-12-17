@@ -18,15 +18,10 @@ class RecordReplayQueryServiceTest {
         assertThrows(IllegalArgumentException.class,()->service.replay(1,2,0,-1,1));
     }
     @Test void historyOnlyIncludesRoomsWithAFormalSettlement(){
-        assertTrue(RecordReplayQueryService.HISTORY_SQL.contains("JOIN aoo_settlement"));
-        assertFalse(RecordReplayQueryService.HISTORY_SQL.contains("LEFT JOIN aoo_settlement"));
-        assertTrue(RecordReplayQueryService.HISTORY_COUNT_SQL.contains("EXISTS (SELECT 1 FROM aoo_settlement"));
-        assertTrue(RecordReplayQueryService.HISTORY_SQL.contains("JOIN aoo_hall_room h"));
-        assertTrue(RecordReplayQueryService.HISTORY_SQL.contains("h.club_id=?"));
-        assertTrue(RecordReplayQueryService.HISTORY_COUNT_SQL.contains("COALESCE(h.club_id,0)=0"));
-        assertTrue(RecordReplayQueryService.BIG_WINNER_SQL.contains("JOIN aoo_settlement"));
-        assertTrue(RecordReplayQueryService.BIG_WINNER_SQL.contains("h.club_id=?"));
-        assertArrayEquals(new String[]{"items","nextBeforeRoomId","hasMore","totalCount","bigWinnerCount"},
+        assertTrue(RecordReplayQueryService.MATCH_SCOPE_SQL.contains("JOIN aoo_settlement"));
+        assertTrue(RecordReplayQueryService.MATCH_SCOPE_SQL.contains("h.state IN ('FINISHED','DISSOLVED')"));
+        assertTrue(RecordReplayQueryService.MATCH_SCOPE_SQL.contains("COALESCE(h.club_id,0)=?"));
+        assertArrayEquals(new String[]{"items","nextBeforeRoomId","hasMore","totalCount","bigWinnerCount","matchSummary","recentMatches"},
                 java.util.Arrays.stream(RecordReplayQueryService.HistoryPage.class.getRecordComponents())
                         .map(java.lang.reflect.RecordComponent::getName).toArray(String[]::new));
     }
@@ -36,7 +31,7 @@ class RecordReplayQueryServiceTest {
     @Test void historyDetailCarriesCatalogIdentityForGameplaySettlementResolution(){
         var fields=RecordReplayQueryService.HistoryDetail.class.getRecordComponents();
         assertArrayEquals(new String[]{"roomId","gameCode","playFamily","smallSettleTemplate",
-                "rounds","ruleSnapshot","ruleFields"},java.util.Arrays.stream(fields).map(java.lang.reflect.RecordComponent::getName).toArray(String[]::new));
+                "rounds","ruleSnapshot","ruleFields","matchFinal"},java.util.Arrays.stream(fields).map(java.lang.reflect.RecordComponent::getName).toArray(String[]::new));
     }
     @Test void settlementCardHydrationRecognizesEverySupportedTerminalSnapshotShape(){
         assertTrue(RecordReplayQueryService.TERMINAL_REPLAY_PREDICATE.contains("$.finished"));

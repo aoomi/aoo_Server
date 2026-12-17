@@ -1,6 +1,8 @@
 package com.aoo.bcg.bootstrap;
 
 import com.aoo.bcg.club.ClubDispatchService;
+import com.aoo.bcg.lobby.XmlGameConfigurationRepository;
+import com.aoo.bcg.lobby.XmlRoomConfigurationSnapshot;
 import com.aoo.bcg.gateway.ConnectionIdentity;
 import com.aoo.bcg.gateway.GatewaySessionRegistry;
 import com.aoo.bcg.gateway.GatewayWebSocketFrameHandler;
@@ -54,19 +56,43 @@ final class JdbcHallWebSocketDispatcher implements GatewayWebSocketFrameHandler.
         throw new IllegalArgumentException("unsupported hall action");
     }
     private Map<String,Object> currentRoom(long accountId) {
-        String sql="SELECT r.room_id,r.game_id,r.play_version,r.state,r.route_endpoint,r.club_id,r.rules_json,g.game_code,"
-                + "(SELECT COUNT(*) FROM aoo_hall_room_member occupied WHERE occupied.room_id=r.room_id AND occupied.status='JOINED') occupied_count "
-                + "FROM aoo_hall_room r JOIN aoo_hall_room_member m ON m.room_id=r.room_id JOIN aoo_game_catalog g ON g.game_id=r.game_id "
-                + "WHERE m.account_id=? AND m.status='JOINED' AND r.state IN ('OPEN','PLAYING') ORDER BY r.updated_at DESC,r.room_id DESC LIMIT 1";
-        if(com.aoo.bcg.lobby.XmlGameConfigurationRepository.enabled())sql=sql
-                .replace("g.game_code", "CASE WHEN r.game_id IN (1001,2001) THEN JSON_UNQUOTE(JSON_EXTRACT(x.configuration_payload,'$.catalog.gameCode')) ELSE g.game_code END game_code")
-                .replace("JOIN aoo_game_catalog g ON g.game_id=r.game_id", "LEFT JOIN aoo_game_catalog g ON g.game_id=r.game_id LEFT JOIN aoo_hall_room_configuration_snapshot x ON x.room_id=r.room_id");
-        try(Connection connection=source.getConnection();PreparedStatement query=connection.prepareStatement(sql)){query.setLong(1,accountId);try(ResultSet row=query.executeQuery()){if(!row.next())return Map.of("roomID",0,"practiceId",0,"gameType","NOT","roomKey",0);Map<String,Object> result=new LinkedHashMap<>();Map<String,Object> rules=jsonObject(row.getString("rules_json"));int playerNum=number(rules.get("playerCount"),number(rules.get("playerNum"),0));int occupiedCount=row.getInt("occupied_count");result.put("roomID",row.getLong("room_id"));result.put("roomId",row.getLong("room_id"));result.put("roomKey",row.getLong("room_id"));result.put("practiceId",0);result.put("gameType",String.valueOf(row.getLong("game_id")));if(com.aoo.bcg.lobby.XmlGameConfigurationRepository.enabled()&&com.aoo.bcg.lobby.XmlGameConfigurationRepository.migratedGame(row.getLong("game_id"))){
-            try{var pinned=com.aoo.bcg.lobby.XmlRoomConfigurationSnapshot.read(connection,json,row.getLong("room_id"));
-                if(((Number)pinned.get("gameId")).longValue()!=row.getLong("game_id")||!Objects.equals(pinned.get("playVersion"),row.getString("play_version")))throw new IllegalStateException("XML room identity mismatch");
-            }catch(Exception invalid){throw new IllegalStateException("invalid XML room configuration snapshot",invalid);}}
-            result.put("gameCode",row.getString("game_code"));result.put("clubId",row.getLong("club_id"));result.put("rules",rules);result.put("playerNum",playerNum);result.put("occupiedCount",occupiedCount);result.put("waitingFull",playerNum>0&&occupiedCount>=playerNum);result.put("playVersion",row.getString("play_version"));result.put("state",row.getString("state"));result.put("route",row.getString("route_endpoint"));return result;}}
-        catch(SQLException failure){throw new IllegalStateException("current hall room lookup failed",failure);}
+        try(Connection c=source.getConnection();
+            PreparedStatement q=com.aoo.bcg.lobby.LobbyActiveRoomSelection.open(c,accountId);
+            ResultSet row=q.executeQuery()){
+            for(int scanned=0;row.next();scanned++){
+                if(scanned==com.aoo.bcg.lobby.LobbyActiveRoomSelection.SCAN_LIMIT)
+                    throw new IllegalStateException("ACTIVE_ROOM_SCAN_LIMIT_EXCEEDED");
+                if(!com.aoo.bcg.lobby.LobbyActiveRoomSelection.inspect(row,json,accountId).eligible())continue;
+                long room=row.getLong("room_id"),game=row.getLong("game_id");
+                String code=row.getString("game_code");
+                if(XmlGameConfigurationRepository.enabled()&&(XmlRoomConfigurationSnapshot.migratedRoom(c,room)
+                      ||XmlGameConfigurationRepository.isPinnedXmlIdentity(game,code,row.getString("play_version")))){
+                    try{
+                        var pinned=XmlRoomConfigurationSnapshot.read(c,json,room);
+                        if(!(pinned.get("gameId") instanceof Number id)||id.doubleValue()!=game
+                            ||!Objects.equals(pinned.get("playVersion"),row.getString("play_version"))
+                            ||!Objects.equals(pinned.get("classificationRegionCode"),row.getString("classification_region_code"))
+                            ||!(pinned.get("gameCode") instanceof String verified)
+                            ||!(pinned.get("catalog") instanceof Map<?,?> catalog)
+                            ||!verified.equals(catalog.get("gameCode"))
+                            ||!XmlGameConfigurationRepository.isPinnedXmlIdentity(game,verified,row.getString("play_version")))
+                            throw new IllegalStateException("XML room identity mismatch");
+                        code=verified;
+                    }catch(Exception invalid){throw new IllegalStateException("XML room identity mismatch",invalid);}
+                }
+                if(code==null||code.isBlank())throw new IllegalStateException("frozen game code unavailable");
+                Map<String,Object> result=new LinkedHashMap<>();
+                Map<String,Object> rules=jsonObject(row.getString("rules_json"));
+                int playerNum=number(rules.get("playerCount"),number(rules.get("playerNum"),0));
+                int occupied=row.getInt("occupied_count");
+                result.put("roomID",room);result.put("roomId",room);result.put("roomKey",room);result.put("practiceId",0);
+                result.put("gameType",Long.toString(game));result.put("gameCode",code);result.put("clubId",row.getLong("club_id"));
+                result.put("rules",rules);result.put("playerNum",playerNum);result.put("occupiedCount",occupied);
+                result.put("waitingFull",playerNum>0&&occupied>=playerNum);result.put("playVersion",row.getString("play_version"));
+                result.put("state",row.getString("state"));result.put("route",row.getString("route_endpoint"));return result;
+            }
+            return Map.of("roomID",0,"practiceId",0,"gameType","NOT","roomKey",0);
+        }catch(SQLException failure){throw new IllegalStateException("current hall room lookup failed",failure);}
     }
     private static int number(Object value,int fallback){try{return Integer.parseInt(String.valueOf(value));}catch(Exception ignored){return fallback;}}
     private List<Map<String,Object>> clubInvitations(long accountId) {

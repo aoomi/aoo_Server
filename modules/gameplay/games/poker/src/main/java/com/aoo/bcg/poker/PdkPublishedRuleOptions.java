@@ -1,6 +1,8 @@
 package com.aoo.bcg.poker;
 
-import com.aoo.bcg.gamespi.RoomCreationContext;
+import com.aoo.bcg.gamespi.RoomBaseScoreValue;
+import java.math.BigDecimal;
+import java.util.OptionalInt;
 import java.util.Locale;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -18,12 +20,8 @@ import java.util.Map.Entry;
  * Display labels never enter this boundary; only versioned field keys and values are accepted.
  */
 public final class PdkPublishedRuleOptions {
-    private static final Set<String> SMALL_SETTLEMENT_FIELDS = Set.of(
-            "rule_chengdu2001_0001", "rule_neijiang2002_0004", "rule_liangshan2003_0001",
-            "rule_mianning2004_0001", "rule_anyue2005_0001", "rule_panzhihua2006_0001");
     private record HistoricalFieldAlias(int gameId, String playVersion, String canonicalKey) {}
     private static final Map<String,HistoricalFieldAlias> HISTORICAL_FIELD_KEY_ALIASES = Map.of(
-            "rule_ls201_0001", new HistoricalFieldAlias(2003,"liangshan2003-v1.0.0","rule_liangshan2003_0001"),
             "rule_mn201_0001", new HistoricalFieldAlias(2004,"mianning2004-v1.0.0","rule_mianning2004_0001"),
             "rule_ay201_0001", new HistoricalFieldAlias(2005,"anyue2005-v1.0.0","rule_anyue2005_0001"),
             "rule_pz201_0001", new HistoricalFieldAlias(2006,"panzhihua2006-v1.0.0","rule_panzhihua2006_0001"));
@@ -54,21 +52,73 @@ public final class PdkPublishedRuleOptions {
             SMALL_SETTLEMENT_POPUP_OPTION);
     private PdkPublishedRuleOptions() { }
 
+    /** Only a Hall-locked, internally consistent tuple opts ordinary PDK into hundredths. */
+    static OptionalInt publishedMinorBaseScore(Map<?,?> rules) {
+        if (!rules.containsKey("baseScoreDisplay") && !rules.containsKey("scoreScale")) return OptionalInt.empty();
+        int minor = RoomBaseScoreValue.minorUnits(rules.get("baseScoreDisplay"));
+        if (!exactInteger(rules.get("baseScore"), minor)
+                || !exactInteger(rules.get("scoreScale"), RoomBaseScoreValue.SCALE))
+            throw new IllegalArgumentException("PDK display base score does not match the locked score units");
+        return OptionalInt.of(minor);
+    }
+
+    private static boolean exactInteger(Object value, int expected) {
+        if (!(value instanceof Number number)) return false;
+        try { return new BigDecimal(number.toString()).intValueExact() == expected; }
+        catch (ArithmeticException | NumberFormatException invalid) { return false; }
+    }
+
+    static Map<String,Object> snapshot(PaoDeKuaiFamily family) {
+        Map<String,Object> standard = snapshot(family.rules().config(), family.profile(), family.allowPassByRoomRule());
+        if (!family.hasPublishedHundredthsBase()) return standard;
+        Map<String,Object> locked = new LinkedHashMap<>(standard);
+        locked.put("baseScoreDisplay", RoomBaseScoreValue.decimal(family.rules().config().advancedRules().baseScore()));
+        locked.put("scoreScale", RoomBaseScoreValue.SCALE);
+        return Map.copyOf(locked);
+    }
+
     /** Resolves mutually exclusive, stable public rule keys into the shared attachment model. */
     static PaoDeKuaiConfig.AttachmentMode tripleAttachmentMode(
             Collection<String> selectedPlayRules) {
+        return tripleAttachmentMode(selectedPlayRules, 1);
+    }
+
+    static PaoDeKuaiConfig.AttachmentMode tripleAttachmentMode(
+            Collection<String> selectedPlayRules, int workbookOne) {
         int selected = (selectedPlayRules.contains("triple_with_one") ? 1 : 0)
                 + (selectedPlayRules.contains("triple_with_one_or_pair") ? 1 : 0)
                 + (selectedPlayRules.contains("triple_with_pair") ? 1 : 0);
         if (selected > 1)
             throw new IllegalArgumentException("conflicting triple attachment rules");
         if (selectedPlayRules.contains("triple_with_one_or_pair"))
-            return PaoDeKuaiConfig.AttachmentMode.SINGLE_OR_PAIR;
+            return tripleAttachmentFrom5200(0);
         if (selectedPlayRules.contains("triple_with_one"))
-            return PaoDeKuaiConfig.AttachmentMode.SINGLES;
+            return tripleAttachmentFrom5200(workbookOne);
         if (selectedPlayRules.contains("triple_with_pair"))
-            return PaoDeKuaiConfig.AttachmentMode.PAIRS;
-        return PaoDeKuaiConfig.AttachmentMode.DISABLED;
+            return tripleAttachmentFrom5200(2);
+        return tripleAttachmentFrom5200(null);
+    }
+
+    /** 5200 group 3300 / type 153; the workbook spelling is not runtime policy. */
+    static PaoDeKuaiConfig.AttachmentMode tripleAttachmentFrom5200(Integer value) {
+        if (value == null) return PaoDeKuaiConfig.AttachmentMode.DISABLED;
+        return switch (value) {
+            case 0 -> PaoDeKuaiConfig.AttachmentMode.SINGLE_OR_PAIR;
+            case 1 -> PaoDeKuaiConfig.AttachmentMode.SINGLES;
+            case 2 -> PaoDeKuaiConfig.AttachmentMode.PAIRS;
+            default -> throw new IllegalArgumentException("invalid 5200 triple attachment mode");
+        };
+    }
+
+    /** 5200 group 4000: 1 is rule 52004002 (two cards, not two pairs). */
+    static PaoDeKuaiConfig.AttachmentMode fourAttachmentFrom5200(Integer value) {
+        if (value == null) return PaoDeKuaiConfig.AttachmentMode.DISABLED;
+        return switch (value) {
+            case 0 -> PaoDeKuaiConfig.AttachmentMode.EITHER;
+            case 1 -> PaoDeKuaiConfig.AttachmentMode.SINGLES;
+            case 2 -> PaoDeKuaiConfig.AttachmentMode.PAIRS;
+            default -> throw new IllegalArgumentException("invalid 5200 four attachment mode");
+        };
     }
 
     /** Resolves the independently published four-with-two-cards and four-with-two-pairs rules. */
@@ -78,14 +128,14 @@ public final class PdkPublishedRuleOptions {
             if (selectedPlayRules.contains("four_with_two")
                     || selectedPlayRules.contains("four_with_two_pairs"))
                 throw new IllegalArgumentException("conflicting four attachment rules");
-            return PaoDeKuaiConfig.AttachmentMode.EITHER;
+            return fourAttachmentFrom5200(0);
         }
         boolean singles = selectedPlayRules.contains("four_with_two");
         boolean pairs = selectedPlayRules.contains("four_with_two_pairs");
-        if (singles && pairs) return PaoDeKuaiConfig.AttachmentMode.EITHER;
-        if (singles) return PaoDeKuaiConfig.AttachmentMode.SINGLES;
-        if (pairs) return PaoDeKuaiConfig.AttachmentMode.PAIRS;
-        return PaoDeKuaiConfig.AttachmentMode.DISABLED;
+        if (singles && pairs) return fourAttachmentFrom5200(0);
+        if (singles) return fourAttachmentFrom5200(1);
+        if (pairs) return fourAttachmentFrom5200(2);
+        return fourAttachmentFrom5200(null);
     }
 
     public static PaoDeKuaiConfig apply(Map<String,Object> rules, PaoDeKuaiConfig base) {
@@ -148,7 +198,7 @@ public final class PdkPublishedRuleOptions {
     /**
      * Current room creation may carry the identity tuple for validation, but that tuple is
      * not compatibility authority. Historical aliases require an explicit
-     * {@link IdentityMigration} or {@link RoomCreationContext.CompatibilityOrigin} entry.
+     * {@link IdentityMigration} entry.
      */
     public static Map<String,Object> normalizePublishedRoomFields(
             Map<String,Object> source, int gameId, String playVersion) {
@@ -159,27 +209,6 @@ public final class PdkPublishedRuleOptions {
     public static Map<String,Object> normalizeHistoricalRoomFields(
             Map<String,Object> source, IdentityMigration migration) {
         Objects.requireNonNull(migration);
-        return normalizeRoomFields(source, true, migration);
-    }
-
-    /**
-     * Compatibility normalization is a separate, explicit entry. Current 2003–2006
-     * identities are intentionally not Compatibility allowlist identities, so their field
-     * aliases can only be admitted through the typed IdentityMigration above.
-     */
-    public static Map<String,Object> normalizeCompatibilityRoomFields(
-            Map<String,Object> source, RoomCreationContext.CompatibilityOrigin origin) {
-        Objects.requireNonNull(origin);
-        IdentityMigration migration = null;
-        for (Entry<String,HistoricalFieldAlias> alias : HISTORICAL_FIELD_KEY_ALIASES.entrySet()) {
-            HistoricalFieldAlias identity = alias.getValue();
-            if (identity.gameId() == origin.staticIdentity().gameId()
-                    && identity.playVersion().equals(origin.staticIdentity().version())) {
-                migration = new IdentityMigration(alias.getKey(), identity.gameId(),
-                        identity.playVersion());
-                break;
-            }
-        }
         return normalizeRoomFields(source, true, migration);
     }
 
@@ -289,7 +318,7 @@ public final class PdkPublishedRuleOptions {
             HistoricalFieldAlias identity = alias.getValue();
             if (migration == null)
                 throw new IllegalArgumentException(
-                        "historical room rule alias requires explicit IdentityMigration or CompatibilityOrigin: "
+                        "historical room rule alias requires explicit IdentityMigration: "
                                 + alias.getKey());
             if (!migration.historicalAlias().equals(alias.getKey())
                     || migration.gameId() != identity.gameId()
@@ -329,7 +358,7 @@ public final class PdkPublishedRuleOptions {
     private static void normalizeSettlementPresentation(
             Map<String,Object> source, Map<String,Object> rules) {
         if (source.containsKey("settlementPresentation")) return;
-        for (String field : SMALL_SETTLEMENT_FIELDS)
+        for (String field : PdkBusinessCodes.SMALL_SETTLEMENT_FIELDS)
             if (source.containsKey(field)) {
                 rules.put(
                         "settlementPresentation",
@@ -428,25 +457,6 @@ public final class PdkPublishedRuleOptions {
         Map<String,Object> values = new LinkedHashMap<>(snapshot(config, profile));
         values.put("allowPassByRoomRule", allowPassByRoomRule);
         return Map.copyOf(values);
-    }
-
-    /**
-     * 同一发布版本扩展人数范围后，旧 WAITING 快照仍保存旧 profile 指纹。
-     * 只允许 Provider 明确登记的历史指纹迁移；已开局快照或未知指纹继续拒绝，
-     * 避免把规则能力变化伪装成可恢复的配置升级。
-     */
-    public static Map<String,Object> migrateWaitingSnapshotIdentity(Map<String,Object> state,
-            PaoDeKuaiFamily family, Set<String> knownLegacyKeys) {
-        Objects.requireNonNull(state);
-        Objects.requireNonNull(family);
-        Objects.requireNonNull(knownLegacyKeys);
-        String current = String.valueOf(state.get("ruleSnapshotKey"));
-        if (family.ruleSnapshotKey().equals(current)) return state;
-        if (!knownLegacyKeys.contains(current) || !"WAITING".equals(state.get("state")))
-            throw new IllegalStateException("rule snapshot mismatch");
-        Map<String,Object> migrated = new LinkedHashMap<>(state);
-        migrated.put("ruleSnapshotKey", family.ruleSnapshotKey());
-        return Map.copyOf(migrated);
     }
 
     /**

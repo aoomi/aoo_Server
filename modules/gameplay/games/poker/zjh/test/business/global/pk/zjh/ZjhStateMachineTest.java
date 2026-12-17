@@ -187,7 +187,7 @@ final class ZjhStateMachineTest {
         assertTrue(exercisedHigherFirstJoin, "test must exercise a first join above the lowest seat");
     }
 
-    @Test void timeoutRejectsEarlyRequestThenFoldsAtAuthoritativeDeadline() {
+    @Test void timeoutCannotFoldAtOrAfterDeadlineAndManualBetStillWorks() {
         ZjhRules rules = ZjhRules.from(Map.of("seatLimit", 8, "minimumPlayers", 4,
                 "mustBlindRounds", 0, "operationSeconds", 10, "baseBet", 1, "maximumBet", 50));
         ZjhTable table = new ZjhTable(104, 8001, rules, 15);
@@ -196,13 +196,15 @@ final class ZjhStateMachineTest {
         int ownerSeat = table.seatOf(8001);
         int expectedNext = nextSeat(table, ownerSeat);
         long deadline = ((Number) table.viewFor(8001).get("operationDeadlineEpochMillis")).longValue();
+        var before=table.authoritativeState();
         assertThrows(IllegalStateException.class, () -> table.timeout(ownerSeat, deadline - 1));
-        table.timeout(ownerSeat, deadline);
-        assertEquals(expectedNext, table.operatorSeat());
-        @SuppressWarnings("unchecked") Map<Integer, Object> seats =
-                (Map<Integer, Object>) table.viewFor(8001).get("seats");
-        @SuppressWarnings("unchecked") Map<String, Object> folded = (Map<String, Object>) seats.get(ownerSeat);
-        assertEquals(false, folded.get("active"));
+        assertEquals("ZJH timeout requires manual operation",
+                assertThrows(IllegalStateException.class,() -> table.timeout(ownerSeat, deadline)).getMessage());
+        assertThrows(IllegalStateException.class, () -> table.timeout(ownerSeat, deadline + 1));
+        assertEquals(before,table.authoritativeState(),"pot, hand, deadline and turn must remain unchanged");
+        assertEquals(ownerSeat,table.operatorSeat());
+        table.bet(ownerSeat,1);
+        assertEquals(expectedNext,table.operatorSeat());
     }
 
     @Test void finalRoundSettlementIsZeroSumAndMarkedFinal() {

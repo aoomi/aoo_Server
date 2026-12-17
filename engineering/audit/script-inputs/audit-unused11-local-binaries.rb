@@ -19,7 +19,7 @@ binaries = Dir.glob(File.join(root, '**/*')).select do |path|
     !path.include?('/target/') && !path.include?('/work/')
 end.sort
 current32_provider_evidence = 'release-input/current32/r32-test-20261127-v2/provider-artifacts/'
-allowed_roots = %W[reference/legacy-2.22/ reference/upstream/ modules/gameServer/build/ modules/gameplay/games/mahjong/CDXZMJ/build/ modules/gameplay/games/poker/PDK/build/ third-party/ #{current32_provider_evidence}]
+allowed_roots = %W[reference/legacy-2.22/ reference/upstream/ modules/gameServer/build/ modules/gameplay/games/poker/PDK/build/ third-party/ #{current32_provider_evidence}]
 inventory = binaries.map do |path|
   relative = path.delete_prefix(root + '/')
   classification = if relative.start_with?('third-party/')
@@ -36,7 +36,7 @@ unclassified = inventory.reject { |item| allowed_roots.any? { |prefix| item[:pat
 active_files = poms + Dir.glob(File.join(root, 'tools/start-*.sh')) + [File.join(root, 'engineering/local-dev/tool-inputs/runtime-java26.sh')]
 forbidden_refs = active_files.each_with_object([]) do |path, refs|
   text = File.binread(path).force_encoding('UTF-8').scrub
-  refs << path.delete_prefix(root + '/') if text.match?(%r{(?:reference/legacy-2\.22|modules/compatibility/LegacyCommon/lib|modules/gameServer/build|modules/gameplay/games/(?:Mahjong/CDXZMJ|Poker/PDK)/build|third-party)/})
+  refs << path.delete_prefix(root + '/') if text.match?(%r{(?:reference/legacy-2\.22|modules/compatibility/LegacyCommon/lib|modules/gameServer/build|modules/gameplay/games/Poker/PDK/build|third-party)/})
 end
 checks = { no_system_scope: system_scopes.empty?, every_binary_classified_and_hashed: unclassified.empty? && inventory.all? { |i| i[:sha256].size == 64 },
            local_binaries_absent_from_production_build_and_launch: forbidden_refs.empty? }

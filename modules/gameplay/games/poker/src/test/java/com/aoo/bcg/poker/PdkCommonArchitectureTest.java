@@ -69,23 +69,21 @@ final class PdkCommonArchitectureTest {
     }
 
     @Test void productionPdkProviderUsesTheCommonTwoToFourPlayerProfile() {
-        PdkGameProvider provider = new PdkGameProvider();
-        for (int playerCount : List.of(2, 3, 4)) {
-            PokerAuthoritativeSession session = (PokerAuthoritativeSession) provider.roomFactory().create(
-                    new com.aoo.bcg.gamespi.RoomCreationContext(9100 + playerCount, 100,
-                            Map.of("playerCount", playerCount, "roundCount", 8))).requireAuthoritativeSession();
+        var provider=XmlFixture.provider("liangshan2003");
+        for(int playerCount:List.of(2,3,4)){
+            var session=(PokerAuthoritativeSession) provider.roomFactory().create(XmlFixture.load("liangshan2003-"+((playerCount-2)*2)+"-0",9100+playerCount,100)).requireAuthoritativeSession();
             long sequence = 1;
             for (int seat = 1; seat < playerCount; seat++)
                 session.execute(command(session, "join_req", sequence++, seat, 100 + seat, Map.of()));
             for (int seat = 0; seat < playerCount; seat++)
                 session.execute(command(session, "ready_req", sequence++, seat, 100 + seat, Map.of()));
-            assertEquals("PLAYING", session.viewFor(100).get("phase"));
+            assertEquals("COMPETE_DEALER", session.viewFor(100).get("phase"));
             assertEquals(playerCount, session.viewFor(100).get("playerCount"));
         }
     }
 
     @Test void productionPdkProviderAutoStartsWhenAllSeatsAreReadyWithoutOwnerStart() {
-        PdkGameProvider provider = new PdkGameProvider();
+        PdkGameProvider provider = XmlFixture.generic();
         PokerAuthoritativeSession session = (PokerAuthoritativeSession) provider.roomFactory().create(
                 new com.aoo.bcg.gamespi.RoomCreationContext(9200, 100,
                         Map.of("playerCount", 2, "roundCount", 8))).requireAuthoritativeSession();
@@ -102,15 +100,12 @@ final class PdkCommonArchitectureTest {
         }
     }
 
-    @Test void productionProviderMigratesOnlyTheKnownWaitingSnapshotIdentity() {
-        PdkGameProvider provider = new PdkGameProvider();
-        Map<String,Object> waiting = new java.util.LinkedHashMap<>(provider.roomFactory().create(
-                new com.aoo.bcg.gamespi.RoomCreationContext(9199, 100,
-                        Map.of("playerCount", 2, "roundCount", 8)))
-                .requireAuthoritativeSession().authoritativeState());
-        PaoDeKuaiFamily family = (PaoDeKuaiFamily) provider.pokerFamily();
-        waiting.put("ruleSnapshotKey", legacyRecordIdentity(family));
+    @Test void productionProviderRejectsEarlierWaitingSnapshotIdentity() {
+        var provider=XmlFixture.provider("chengdu2001");
+        var waiting=new java.util.LinkedHashMap<>(provider.roomFactory().create(XmlFixture.load("chengdu2001",9199,100)).requireAuthoritativeSession().authoritativeState());
         assertDoesNotThrow(() -> provider.restoreAuthoritativeSession(waiting).orElseThrow());
+        waiting.put("ruleSnapshotKey", legacyRecordIdentity((PaoDeKuaiFamily)provider.pokerFamily()));
+        assertThrows(IllegalStateException.class,()->provider.restoreAuthoritativeSession(waiting));
         waiting.put("ruleSnapshotKey", "unknown");
         assertThrows(IllegalStateException.class,
                 () -> provider.restoreAuthoritativeSession(waiting).orElseThrow());

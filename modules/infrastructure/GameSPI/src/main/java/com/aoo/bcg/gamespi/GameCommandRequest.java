@@ -22,11 +22,11 @@ public record GameCommandRequest(String msgId, String requestId, long sequence, 
     }
 
     /**
-     * Only the authored text, preset text and face expressions use this
-     * message/action pair. Other room commands retain gameplay commit semantics.
+     * Authenticated chat and magic gestures do not advance game state or enter
+     * the game replay. Other commands retain their existing commit semantics.
      */
     public static boolean isEphemeralRoomChat(String msgId, Map<String, Object> body) {
-        return "common.room.dispatch".equals(msgId) && "quick_text".equals(body.get("action"));
+        return RoomSocialDispatch.Action.fromDispatch(msgId, body) != null;
     }
 
     public boolean isEphemeralRoomChat() {

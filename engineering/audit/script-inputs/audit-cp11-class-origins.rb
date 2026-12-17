@@ -12,7 +12,7 @@ MANIFEST = File.join(ROOT, 'docs/generated/generated-artifact-manifest.json')
 CLASSES = %w[
   com.aoo.bcg.gamespi.GameProvider
   com.aoo.bcg.gamespi.GameRegistry
-  business.global.mj.cdxzmj.CDXZMJGameProvider
+  com.aoo.bcg.mahjong.CatalogMahjongFamilyProvider
   business.global.pk.njpdk.NJPDKGameProvider
   core.network.client2game.handler.room.CPlayerRoomReconnectV2
   com.fasterxml.jackson.databind.ObjectMapper

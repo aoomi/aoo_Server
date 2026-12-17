@@ -473,7 +473,7 @@ class CxSessionTurnTest {
         long versionBeforeExpiry = session.stateVersion();
 
         clock.advance(Duration.ofSeconds(120));
-        session.timeout(0, "expire-settled-seat-0");
+        execute(session, "poker.chengdu2999.timeout_req", "expire-settled-seat-0", 0, 100L, Map.of());
 
         Map<String, Object> afterExpiry = state(session);
         assertTrue(session.stateVersion() > versionBeforeExpiry);
@@ -644,23 +644,81 @@ class CxSessionTurnTest {
     }
 
     @Test
-    void authenticatedPlayerCommandAtDeadlineLinearizesAsAuthoritativeTimeout() {
+    void humanDeadlineNeverBetsAndStillAcceptsTheAuthenticatedManualBet() {
         MutableClock clock = new MutableClock(Instant.parse("2026-09-19T00:00:00Z"));
         CxRules rules = CxRules.from(Map.of("startPlayers", 2, "operationSeconds", 15, "roundCount", 10));
         CxSession session = new CxSession(9099L, 100L, 99L, rules,
                 new AuthoritativeTimeSource(clock), SEQUENTIAL_SEAT_SEED);
-        session.sit(0, 100L, "sit-0");
-        session.sit(1, 101L, "sit-1");
-        long versionBeforeLateCommand = session.stateVersion();
-        clock.advance(Duration.ofSeconds(15));
+        session.sit(0, 100L, 100L, "sit-0");
+        session.sit(1, 101L, 100L, "sit-1");
+        Map<String, Object> before = state(session);
+        assertThrows(IllegalStateException.class,
+                () -> execute(session, "poker.chengdu2999.timeout_req", "early", 0, 100L, Map.of()));
 
-        GameCommandRequest late = new GameCommandRequest("poker.chengdu2999.bet_req", "late-bet", 1,
-                9099L, 0, CxRules.VERSION, "100", 0, Map.of("action", "FOLLOW", "amount", 0));
-        session.execute(late);
-        assertEquals("BETTING", state(session).get("phase"));
-        assertTrue(session.stateVersion() > versionBeforeLateCommand);
-        assertEquals(1, state(session).get("currentSeat"));
-        assertEquals("REST", ((Map<?, ?>) state(session).get("lastBetActions")).get(0));
+        clock.advance(Duration.ofSeconds(15));
+        for (int i = 0; i < 5; i++) {
+            final String id = "expired-" + i;
+            assertThrows(IllegalStateException.class,
+                    () -> execute(session, "poker.chengdu2999.timeout_req", id, 0, 100L, Map.of()));
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> execute(session, "poker.chengdu2999.bet_req", "wrong-account", 0, 101L, Map.of("action", "FOLLOW")));
+        assertThrows(IllegalStateException.class,
+                () -> execute(session, "poker.chengdu2999.bet_req", "wrong-turn", 1, 101L, Map.of("action", "FOLLOW")));
+        assertEquals(before, state(session), "no timeout or invalid identity changes chips, operations, hosting or version");
+
+        execute(session, "poker.chengdu2999.bet_req", "late-bet", 0, 100L, Map.of("action", "FOLLOW", "amount", 0));
+        assertTurn(session, "BETTING", 1);
+        assertEquals("FOLLOW", ((Map<?, ?>) state(session).get("lastBetActions")).get(0));
+    }
+
+    @Test
+    void legacyImplicitHostingFlagCannotAuthorizeTimeoutAndFinishedNeverPlays() {
+        var old = new java.util.LinkedHashMap<>(state(bettingSession(2, 99L)));
+        old.put("hostingSeats", List.of(0));
+        old.put("timeoutCounts", Map.of(0, 4));
+        old.put("operationDeadline", Map.of("open", true, "seatId", 0, "operationId", "historical",
+                "deadlineEpochMillis", 1L));
+        CxSession restored = CxSession.restore(old);
+        var before = state(restored);
+        assertThrows(IllegalStateException.class,
+                () -> execute(restored, "poker.chengdu2999.timeout_req", "from-old-client", 0, 100L, Map.of()));
+        assertEquals(before, state(restored));
+
+        CxSession finished = terminalSession(1L);
+        var terminal = state(finished);
+        assertThrows(IllegalStateException.class,
+                () -> execute(finished, "poker.chengdu2999.timeout_req", "terminal-timeout", 0, 100L, Map.of()));
+        assertThrows(IllegalStateException.class,
+                () -> execute(finished, "poker.chengdu2999.bet_req", "terminal-bet", 0, 100L, Map.of("action", "FOLLOW")));
+        assertEquals(terminal, state(finished));
+    }
+
+    @Test
+    void humanSplitDeadlineNeverReordersCardsAndStillAcceptsTheAuthenticatedSplit() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-09-20T00:00:00Z"));
+        CxRules rules = CxRules.from(Map.of("startPlayers", 2, "roundCount", 10));
+        CxSession session = new CxSession(9299L, 100L, 299L, rules,
+                new AuthoritativeTimeSource(clock), SEQUENTIAL_SEAT_SEED);
+        session.sit(0, 100L, 100L, "sit-0"); session.sit(1, 101L, 100L, "sit-1");
+        followAll(session, "bet-1"); followAll(session, "bet-2"); followAll(session, "bet-3");
+        assertTurn(session, "SPLITTING", 0);
+        Map<String, Object> before = state(session);
+        assertThrows(IllegalStateException.class,
+                () -> execute(session, "poker.chengdu2999.timeout_req", "early-split", 0, 100L, Map.of()));
+        clock.advance(Duration.ofSeconds(rules.splitSeconds()));
+        assertThrows(IllegalStateException.class,
+                () -> execute(session, "poker.chengdu2999.timeout_req", "expired-split", 0, 100L, Map.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> execute(session, "poker.chengdu2999.split_req", "wrong-hand", 0, 100L, Map.of("cards", hand(session, 1))));
+        assertEquals(before, state(session));
+
+        execute(session, "poker.chengdu2999.split_req", "late-split", 1, 101L,
+                Map.of("cards", legalSplit(hand(session, 1))));
+        assertEquals(List.of(1), state(session).get("splitSeats"));
+        execute(session, "poker.chengdu2999.split_req", "last-split", 0, 100L,
+                Map.of("cards", legalSplit(hand(session, 0))));
+        assertEquals("ROUND_SETTLEMENT", state(session).get("phase"));
     }
 
     private static CxSession bettingSession(int players, long seed) {

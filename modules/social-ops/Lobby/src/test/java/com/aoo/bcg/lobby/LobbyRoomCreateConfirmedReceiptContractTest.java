@@ -52,7 +52,9 @@ final class LobbyRoomCreateConfirmedReceiptContractTest {
   public PrintWriter getLogWriter(){return null;}public void setLogWriter(PrintWriter p){}public void setLoginTimeout(int t){}public int getLoginTimeout(){return 0;}public Logger getParentLogger(){return Logger.getGlobal();}public <T>T unwrap(Class<T>c)throws SQLException{throw new SQLException("unsupported");}public boolean isWrapperFor(Class<?>c){return false;}
  }
  static final class Fixture {
-  final FaultDataSource ds=new FaultDataSource();int removed,released,destroyed,legacyConfirm;boolean failBilling;final List<Boolean> replayFlags=new ArrayList<>();
+  final FaultDataSource ds=new FaultDataSource();int removed,released,destroyed,legacyConfirm,registered,authorityCreates,normalizerCalls;boolean failBilling,failRecovery;
+  Map<String,Object> normalizedRules=Map.of("playerCount",3);
+  final List<Boolean> replayFlags=new ArrayList<>();
   Fixture()throws Exception{
    sql("CREATE TABLE aoo_room_create_saga(request_id VARCHAR(128) PRIMARY KEY,request_hash VARCHAR(128),request_json CLOB,account_id BIGINT,room_id BIGINT UNIQUE,game_id BIGINT,play_version VARCHAR(64),state_version BIGINT,step VARCHAR(32),trace_id VARCHAR(64),created_at TIMESTAMP(3),updated_at TIMESTAMP(3),response_json CLOB,failure_code VARCHAR(128),attempt_count INT DEFAULT 0,next_retry_at TIMESTAMP,processing_token VARCHAR(128),processing_until TIMESTAMP,compensation_origin_step VARCHAR(32))");
    sql("CREATE TABLE aoo_room_create_confirmed_receipt(event_id CHAR(64) PRIMARY KEY,source_request_id VARCHAR(128) UNIQUE,request_hash VARCHAR(128),creator_id BIGINT,room_id BIGINT UNIQUE,game_id BIGINT,play_version VARCHAR(64),occurred_at TIMESTAMP(3),schema_version INT CHECK(schema_version=1))");
@@ -82,19 +84,89 @@ final class LobbyRoomCreateConfirmedReceiptContractTest {
     public void confirm(LobbyRoomCreateSaga.Command c){if(failBilling)throw new IllegalStateException("injected billing failure");try{sql("UPDATE fixture_billing SET confirmed=1,confirm_writes=confirm_writes+1 WHERE request_id='"+REQUEST+"' AND confirmed=0");}catch(Exception x){throw new IllegalStateException(x);}}
     public void release(LobbyRoomCreateSaga.Command c){released++;}
    },new LobbyRoomCreateSaga.RoomPort(){
-    public void register(LobbyRoomCreateSaga.Command c){}
+    public void register(LobbyRoomCreateSaga.Command c){registered++;}
     public Map<String,Object> confirm(LobbyRoomCreateSaga.Command c,long v){legacyConfirm++;throw new AssertionError("typed production completion required");}
     public LobbyRoomCreateSaga.RoomConfirmation confirmCompletion(LobbyRoomCreateSaga.Command c,long v){var out=repository.confirmRoomCompletion(c,v);replayFlags.add(out.previouslyConfirmed());return out;}
     public void remove(LobbyRoomCreateSaga.Command c){removed++;}
-   },c->c.withValidatedRules(Map.of("playerCount",3)),new LobbyRoomCreateSaga.AuthorityPort(){
-    public Map<String,Object> create(LobbyRoomCreateSaga.Command c){return lease();}public Map<String,Object> recover(LobbyRoomCreateSaga.Command c){return lease();}public Map<String,Object> destroy(LobbyRoomCreateSaga.Command c,Map<String,Object>x){destroyed++;return x;}
+   },c->{
+    normalizerCalls++;
+    if(c.rules().containsKey("scoreScale"))throw new IllegalArgumentException("parsed runtime rules are not client input");
+    return c.withValidatedRules(normalizedRules);
+   },new LobbyRoomCreateSaga.AuthorityPort(){
+    public Map<String,Object> create(LobbyRoomCreateSaga.Command c){authorityCreates++;return lease();}
+    public Map<String,Object> recover(LobbyRoomCreateSaga.Command c){if(failRecovery)throw new IllegalStateException("fence unavailable");return lease();}
+    public Map<String,Object> destroy(LobbyRoomCreateSaga.Command c,Map<String,Object>x){destroyed++;return x;}
    });
   }
   void authorityState()throws Exception{var s=store();s.begin(command());s.advance(REQUEST,1,LobbyRoomCreateSaga.Step.RESERVED,null);s.advance(REQUEST,2,LobbyRoomCreateSaga.Step.REGISTERED,null);s.advance(REQUEST,3,LobbyRoomCreateSaga.Step.AUTHORITY_CREATED,lease());}
   void legacyRequestFormat()throws Exception{setJson("request_json",new LinkedHashMap<>(command().requestBody()));}
   void setJson(String column,Map<String,Object> value)throws Exception{if(!Set.of("request_json","response_json").contains(column))throw new AssertionError("fixture column");try(Connection c=ds.getConnection();PreparedStatement q=c.prepareStatement("UPDATE aoo_room_create_saga SET "+column+"=? WHERE request_id=?")){q.setString(1,JSON.writeValueAsString(value));q.setString(2,REQUEST);q.executeUpdate();}}
   Map<String,Object> storedJson(String column)throws Exception{return JSON.readValue(text("SELECT "+column+" FROM aoo_room_create_saga"),new com.fasterxml.jackson.core.type.TypeReference<>(){});}
+  void canonicalDisplayRules(int minor)throws Exception {
+   normalizedRules=new LinkedHashMap<>(RoomBaseScore.lockedValues(minor));
+   normalizedRules.put("playerCount",3);
+   String payload=JSON.writeValueAsString(normalizedRules);
+   try(Connection c=ds.getConnection()){
+    for(String setting:List.of("UPDATE aoo_hall_room SET rules_json=?", "UPDATE aoo_room_rule_lock SET immutable_rules=?"))
+     try(PreparedStatement q=c.prepareStatement(setting)){q.setString(1,payload);assertEquals(1,q.executeUpdate());}
+   }
+  }
   void noCompensation(){assertEquals(0,removed);assertEquals(0,released);assertEquals(0,destroyed);}
+ }
+ @Test void exactDisplayDecimalSurvivesNormalizedJsonWithoutChangingHashOrOpeningTwice()throws Exception{
+  for(int minor:List.of(1,10,100,120,32767)){
+   var f=new Fixture();f.canonicalDisplayRules(minor);
+   var expected=LobbyRoomCreateSaga.Command.parse(98,REQUEST,request()).withValidatedRules(f.normalizedRules);
+   var saga=f.saga();
+   assertEquals("OPEN",saga.create(98,REQUEST,request()).get("state"));
+   assertEquals("OPEN",saga.create(98,REQUEST,request()).get("state"));
+   assertEquals(expected.requestHash(),f.text("SELECT request_hash FROM aoo_room_create_confirmed_receipt"));
+   assertEquals(1,f.number("SELECT COUNT(*) FROM aoo_room_create_confirmed_receipt"));
+   assertEquals(1,f.number("SELECT confirm_writes FROM fixture_billing"));
+   assertEquals(1,f.registered);assertEquals(1,f.authorityCreates);f.noCompensation();
+  }
+ }
+ @Test void partiallyConfirmedDecimalRoomRecoversOnlyItsOriginalSeatAndReceipt()throws Exception{
+  var f=new Fixture();f.canonicalDisplayRules(120);f.ds.fault="insert";
+  assertThrows(LobbyRoomCreateSaga.FinalConfirmationRecoveryException.class,()->f.saga().create(98,REQUEST,request()));
+  assertEquals("OPEN",f.text("SELECT state FROM aoo_hall_room"));
+  assertEquals("AUTHORITY_CREATED",f.text("SELECT step FROM aoo_room_create_saga"));
+  assertEquals(1,f.number("SELECT confirm_writes FROM fixture_billing"));
+  f.sql("UPDATE aoo_room_create_saga SET updated_at=TIMESTAMP '2000-01-01 00:00:00'");
+  f.failRecovery=true;
+  assertEquals(0,f.saga().recoverPending(1).completed());
+  f.noCompensation();assertEquals(0,f.number("SELECT COUNT(*) FROM aoo_room_create_confirmed_receipt"));
+  f.failRecovery=false;
+  assertEquals(1,f.saga().recoverPending(1).completed());
+  assertEquals(List.of(false,true),f.replayFlags);assertEquals(1,f.registered);assertEquals(1,f.authorityCreates);
+  assertEquals(1,f.number("SELECT confirm_writes FROM fixture_billing"));
+  assertEquals(1,f.number("SELECT COUNT(*) FROM aoo_hall_room_member WHERE status='JOINED'"));
+  assertEquals(1,f.number("SELECT COUNT(*) FROM aoo_room_create_confirmed_receipt"));f.noCompensation();
+ }
+ @Test void displayRestoreNeverForgivesOtherDamageOrSimulatesFormerMembership()throws Exception{
+  for(var mutation:List.<Map.Entry<String,Object>>of(Map.entry("baseScoreDisplay",1.21),Map.entry("baseScore",121),
+          Map.entry("scoreScale",10),Map.entry("playerCount",4),Map.entry("unexpected",true))){
+   var f=new Fixture();f.canonicalDisplayRules(120);f.ds.fault="insert";
+   assertThrows(LobbyRoomCreateSaga.FinalConfirmationRecoveryException.class,()->f.saga().create(98,REQUEST,request()));
+   var saved=f.storedJson("request_json");
+   @SuppressWarnings("unchecked") var rules=(Map<String,Object>)saved.get("rules");rules.put(mutation.getKey(),mutation.getValue());
+   f.setJson("request_json",saved);
+   assertThrows(LobbyRoomCreateSaga.FinalConfirmationRecoveryException.class,()->f.store().advance(REQUEST,4,LobbyRoomCreateSaga.Step.CONFIRMED,Map.of()));
+   assertEquals(0,f.number("SELECT COUNT(*) FROM aoo_room_create_confirmed_receipt"));
+   f.noCompensation();
+  }
+  for(String lostState:List.of("UPDATE aoo_hall_room_member SET status='LEFT'",
+          "UPDATE aoo_hall_room SET state='DISSOLVED'",
+          "UPDATE aoo_hall_room SET scope_type='CLUB',club_id=1,club_template_code='wrong'")){
+   var f=new Fixture();f.canonicalDisplayRules(120);f.ds.fault="insert";
+   assertThrows(LobbyRoomCreateSaga.FinalConfirmationRecoveryException.class,()->f.saga().create(98,REQUEST,request()));
+   f.sql(lostState);f.sql("UPDATE aoo_room_create_saga SET updated_at=TIMESTAMP '2000-01-01 00:00:00'");
+   assertEquals(0,f.saga().recoverPending(1).completed());
+   assertEquals(0,f.number("SELECT COUNT(*) FROM aoo_room_create_confirmed_receipt"));
+   assertEquals(1,f.registered);assertEquals(1,f.authorityCreates);
+   assertEquals(1,f.normalizerCalls,"final guarded failure must not fall back into creation");
+   f.noCompensation();
+  }
  }
  @Test void finalStateAndReceiptCommitOnceAndReplayKeepsOccurrence()throws Exception{
   Fixture f=new Fixture();var response=f.saga().create(98,REQUEST,request());String time=f.text("SELECT occurred_at FROM aoo_room_create_confirmed_receipt");assertEquals("OPEN",response.get("state"));assertEquals("CONFIRMED",f.text("SELECT step FROM aoo_room_create_saga"));assertEquals(1,f.number("SELECT COUNT(*) FROM aoo_room_create_confirmed_receipt"));assertEquals(98,f.number("SELECT creator_id FROM aoo_room_create_confirmed_receipt"));

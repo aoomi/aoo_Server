@@ -13,7 +13,6 @@ reports = modules.to_h do |path|
 end
 provider_paths = {
   'XCPDK' => 'Games/Poker/PDK',
-  'CDXZMJ' => 'Games/Mahjong/CDXZMJ',
   'SCJYMJ' => 'Games/Mahjong/SCJYMJ',
   'ZJH' => 'Games/Poker/ZJH',
   'ZYPK' => 'Games/Poker/ZYPK'
@@ -32,7 +31,7 @@ out = {
   'categoryTests' => reports,
   'representativeProviders' => providers,
   'unresolved' => [
-    'XCPDK, CDXZMJ and SCJYMJ factories still construct legacy rooms alongside common authoritative sessions',
+    'XCPDK and SCJYMJ factories still construct legacy rooms alongside common authoritative sessions',
     'ZJH and ZYPK still expose legacy aggregate handles and lack authoritative restore SPI',
     'four-layer abstractions therefore are not the sole effective production path'
   ]

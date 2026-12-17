@@ -26,7 +26,15 @@ final class ChengduReferenceGameplayTest {
     private Running start(long id,Map<String,Object> selected,int serial)throws Exception{
         var xml=xml();String version=id==1001?"chengdu1001-v1.0.0":"chengdu2001-v1.0.0";
         var config=xml.require(id,null,version,"3.8.8");var rules=xml.normalize(config,selected);int players=((Number)rules.get(id==1001?"playerNum":"playerCount")).intValue();
-        var provider=provider(id,version);long room=980000+serial;var session=provider.roomFactory().create(new RoomCreationContext(room,900001,rules)).requireAuthoritativeSession();
+        var provider=provider(id,version);long room=980000+serial;RoomCreationContext create;
+        if(id==2001){
+            var book=(Map<?,?>)rules.get("_pdkOpeningV1");
+            String digest="a".repeat(64);
+            var source=new RoomSnapshotMetadataSource(Long.valueOf((String)book.get("releaseId")),digest,digest,"card-v3","events-v4","protocol-v2","room-snapshot-v1",
+                    Long.valueOf((String)book.get("indexGeneration")),config.region(),config.sourceHash());
+            create=new RoomCreationContext(room,900001,rules,null,source);
+        }else create=new RoomCreationContext(room,900001,rules);
+        var session=provider.roomFactory().create(create).requireAuthoritativeSession();
         var running=new Running(provider,session,room,players,id==1001,version);
         if(id==1001){
             var readyState=JdbcGatewayRoomAuthority.class.getDeclaredMethod("requireReadyRoomState",Map.class);
@@ -90,7 +98,8 @@ final class ChengduReferenceGameplayTest {
         assertThrows(IllegalStateException.class,()->command(restored,2,"join"));
     }
     @Test void pdkDeckCompositionsReachSettlementAndSurviveJsonRecovery()throws Exception{
-        int serial=1;for(var selected:List.of(Map.<String,Object>of("playerCount",2,"cutPoker",true),Map.<String,Object>of("playerCount",2,"cutPoker",false),Map.<String,Object>of("playerCount",3,"cutPoker",false)))finishRound(start(2001,selected,serial++),true);
+        int serial=1;
+        for(int i=0;i<2;i++)finishRound(start(2001,Map.of("xmlGroup_20000002",i,"xmlGroup_20000028",List.of(0)),serial++),true);
     }
     @Test void mahjongCompositionsReachSettlementAndSurviveJsonRecovery()throws Exception{
         int serial=20;for(int players:List.of(2,3,4))for(int suits:List.of(1,2,3))for(int cards:List.of(7,13)){
@@ -110,7 +119,7 @@ final class ChengduReferenceGameplayTest {
     }
     @Test void bothDefaultGamesReachBigSettlementAcrossAllEightRounds()throws Exception{
         int serial=80;for(long id:List.of(1001L,2001L)){
-            Running running=start(id,Map.of(),serial++);
+            Running running=start(id,id==2001?Map.of("xmlGroup_20000028",List.of(0)):Map.of(),serial++);
             for(int round=1;round<=8;round++){
                 running=finishRound(running,round==4);
                 if(round<8)for(int seat=0;seat<running.players();seat++)command(running,seat,"continue");

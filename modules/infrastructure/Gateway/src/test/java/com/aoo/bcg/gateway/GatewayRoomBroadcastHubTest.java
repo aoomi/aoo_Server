@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class GatewayRoomBroadcastHubTest {
-    @Test void broadcastsQuickTextPayloadToEveryRoomConnection() throws Exception {
+    @Test void broadcastsTypedQuickTextPayloadToAuthorizedSeats() throws Exception {
         ObjectMapper json = new ObjectMapper();
         Clock clock = Clock.fixed(Instant.parse("2026-09-10T12:00:00Z"), ZoneOffset.UTC);
         GatewayRoomBroadcastHub hub = new GatewayRoomBroadcastHub((roomId, playerId) ->
@@ -40,9 +40,12 @@ final class GatewayRoomBroadcastHubTest {
         WebSocketFrame request = new WebSocketFrame("2.0", "common.room.dispatch", "req", "quick-1", 4,
                 "trace-quick", "9001", 1, "xqp-equivalent-1", clock.millis(),
                 Map.of("action", "quick_text", "quickId", 1));
-        Map<String,Object> payload = Map.of("requestId", "quick-1", "sourceSeatId", 0, "quickId", 1);
-
-        hub.publish(sender, request, new GameCommandResult("common.room.dispatch_resp", "quick-1", payload));
+        var result=com.aoo.bcg.gamespi.RoomSocialDispatch.accept(com.aoo.bcg.gamespi.RoomSocialDispatch.Action.QUICK_TEXT,
+                new com.aoo.bcg.gamespi.GameCommandRequest(request.msgId(),request.requestId(),request.seq(),9001,1,
+                    request.playVersion(),sender.userId(),sender.seatId(),request.body()),
+                new com.aoo.bcg.gamespi.RoomSocialDispatch.Roster(Map.of(0,11L,1,22L,2,33L),List.of(),true,true));
+        Map<String,Object> payload = result.body().asMap();
+        hub.publish(sender, request, result);
 
         assertQuickText(json, first.readOutbound(), payload);
         assertQuickText(json, second.readOutbound(), payload);
@@ -52,8 +55,8 @@ final class GatewayRoomBroadcastHubTest {
         third.finishAndReleaseAll();
     }
 
-    @Test void broadcastsEverySocialPayloadToEveryRoomConnection() throws Exception {
-        for (String action : List.of("magic_expression", "voice")) {
+    @Test void broadcastsVoicePayloadToEveryRoomConnection() throws Exception {
+        for (String action : List.of("voice")) {
             ObjectMapper json = new ObjectMapper();
             Clock clock = Clock.fixed(Instant.parse("2026-09-10T12:00:00Z"), ZoneOffset.UTC);
             GatewayRoomBroadcastHub hub = new GatewayRoomBroadcastHub((roomId, playerId) ->
@@ -296,7 +299,8 @@ final class GatewayRoomBroadcastHubTest {
         Map<?, ?> envelope = json.readValue(frame.text(), Map.class);
         frame.release();
         assertEquals(event, envelope.get("msgId"));
-        assertFalse(envelope.containsKey("playVersion"));
-        assertEquals(payload, envelope.get("body"));
+        if ("room.quick_text".equals(event)) assertEquals("xqp-equivalent-1", envelope.get("playVersion"));
+        else assertFalse(envelope.containsKey("playVersion"));
+        assertEquals(json.readValue(json.writeValueAsString(payload), Map.class), envelope.get("body"));
     }
 }

@@ -1,9 +1,12 @@
 package com.aoo.bcg.lobby;
 
+import com.aoo.bcg.common.config.RuntimeConfigKey;
+
 import com.aoo.bcg.hall.http.HallError;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.w3c.dom.Element;
+import com.aoo.bcg.gamespi.ChengduMahjongIdentity;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.nio.file.Files;
@@ -32,18 +35,44 @@ public final class XmlGameConfigurationRepository {
 
     private final ObjectMapper json;
     private final Map<Long,Game> games;
+    private final SharedOpeningRuleBook sharedOpeningRules;
 
     /** Explicit rollout switch; never falls back to SQL after an XML load error. */
     public static boolean enabled() {
-        return "xml".equals(System.getProperty("aoo.hall.configuration.source",System.getenv().getOrDefault("HALL_CONFIGURATION_SOURCE","database")));
+        return "xml".equals(System.getProperty(RuntimeConfigKey.HALL_CONFIGURATION_SOURCE.canonicalName(),System.getenv().getOrDefault("HALL_CONFIGURATION_SOURCE","database")));
+    }
+    /** Kept for room-authority binaries that route XML-backed room snapshots. */
+    public static boolean migratedGame(long gameId) {
+        return gameId == 1000 || gameId == 1001 || gameId == 2001 || gameId == 2003;
     }
     public static XmlGameConfigurationRepository configured(ObjectMapper json) {
-        String mode=System.getProperty("aoo.hall.configuration.source",System.getenv().getOrDefault("HALL_CONFIGURATION_SOURCE","database"));
+        String mode=System.getProperty(RuntimeConfigKey.HALL_CONFIGURATION_SOURCE.canonicalName(),System.getenv().getOrDefault("HALL_CONFIGURATION_SOURCE","database"));
         if(mode.equals("database"))return null;
         if(!mode.equals("xml"))throw invalid("configuration source must be xml or database");
-        String samples=System.getProperty("aoo.hall.xml.samples",System.getenv().getOrDefault("HALL_XML_SAMPLES","config/xml"));
-        String mapping=System.getProperty("aoo.hall.xml.mapping",System.getenv().getOrDefault("HALL_XML_MAPPING",defaultGameTable(Path.of(samples)).toString()));
-        return new XmlGameConfigurationRepository(Path.of(samples),Path.of(mapping),json);
+        Path samples=configuredSamples();
+        String mapping=System.getProperty(RuntimeConfigKey.HALL_XML_MAPPING.canonicalName(),System.getenv().getOrDefault("HALL_XML_MAPPING",defaultGameTable(samples).toString()));
+        return new XmlGameConfigurationRepository(samples,Path.of(mapping),json);
+    }
+
+    private static Path configuredSamples(){
+        return Path.of(System.getProperty(RuntimeConfigKey.HALL_XML_SAMPLES.canonicalName(),System.getenv().getOrDefault("HALL_XML_SAMPLES","config/xml")));
+    }
+
+    SharedOpeningRuleBook sharedOpeningRules(){return sharedOpeningRules;}
+
+    /** DB-published games also get the 5000 display policy, without changing their validator. */
+    static SharedOpeningRuleBook configuredOpeningPresentation(){return openingPresentationFrom(configuredSamples());}
+    static SharedOpeningRuleBook openingPresentationFrom(Path root){
+        if(!Files.isDirectory(root))return new SharedOpeningRuleBook(null,Map.of());
+        try(var files=Files.list(root)){
+            var tables=files.filter(Files::isRegularFile)
+                    .filter(path->path.getFileName().toString().matches("chessRule_5000(?:_[^/]+)?\\.xml")).toList();
+            if(tables.isEmpty())return new SharedOpeningRuleBook(null,Map.of());
+            if(tables.size()!=1)throw invalid("duplicate common rule table 5000");
+            var shared=read(tables.getFirst());
+            return new SharedOpeningRuleBook(shared,index(shared,"rule key"));
+        }catch(HallError error){throw error;}
+        catch(Exception error){throw new IllegalStateException("cannot load 5000 opening presentation",error);}
     }
 
     private static Path defaultGameTable(Path root) {
@@ -64,11 +93,20 @@ public final class XmlGameConfigurationRepository {
             Path root=samples.toRealPath();
             Map<Integer,Element> legacy=index(read(defaultGameTable(root)),"game key");
             Map<Integer,Element> rules=new LinkedHashMap<>();
+            Element sharedOpeningRoot=null;
             try(var files=Files.list(root)) {
-                for(Path file:files.filter(p->p.getFileName().toString().matches("chessRule_\\d+(?:_[^/]+)?\\.xml")).sorted().toList())
-                    for(var entry:index(read(file),"rule key").entrySet())
+                for(Path file:files.filter(p->p.getFileName().toString().matches("chessRule_\\d+(?:_[^/]+)?\\.xml")).sorted().toList()){
+                    Element tableRoot=read(file);
+                    if(file.getFileName().toString().matches("chessRule_5000(?:_[^/]+)?\\.xml")){
+                        if(sharedOpeningRoot!=null)throw invalid("duplicate common rule table 5000");
+                        sharedOpeningRoot=tableRoot;
+                    }
+                    for(var entry:index(tableRoot,"rule key").entrySet())
                         if(rules.putIfAbsent(entry.getKey(),entry.getValue())!=null)throw invalid("duplicate rule key "+entry.getKey());
+                }
             }
+            var sharedOpening=new SharedOpeningRuleBook(sharedOpeningRoot,rules);
+            sharedOpeningRules=sharedOpening;
             Map<Long,Game> loaded=new LinkedHashMap<>();
             Set<Integer> mappedLegacy=new HashSet<>();
             Element mappingRoot=read(mapping);
@@ -81,7 +119,7 @@ public final class XmlGameConfigurationRepository {
                 Element old=legacy.get(oldKey);
                 if(old==null)throw invalid("unknown legacy game "+oldKey);
                 if(oldKey!=integer(old,"area")*10000+integer(old,"type"))throw invalid("legacy identity mismatch "+oldKey);
-                Game game=load(root,entry,old,rules);
+                Game game=load(root,entry,old,rules,sharedOpening);
                 if(loaded.putIfAbsent(game.id(),game)!=null)throw invalid("duplicate gameId "+game.id());
             }
             if(loaded.isEmpty())throw invalid("no enabled, fully mapped games; complete game-mapping.xml before enabling XML mode");
@@ -96,8 +134,17 @@ public final class XmlGameConfigurationRepository {
                 ||g.region().equals(requested)||g.region().startsWith(requested+"-"))
                 .filter(g->compatible(clientVersion,g.compatibilityFloor())).map(Game::catalog).toList();
     }
-    /** Migration scope is explicit; all other games retain their existing database path. */
-    public static boolean migratedGame(long gameId){return gameId==1001||gameId==2001;}
+    /** A create-route selection comes from the configured workbook, not a reserved numeric range. */
+    public boolean selects(long gameId, String playVersion) {
+        Game game = games.get(gameId);
+        return game != null && game.playVersion().equals(playVersion);
+    }
+
+    public static boolean isPinnedXmlIdentity(long gameId, Object code, Object playVersion) {
+        return gameId == 2001 && "chengdu2001".equals(code) && "chengdu2001-v1.0.0".equals(playVersion)
+                || gameId == 2003 && "liangshan2003".equals(code) && "liangshan2003-v1.0.0".equals(playVersion)
+                || ChengduMahjongIdentity.find(gameId, code, playVersion).isPresent();
+    }
 
     public Game require(long id,String region,String play,String clientVersion) {
         Game game=games.get(id);
@@ -120,7 +167,6 @@ public final class XmlGameConfigurationRepository {
 
     public Map<String,Object> normalize(Game game,Map<String,Object> submitted) {
         if(game.configuration().containsKey("xmlGroupData"))return ChessGroupConfiguration.normalize(game,submitted);
-        if(ChengduReferenceConfiguration.SOURCE.equals(game.configuration().get("referenceMode")))return ChengduReferenceConfiguration.normalize(game,submitted,json);
         Map<String,Object> selected=LobbyRoomRuleSchemaValidator.validate(game.configuration().get("rules"),submitted,game.id(),game.playVersion());
         if(game.assignments().isEmpty()){
             Map<?,?> schema=(Map<?,?>)game.configuration().get("rules");
@@ -152,17 +198,16 @@ public final class XmlGameConfigurationRepository {
         return Collections.unmodifiableMap(runtime);
     }
 
-    private Game load(Path root,Element mapping,Element old,Map<Integer,Element> rules)throws Exception {
+    private Game load(Path root,Element mapping,Element old,Map<Integer,Element> rules,SharedOpeningRuleBook sharedOpening)throws Exception {
         long id=Long.parseLong(required(mapping,"gameId"));
         if(id<=0)throw invalid("gameId must be positive");
         String code=required(mapping,mapping.hasAttribute("gameCode")?"gameCode":"code"), play=required(mapping,"playVersion");
         int table=old.hasAttribute("ruleTable")?integer(old,"ruleTable"):integer(old,"area")*100+integer(old,"type")*10;
         Path groupFile=tableFile(root,"chessAreaRule",table);
         Map<Integer,Element> groups=index(read(groupFile),"group key");
-        if(ChessGroupConfiguration.FORMAT.equals(mapping.getAttribute("format")))return ChessGroupConfiguration.load(root,mapping,groups,rules,json);
-        if(ChengduReferenceConfiguration.FORMAT.equals(mapping.getAttribute("format")))return ChengduReferenceConfiguration.load(mapping,groups,rules,json);
+        if(ChessGroupConfiguration.FORMAT.equals(mapping.getAttribute("format")))return ChessGroupConfiguration.load(root,mapping,groups,rules,json,sharedOpening);
         if(mapping.hasAttribute("format")&&mapping.getAttribute("format").equals("native-fields-v1"))
-            return loadNative(mapping,old,groups,rules);
+            return loadNative(mapping,old,groups,rules,sharedOpening);
         Map<Integer,Element> mappedGroups=new LinkedHashMap<>();
         for(Element group:children(mapping,"group"))if(mappedGroups.putIfAbsent(integer(group,"id"),group)!=null)throw invalid("duplicate group mapping");
         if(!mappedGroups.keySet().equals(groups.keySet()))throw invalid("every XML group must be mapped exactly once for "+code);
@@ -248,7 +293,8 @@ public final class XmlGameConfigurationRepository {
     }
 
     /** Enhanced NewServer tables retain old attributes and expose current public field names. */
-    private Game loadNative(Element mapping,Element old,Map<Integer,Element> groups,Map<Integer,Element> rules)throws Exception {
+    private Game loadNative(Element mapping,Element old,Map<Integer,Element> groups,Map<Integer,Element> rules,
+            SharedOpeningRuleBook sharedOpening)throws Exception {
         long id=positiveLong(mapping,"gameId");String code=required(mapping,"gameCode"),play=required(mapping,"playVersion");
         List<Map<String,Object>> fields=new ArrayList<>();List<Map<String,Object>> unavailable=new ArrayList<>();
         List<Object> source=new ArrayList<>();
@@ -308,6 +354,8 @@ public final class XmlGameConfigurationRepository {
                 projected.put("defaultValue",multi?defaultCandidates:defaultCandidates.getFirst());fields.add(projected);source.add(attributes(field));
             }
         }
+        var openingFields=sharedOpening.nativeFields(mapping,keys,unavailable,fields.size());
+        if(!openingFields.isEmpty()){fields.addAll(openingFields);source.add(openingFields);}
         // Publishing metadata is excluded from content hashing so a release can bind this exact digest.
         String sourceHash=hash(json.writeValueAsBytes(source));
         Map<String,Object> catalog=new LinkedHashMap<>();catalog.put("gameId",id);catalog.put("gameCode",code);

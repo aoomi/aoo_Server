@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * mention any candidate implementation.</p>
  */
 final class MahjongLegacyFlowEquivalenceTest {
-    private static final String VERSION = "1.0.0";
+    private static final String VERSION = "mahjong1000-v1.0.0";
 
     @Test
     void chengdu1001CatalogSessionCompletesOpeningAndMultipleWinnerSettlement() {
@@ -34,6 +34,9 @@ final class MahjongLegacyFlowEquivalenceTest {
         session.execute(command(profile, roomId, 1, 0, 10, "join", Map.of()));
         session.execute(command(profile, roomId, 2, 1, 20, "join", Map.of()));
         session.execute(command(profile, roomId, 3, 2, 30, "join", Map.of()));
+        for (int seat = 0; seat < 3; seat++) {
+            session.execute(command(profile, roomId, 101 + seat, seat, playerFor(seat), "ready", Map.of()));
+        }
         session.execute(command(profile, roomId, 4, 0, 10, "start", Map.of()));
 
         MahjongState started = state(session);
@@ -100,6 +103,8 @@ final class MahjongLegacyFlowEquivalenceTest {
         AuthoritativeGameSession session = room.requireAuthoritativeSession();
         session.execute(command(profile, roomId, 1, 0, 10, "join", Map.of()));
         session.execute(command(profile, roomId, 2, 1, 20, "join", Map.of()));
+        session.execute(command(profile, roomId, 101, 0, 10, "ready", Map.of()));
+        session.execute(command(profile, roomId, 102, 1, 20, "ready", Map.of()));
         session.execute(command(profile, roomId, 3, 0, 10, "start", Map.of()));
 
         List<Integer> existingWinner = List.of(21, 22, 23, 24, 25, 26, 27, 28, 29, 31, 32, 33, 34);
@@ -162,7 +167,7 @@ final class MahjongLegacyFlowEquivalenceTest {
         long roomId = 911003L;
         GameRoomHandle room = provider.roomFactory().create(new RoomCreationContext(roomId, 10,
                 Map.of("playerNum", 2, "shuffleSeed", 23)));
-        assertEquals("chengdu1001", provider.descriptor().code());
+        assertEquals("mahjong1000", provider.descriptor().code());
         assertEquals("com.aoo.bcg.mahjong.CatalogMahjongFamilyProvider", provider.getClass().getName());
 
         CatalogMahjongFamilySession session = (CatalogMahjongFamilySession) room.requireAuthoritativeSession();
@@ -181,7 +186,7 @@ final class MahjongLegacyFlowEquivalenceTest {
 
     private static MahjongRegionRuntimeProfile chengdu1001() {
         return MahjongRegionRuntimeProfiles.all().stream()
-                .filter(profile -> profile.gameId() == 1001 && profile.code().equals("chengdu1001"))
+                .filter(profile -> profile.gameId() == 1000 && profile.code().equals("mahjong1000"))
                 .findFirst().orElseThrow();
     }
 
@@ -197,13 +202,13 @@ final class MahjongLegacyFlowEquivalenceTest {
                 : region[0].equals("CITY") ? RegionScope.CITY : RegionScope.PROVINCE;
         String province = scope == RegionScope.NATIONAL ? "" : region.length > 1 ? region[1] : "";
         GameDescriptor descriptor = new GameDescriptor(profile.gameId(), profile.code(), profile.code(),
-                GameCategory.MAHJONG, profile.family().replace(':', '-'), scope, province, "", VERSION);
+                GameCategory.MAHJONG, profile.family(), scope, profile.gameId()==1000?"SC":province, profile.gameId()==1000?"CD":"", VERSION);
         return (CatalogMahjongFamilyProvider) MahjongCatalogRuntimeRegistry.providerFor(descriptor).orElseThrow();
     }
 
     private static GameCommandRequest command(MahjongRegionRuntimeProfile profile, long roomId, long sequence,
             int seat, long player, String action, Map<String, Object> payload) {
-        return new GameCommandRequest("mahjong." + profile.code() + ".dispatch", profile.code() + sequence,
+        return new GameCommandRequest(profile.gameId()==1000 ? "mahjong.chengdu1001.dispatch" : "mahjong." + profile.code() + ".dispatch", profile.code() + sequence,
                 sequence, roomId, 1, VERSION, String.valueOf(player), seat,
                 Map.of("action", action, "payload", payload));
     }

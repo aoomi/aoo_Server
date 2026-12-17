@@ -131,6 +131,7 @@ class NnRandomSeatTest {
     }
     saved.put("players", reversed);
     NnSession restored = NnSession.restore(saved);
+    restored.scopeBinding.bind(restored.creatorAccount(),1001,true);
     assertEquals(original.authoritativeState(), restored.authoritativeState());
 
     original.start(1001, "start");
@@ -138,7 +139,13 @@ class NnRandomSeatTest {
     finishRoundAndContinue(original);
     finishRoundAndContinue(restored);
     assertEquals(2, original.round());
-    assertEquals(original.authoritativeState(), restored.authoritativeState());
+    var originalRoundTwo = new LinkedHashMap<>(original.authoritativeState());
+    var restoredRoundTwo = new LinkedHashMap<>(restored.authoritativeState());
+    // These two independent synthetic deals sample the real settlement clock separately.
+    // Compare every persisted gameplay field, but don't require the same wall-clock millisecond.
+    assertTrue(((Number)originalRoundTwo.remove("lastSettledAtEpochMillis")).longValue() > 0L);
+    assertTrue(((Number)restoredRoundTwo.remove("lastSettledAtEpochMillis")).longValue() > 0L);
+    assertEquals(originalRoundTwo, restoredRoundTwo);
     for (long playerId : playerIds) {
       Map<String, Object> before = original.snapshotFor(playerId);
       Map<String, Object> after = restored.snapshotFor(playerId);
@@ -195,7 +202,9 @@ class NnRandomSeatTest {
     NnSession created = new NnSession(298001, 1001, shuffleSeed, rules);
     Map<String, Object> state = new LinkedHashMap<>(created.authoritativeState());
     state.put("seatRandomSeed", seatSeed);
-    return NnSession.restore(state);
+    var game=NnSession.restore(state);
+    game.scopeBinding.bind(game.creatorAccount(),1001,true);
+    return game;
   }
 
   @SuppressWarnings("unchecked")

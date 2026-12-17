@@ -20,11 +20,35 @@ public final class LobbyActiveRoomRecoveryPolicy {
         if (truthy(snapshot.get("roomTerminal")) || truthy(snapshot.get("dissolved"))
                 || settlementPresent(snapshot.get("finalSettlement"))
                 || settlementPresent(snapshot.get("bigSettlement"))) return false;
+        if (truthy(snapshot.get("roomFinished")) || "FINISHED".equals(normalize(snapshot.get("roomState")))) return false;
+        if ("SETTLED".equals(normalize(snapshot.get("phase"))) && snapshot.containsKey("mahjongAuthority"))
+            return hasNextHand(snapshot);
         if (isFinalRoundSettlement(snapshot)) return false;
         if (isRoundSettlement(snapshot)) return true;
         if (isStructuredAuthoritySnapshot(snapshot)) return true;
         return RECOVERABLE_PHASES.contains(normalize(snapshot.get("phase")))
                 || RECOVERABLE_PHASES.contains(normalize(snapshot.get("state")));
+    }
+
+    // The catalog match wraps its native authority. SETTLED alone is ambiguous:
+    // require the common envelope to prove that this is only a completed HAND.
+    private static boolean hasNextHand(Map<String, Object> snapshot) {
+        if (!"SETTLING".equals(normalize(snapshot.get("roomState")))
+                || !Boolean.FALSE.equals(snapshot.get("roomFinished"))
+                || !Boolean.TRUE.equals(snapshot.get("roundScored"))
+                || !(snapshot.get("mahjongAuthority") instanceof Map<?, ?> nativeRoom)
+                || !(nativeRoom.get("state") instanceof Map<?, ?> hand)
+                || !Boolean.TRUE.equals(hand.get("finished"))
+                || !(snapshot.get("players") instanceof Map<?, ?> seats) || seats.size()<2
+                || !seats.equals(nativeRoom.get("players"))) return false;
+        long round = roundNumber(snapshot.get("roundNo"));
+        return round > 0 && round == roundNumber(snapshot.get("completedRounds"))
+                && round == roundNumber(nativeRoom.get("roundNo"))
+                && round < roundNumber(snapshot.get("totalRounds"));
+    }
+
+    private static long roundNumber(Object value) {
+        return value instanceof Integer || value instanceof Long ? ((Number) value).longValue() : -1L;
     }
 
     private static boolean isStructuredAuthoritySnapshot(Map<String, Object> snapshot) {

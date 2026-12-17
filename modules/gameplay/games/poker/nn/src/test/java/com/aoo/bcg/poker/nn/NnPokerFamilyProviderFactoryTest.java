@@ -37,8 +37,7 @@ class NnPokerFamilyProviderFactoryTest {
     assertTrue(rule.execute(command("poker.quanguo2998.sit_req",NnRules.PLAY_VERSION)).accepted());
     assertEquals("NN_PLAY_VERSION_MISMATCH",rule.execute(
         command("poker.quanguo2998.sit_req","NN-v1.0.0")).code());
-    assertEquals("NN_COMMAND_NOT_ALLOWED",rule.execute(
-        command("poker.quanguo2998.ready_req",NnRules.PLAY_VERSION)).code());
+    assertTrue(rule.execute(command("poker.quanguo2998.ready_req",NnRules.PLAY_VERSION)).accepted());
   }
   @Test void outerDispatchIsStrictlyUnwrappedBeforeAuthoritativeExecution(){
     var provider=new NnPokerFamilyProviderFactory()
@@ -75,6 +74,25 @@ class NnPokerFamilyProviderFactoryTest {
     var state=new com.aoo.bcg.gamespi.GameCommandRequest("poker.quanguo2998.state_req","restored-state",1,
         298011,0,NnRules.PLAY_VERSION,"11001",-1,java.util.Map.of());
     assertEquals(original.execute(state).body(),restored.execute(state).body());
+  }
+  @Test void nativeSettlementDefaultsToFloatingAndHonorsAnExplicitPopupAfterRestore() {
+    var provider=new NnPokerFamilyProviderFactory()
+        .create(descriptor("quanguo2998","poker:betting",GameCategory.POKER)).orElseThrow();
+    for (String mode : java.util.List.of("FLOATING","POPUP")) {
+      var raw="FLOATING".equals(mode)?java.util.Map.<String,Object>of()
+          :java.util.Map.<String,Object>of("settlementPresentation", mode);
+      var created=provider.createAuthoritativeSession(new com.aoo.bcg.gamespi.RoomCreationContext(298011,11001,raw)).orElseThrow();
+      var restored=provider.restoreAuthoritativeSession(created.authoritativeState()).orElseThrow();
+      assertEquals(mode, restored.viewFor(11001).get("settlementPresentation"));
+      assertEquals(java.time.Duration.ofMillis("FLOATING".equals(mode)?1200:15000),
+          restored.automaticNextRound().orElseThrow().settlementDisplayDuration());
+      assertTrue(restored.automaticNextRound().orElseThrow()
+          .settledRoundForAutomaticReadiness(java.time.Instant.now()).isEmpty(),"cannot start step zero");
+      var old=new java.util.LinkedHashMap<>(created.authoritativeState());
+      old.remove("settlementPresentation");
+      assertEquals("FLOATING",provider.restoreAuthoritativeSession(old).orElseThrow().viewFor(11001)
+          .get("settlementPresentation"));
+    }
   }
   private static com.aoo.bcg.gamespi.GameCommandRequest command(String msgId,String version){
     return new com.aoo.bcg.gamespi.GameCommandRequest(msgId,"rule",1,298001,0,version,"1001",0,java.util.Map.of());
