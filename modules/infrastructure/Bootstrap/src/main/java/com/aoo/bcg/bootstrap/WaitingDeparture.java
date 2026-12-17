@@ -19,7 +19,7 @@ final class WaitingDeparture {
         try (var q = c.prepareStatement("""
                 SELECT a.idempotency_key,a.operation,a.response_json,m.status,m.seat_no,
                        m.left_at IS NOT NULL AND m.joined_at<=m.left_at AND m.left_at<=a.created_at,
-                       s.state_payload
+                       s.state_payload,h.scope_type
                 FROM aoo_hall_room h
                 JOIN aoo_room_authority_route r ON r.room_id=h.room_id AND r.game_id=h.game_id
                 JOIN aoo_room_runtime_identity_authority i ON i.room_id=h.room_id
@@ -31,7 +31,7 @@ final class WaitingDeparture {
                   AND JSON_UNQUOTE(JSON_EXTRACT(a.response_json,'$.roomId'))=CAST(h.room_id AS CHAR)
                   AND JSON_UNQUOTE(JSON_EXTRACT(a.response_json,'$.accountId'))=CAST(a.account_id AS CHAR)
                 LEFT JOIN aoo_hall_room_member m ON m.room_id=h.room_id AND m.account_id=a.account_id
-                WHERE h.room_id=? AND h.state='OPEN' AND h.owner_account_id=?
+                WHERE h.room_id=? AND (h.state='OPEN' OR (h.scope_type='CLUB' AND h.state='DISSOLVED')) AND h.owner_account_id=?
                   AND r.lifecycle_state='ACTIVE' AND r.first_round_started_at IS NULL
                   AND r.lease_expires_at>CURRENT_TIMESTAMP(3) AND r.fencing_token=i.fencing_token
                   AND i.room_instance_id=? AND i.lifecycle_epoch=? AND i.fencing_token=?
@@ -52,6 +52,8 @@ final class WaitingDeparture {
                         || persisted.path("ownerId").asLong(-1)!=owner || persisted.path("roundNo").asInt(-1)!=0
                         || persisted.path("stateVersion").asLong(-1)!=id.stateVersion()) return false;
                 var receipt = json.readTree(rs.getString(3));
+                if (persisted.has("mahjongAuthority") && (member==null || ("CLUB".equals(rs.getString(8))
+                        && room.gameId()==1000 && !com.fasterxml.jackson.databind.node.BooleanNode.TRUE.equals(receipt.path("_explicitWaitingExit"))))) return false;
                 if (!"LEFT".equals(receipt.path("status").asText())) return false;
                 var stamp=receipt.path("_authorityDeparture");
                 return rs.getString(1).equals(stamp.path("request").asText())

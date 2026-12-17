@@ -752,7 +752,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
     }
 
     GameRoomHandle reconcileWaitingMembers(GameRoomHandle room, com.aoo.bcg.gamespi.GameProvider provider,
-                                          RoomRuntimeIdentity acknowledged) {
+                                          RoomRuntimeIdentity acknowledged, String node) {
         var session = room.requireAuthoritativeSession();
         if (!(session instanceof com.aoo.bcg.gamespi.WaitingSeatAuthority w)) return room;
         var seats = w.waitingSeats();
@@ -794,6 +794,11 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
                 var meta = new Metadata(locked.fencingToken(), locked.releaseId(), locked.snapshotMetadata(), next);
                 upsertSnapshot(c, advanced, meta, next.stateVersion(),
                         withAutomaticReadiness(c, advanced, prior, state, 0));
+                if (VacatedWaitingRoom.empty(state) && !VacatedWaitingRoom.claim(c,node,room.roomId(),next)) {
+                    // A concurrent reservation owns the next admission. Do not strand an empty snapshot.
+                    c.rollback();
+                    return room;
+                }
                 c.commit();
                 return advanced;
             } catch (Exception failure) {

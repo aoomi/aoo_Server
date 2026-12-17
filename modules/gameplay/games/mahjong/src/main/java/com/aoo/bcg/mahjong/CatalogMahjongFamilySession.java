@@ -6,7 +6,19 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 /** One catalog-routed state machine shared by the five Mahjong gameplay families. */
-final class CatalogMahjongFamilySession implements AuthoritativeGameSession, CommonRoomPublicViewProvider, RoomAdmissionAuthority, RoomLifecycleAuthority, ParticipantPresenceAuthority, AutomaticNextRoundAuthority, com.aoo.bcg.common.room.RoomOwnerBinding.Bound {
+final class CatalogMahjongFamilySession implements WaitingSeatAuthority, AuthoritativeGameSession, CommonRoomPublicViewProvider, RoomAdmissionAuthority, RoomLifecycleAuthority, ParticipantPresenceAuthority, AutomaticNextRoundAuthority, com.aoo.bcg.common.room.RoomOwnerBinding.Bound {
+    @Override public boolean usesFrozenWaitingRoster() { return false; }
+    @Override public synchronized Map<Integer,Long> waitingSeats() {
+        return usesConfiguredRules() && family.reference()!=null && "LOBBY".equals(phase)
+                && configuredMatch.roundNo()==0 && !configuredMatch.roomFinished()
+                ? core.waitingSeats() : Map.of();
+    }
+    @Override public synchronized void releaseWaitingSeats(Map<Integer,Long> departures) {
+        var exact=Map.copyOf(departures);
+        if(exact.isEmpty() || !waitingSeats().entrySet().containsAll(exact.entrySet()))
+            throw new IllegalStateException("WAITING_MEMBER_CONFLICT");
+        core.releaseWaitingSeats(exact);
+    }
     @Override public com.aoo.bcg.common.room.RoomOwnerBinding.Scope roomScope() { return core.roomScope(); }
     @Override public long roomCreator() { return core.roomCreator(); }
     @Override public synchronized void admitParticipant(long player,int seat,RoomAdmissionAuthority.Admission admission){core.admitParticipant(player,seat,admission);}
