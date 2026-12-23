@@ -1,8 +1,11 @@
 gameId	code	displayName	category	family	regionScope	provinceCode	cityCode	version	enabled	sourceModule
 5	quanguo2998	全国牛牛	POKER	poker:betting	NATIONAL			nn-v1.0.0	1	quanguo2998
-2001	chengdu2001	成都跑得快	POKER	poker:pao-de-kuai	CITY	sichuan	chengdu	chengdu2001-v1.0.0	1	chengdu2001
+2001	chengdu2001	三人跑得快	POKER	poker:pao-de-kuai	CITY	sichuan	chengdu	chengdu2001-v2.0.0	1	chengdu2001
+2031	chengdu2031	二人跑得快	POKER	poker:pao-de-kuai	CITY	sichuan	chengdu	chengdu2031-v1.0.0	1	chengdu2001
 9	quanguo2997	全国金花	POKER	poker:compare-hand	NATIONAL			zjh-v1.0.0	1	quanguo2997
-1000	mahjong1000	成都麻将	MAHJONG	mahjong:xue-zhan	CITY	SC	CD	mahjong1000-v1.0.0	1	Mahjong
+1000	mahjong1000	血战4人	MAHJONG	mahjong:xue-zhan	CITY	SC	CD	mahjong1000-v2.0.0	1	Mahjong
+1001	mahjong1001	血战3人	MAHJONG	mahjong:xue-zhan	CITY	SC	CD	mahjong1001-v1.0.0	1	Mahjong
+1002	mahjong1002	血战2人	MAHJONG	mahjong:xue-zhan	CITY	SC	CD	mahjong1002-v1.0.0	1	Mahjong
 2002	neijiang2002	内江跑得快	POKER	poker:pao-de-kuai	CITY	sichuan	neijiang	neijiang2002-v1.0.0	1	neijiang2002
 2999	chengdu2999	成都扯旋	POKER	poker:cx	CITY	sichuan	chengdu	cx-v1.0.0	1	chengdu2999
 2003	liangshan2003	凉山跑得快	POKER	poker:pao-de-kuai	CITY	sichuan	liangshan	liangshan2003-v1.0.0	1	liangshan2003
@@ -31,3 +34,4 @@ gameId	code	displayName	category	family	regionScope	provinceCode	cityCode	versio
 2026	yixing2026	宜兴跑得快	POKER	poker:pao-de-kuai	CITY	jiangsu	yixing	yixing2026-v1.0.0	1	yixing2026
 2027	xuancheng2027	宣城跑得快	POKER	poker:pao-de-kuai	CITY	anhui	xuancheng	xuancheng2027-v1.0.0	1	xuancheng2027
 2028	fuzhou2028	抚州跑得快	POKER	poker:pao-de-kuai	CITY	jiangxi	fuzhou	fuzhou2028-v1.0.0	1	fuzhou2028
+3000	jintang3000	金堂考考	LONG_CARD	long-card-sichuan	CITY	sichuan	chengdu	jintang3000-v1.0.0	1	jintang3000

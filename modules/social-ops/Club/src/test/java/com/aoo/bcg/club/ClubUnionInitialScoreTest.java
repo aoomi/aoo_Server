@@ -54,6 +54,38 @@ final class ClubUnionInitialScoreTest {
         assertEquals(20_000_000L, value(f.config(71, 710), "unionTotalScore"));
     }
 
+    @Test void foundingOwnerUsesOnePoolThroughCreationTransfersAndSafeBox() throws Exception {
+        var f = new Fixture();
+        f.newClub(79, 790);
+        f.clubs.addInvitedMember("member-791", 79, 790, 791);
+        var before = f.clubs.get(79).memberExtras().get(790L);
+        f.request(790, "create-single-pool", "union.CUnionCreate", Map.of("clubId", 79, "unionName", "One pool"));
+        assertEquals(20_000_000L, value(f.request(790, "detail", "club.CGetClubListById",
+                Map.of("clubId", 79)), "clubCent"));
+        assertEquals(20_000_000L, value(f.request(790, "wallet", "club.CGetClubRankCent",
+                Map.of("clubId", 79)), "carryCent"));
+        assertEquals(before, f.clubs.get(79).memberExtras().get(790L));
+        assertFalse(((Map<?, ?>)((java.util.List<?>) f.clubs.get(79).settings().get("unionMembers")).getFirst())
+                .containsKey("clubCent"));
+        assertEquals(19_999_975L, value(f.request(790, "save-once", "club.CModifyClubRankCent",
+                Map.of("clubId", 79, "cent", "25")), "carryCent"));
+        var snapshot = f.clubs.get(79);
+        assertEquals(before == null ? java.math.BigDecimal.ZERO : before.clubCent(),
+                snapshot.memberExtras().get(790L).clubCent(), "safe-box movement must not mirror carry");
+        assertEquals(25L, snapshot.memberExtras().get(790L).caseClubCent().longValueExact());
+        assertEquals(20_000_000L, value(f.request(790, "withdraw-once", "club.CModifyClubRankCent",
+                Map.of("clubId", 79, "cent", "-25")), "carryCent"));
+        try (var connection = f.source.getConnection()) {
+            connection.setAutoCommit(false);
+            f.clubs.applyVerifiedRound(connection, 79, ((Number)snapshot.settings().get("unionId")).longValue(),
+                    "verified-synthetic-round", Map.of(790L, new java.math.BigDecimal("-10"), 791L, java.math.BigDecimal.TEN));
+            connection.commit();
+        }
+        assertEquals(19_999_990L, value(f.request(790, "wallet-round", "club.CGetClubRankCent", Map.of("clubId", 79)), "carryCent"));
+        assertEquals(10L, value(f.request(791, "member-wallet", "club.CGetClubRankCent", Map.of("clubId", 79)), "carryCent"));
+        assertEquals(0L, f.clubs.get(79).memberExtras().get(790L).clubCent().longValueExact());
+    }
+
     @Test void previousExplicitAndMissingScoresAreNeverRetroactivelyDefaulted() throws Exception {
         var f = new Fixture();
         for (int amount : new int[]{2_000, 42_000, 35_000}) {

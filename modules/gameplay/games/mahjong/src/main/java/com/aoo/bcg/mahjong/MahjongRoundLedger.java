@@ -12,6 +12,7 @@ final class MahjongRoundLedger {
     private final Set<Integer> passedWin=new TreeSet<>();
     private final Map<Integer,Set<Integer>> passedTiles=new TreeMap<>();
     private final Map<Integer,Integer> passedFan=new TreeMap<>();
+    private final Map<Integer,Set<Integer>> passedPongTiles=new TreeMap<>();
     private final List<Integer> winOrder=new ArrayList<>();
     private int lastGangSeat=-1,lastGangType=0,lastGangSource=-1,gangDiscard=-1,discardCount;
     private int groupPayer=-1;private final List<Integer> groupWinners=new ArrayList<>();
@@ -55,13 +56,19 @@ final class MahjongRoundLedger {
         return rules.cappedFan(winFan(state,seat,false,rules))<=passedFan.getOrDefault(seat,Integer.MAX_VALUE);
     }
     int nextDealer(int fallback){return bankerNext>=0?bankerNext:fallback;}
+    boolean pongBlocked(int seat,int tile){
+        return passedPongTiles.getOrDefault(seat,Set.of()).contains(tile);
+    }
+    void clearPassedPong(int seat){passedPongTiles.remove(seat);}
     void onPass(int seat,MahjongState before,MahjongRuleConfig rules){
+        if(rules.passedPongEnabled() && before.window().allows(seat,MahjongOperation.PENG))
+            passedPongTiles.computeIfAbsent(seat,k->new TreeSet<>()).add(before.lastDiscard());
         if(before.window().allows(seat,MahjongOperation.HU)){
             passedWin.add(seat);passedTiles.computeIfAbsent(seat,k->new TreeSet<>()).add(before.lastDiscard());
             passedFan.merge(seat,rules.cappedFan(winFan(before,seat,false,rules)),Math::max);
         }
     }
-    void onDraw(int seat){passedWin.remove(seat);passedTiles.remove(seat);passedFan.remove(seat);lastGangSeat=-1;lastGangType=0;gangDiscard=-1;}
+    void onDraw(int seat){clearPassedPong(seat);passedWin.remove(seat);passedTiles.remove(seat);passedFan.remove(seat);lastGangSeat=-1;lastGangType=0;gangDiscard=-1;}
     void onDiscard(int seat){
         discards.merge(seat,1,Integer::sum);discardCount++;
         groupWinners.clear();groupPayer=-1;
@@ -163,6 +170,11 @@ final class MahjongRoundLedger {
         if(!winDetails.isEmpty())out.put("winDetails",winningDetails());
         Map<Integer,List<Integer>> passSnapshot=new TreeMap<>();passedTiles.forEach((seat,tiles)->passSnapshot.put(seat,List.copyOf(tiles)));out.put("passedTiles",passSnapshot);
         out.put("passedFan",Map.copyOf(passedFan));
+        if(!passedPongTiles.isEmpty()){
+            Map<Integer,List<Integer>> pongs=new TreeMap<>();
+            passedPongTiles.forEach((seat,tiles)->pongs.put(seat,List.copyOf(tiles)));
+            out.put("passedPongTiles",Map.copyOf(pongs));
+        }
         out.put("lastGangSeat",lastGangSeat);out.put("lastGangType",lastGangType);out.put("lastGangSource",lastGangSource);
         out.put("gangDiscard",gangDiscard);out.put("discardCount",discardCount);out.put("groupPayer",groupPayer);out.put("groupWinners",List.copyOf(groupWinners));out.put("bankerNext",bankerNext);return Map.copyOf(out);
     }
@@ -174,6 +186,8 @@ final class MahjongRoundLedger {
         ((Map<?,?>)saved.get("discards")).forEach((k,v)->out.discards.put(number(k),number(v)));
         for(Object seat:(List<?>)saved.get("passedWin"))out.passedWin.add(number(seat));
         if(saved.get("passedTiles") instanceof Map<?,?> pass)pass.forEach((seat,tiles)->out.passedTiles.put(number(seat),new TreeSet<>(((List<?>)tiles).stream().map(MahjongRoundLedger::number).toList())));
+        if(saved.get("passedPongTiles") instanceof Map<?,?> pass)pass.forEach((seat,tiles)->
+            out.passedPongTiles.put(number(seat),new TreeSet<>(((List<?>)tiles).stream().map(MahjongRoundLedger::number).toList())));
         if(saved.get("passedFan") instanceof Map<?,?> pass)pass.forEach((seat,fan)->out.passedFan.put(number(seat),number(fan)));
         for(Object seat:(List<?>)saved.get("winOrder"))out.winOrder.add(number(seat));
         for(Object seat:(List<?>)saved.get("groupWinners"))out.groupWinners.add(number(seat));

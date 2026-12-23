@@ -8,24 +8,27 @@
   <commonGroup sid="50000073" key="50000073" rule="50007301" isCheckBox="1" defaultIndex="0" show="0" text="离线解散" nativeKey="offlineDissolveSeconds" capability="roomFixedOfflineDissolve">
     <compat gameId="1001" key="10000005" rule="51007303" />
   </commonGroup>
-  <sample sid="50007701" key="50007701" type="7700" array="0" memo="小结算方式(飘分)" runtimeType="64" legacyRuleIds="51007701" nativeValue="FLOATING" />
-  <sample sid="50007702" key="50007702" type="7700" array="1" memo="小结算方式(弹窗)" runtimeType="64" legacyRuleIds="51007702" nativeValue="POPUP" />
-  <commonGroup sid="50000077" key="50000077" rule="50007701|50007702" isCheckBox="1" defaultIndex="0" show="1" text="小结算方式" nativeKey="settlementPresentation" capability="roomSettlementPresentation" unavailableReason="玩法未登记小结算方式">
+  <sample sid="50007701" key="50007701" type="7700" array="0" memo="小结算方式(飘分)" runtimeType="64" legacyRuleIds="51007701" nativeValue="FLOATING" openLabel="飘分" />
+  <sample sid="50007702" key="50007702" type="7700" array="1" memo="小结算方式(弹窗)" runtimeType="64" legacyRuleIds="51007702" nativeValue="POPUP" openLabel="弹窗" />
+  <commonGroup sid="50000077" key="50000077" rule="50007701|50007702" isCheckBox="1" defaultIndex="0" show="1" text="小结算方式" nativeKey="settlementPresentation" capability="roomSettlementPresentation" openTitle="小结算" legacyPopupFields="rule_neijiang2002_0004|rule_mianning2004_0001|rule_anyue2005_0001|rule_panzhihua2006_0001" unavailableReason="玩法未登记小结算方式">
     <compat gameId="1001" key="10000023" rule="51007701|51007702" defaultIndex="0" text="小结算方式(飘分|弹窗)" />
   </commonGroup>
-  <sample sid="50007901" key="50007901" type="7900" array="1" memo="托管（连续1次超时）" runtimeType="71" legacyRuleIds="51007901|52997903|52997905" legacyMemo="自动化流程" />
-  <sample sid="50007902" key="50007902" type="7900" array="3" memo="托管（连续3次超时）" runtimeType="71" legacyRuleIds="51007902|52997901|52997904|53007901" legacyMemo="自动化流程" />
-  <sample sid="50007903" key="50007903" type="7900" array="5" memo="托管（连续5次超时）" runtimeType="71" legacyRuleIds="52997902" legacyMemo="自动化流程" />
+  <sample sid="50007901" key="50007901" type="7900" array="1" memo="托管（连续1次超时）" runtimeType="71" legacyRuleIds="51007901|52997903|52997905|52007902" legacyMemo="自动化流程" />
+  <sample sid="50007902" key="50007902" type="7900" array="3" memo="托管（连续3次超时）" runtimeType="71" legacyRuleIds="51007902|52997901|52997904|53007901|52007903" legacyMemo="自动化流程" />
+  <sample sid="50007903" key="50007903" type="7900" array="5" memo="托管（连续5次超时）" runtimeType="71" legacyRuleIds="52997902|52007901" legacyMemo="自动化流程" />
+  <sample sid="50007904" key="50007904" type="7900" array="4" memo="托管（连续4次超时）" runtimeType="71" workbookOnly="1" />
   <commonGroup sid="50000004" key="50000004" rule="50000402" isCheckBox="1" defaultIndex="0" show="1" text="房主支付" nativeKey="paymentMode">
     <compat gameId="1001" key="10000025" rule="51000402|51000401" text="房主支付|平摊支付" />
   </commonGroup>
-  <commonGroup sid="50000079" key="50000079" rule="50007902" isCheckBox="0" defaultIndex="-1" show="1" text="超时托管" openTitle="超时托管" openOptInRuleId="50007902" nativeKey="hostingMissThreshold" capability="timeoutTrustee" nativeOff="-1">
+  <commonGroup sid="50000079" key="50000079" rule="50007902" isCheckBox="0" defaultIndex="-1" show="1" text="超时托管" openTitle="超时托管" openOptInRuleId="50007902" nativeKey="hostingMissThreshold" capability="timeoutTrustee" legacyToggleValue="timeout_auto_play" nativeOff="-1" workbookRuleIds="50007902|50007904|50007903" workbookDefaultRuleId="50007902">
     <compat gameId="1001" key="10000026" rule="51007902|51007901" openOptInRuleId="51007902" />
+    <compat gameId="2001" key="20000028" rule="52007901" openOptInRuleId="52007901" />
+    <compat gameId="2003" key="20010028" rule="52007903" openOptInRuleId="52007903" />
   </commonGroup>
   <sample sid="50008301" key="50008301" type="8300" array="0" memo="GPS限制" runtimeType="61" nativeValue="gps_limit" openingCapability="roomGpsAdmission" unavailableReason="定位未接通" />
   <sample sid="50008401" key="50008401" type="8400" array="0" memo="IP限制" runtimeType="62" nativeValue="ip_limit" openingCapability="roomVerifiedClientIp" unavailableReason="真实IP未接通" />
   <sample sid="50008501" key="50008501" type="8500" array="0" memo="禁言" runtimeType="63" nativeValue="chat_muted" openingCapability="roomSocialRestrictions" supportedGameIds="1001|2001" unavailableReason="玩法未接通" />
   <sample sid="50008601" key="50008601" type="8600" array="1" memo="距离提示" runtimeType="74" nativeValue="distance_warning" openingCapability="roomDistanceWarning" unavailableReason="提醒未接通" />
   <sample sid="50008701" key="50008701" type="8700" array="0" memo="禁止互动" runtimeType="75" nativeValue="interaction_forbidden" openingCapability="roomSocialRestrictions" supportedGameIds="1001|2001" unavailableReason="玩法未接通" />
-  <commonGroup sid="50000083" key="50000083" rule="50008301|50008401|50008501|50008601|50008701" isCheckBox="0" defaultIndex="-1" show="1" text="公共选项" openTitle="公共选项" nativeKey="roomRestriction" afterGroup="50000079" />
+  <commonGroup sid="50000083" key="50000083" rule="50008301|50008401|50008501|50008601|50008701" isCheckBox="0" defaultIndex="-1" show="1" text="公共选项" openTitle="公共选项" nativeKey="roomRestriction" footerTitle="其他" afterGroup="50000079" />
 </objects>

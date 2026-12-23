@@ -19,7 +19,7 @@ final class ProviderCatalogAssemblerTest {
                 .filter(descriptor -> GameIdentityPolicy.isCurrentPublished(
                         descriptor.gameId(), descriptor.version()))
                 .count();
-        assertEquals(32, current);
+        assertEquals(33, current);
     }
 
     @Test

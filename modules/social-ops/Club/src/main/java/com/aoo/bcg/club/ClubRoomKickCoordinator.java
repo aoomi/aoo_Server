@@ -7,5 +7,8 @@ public final class ClubRoomKickCoordinator {
  @FunctionalInterface public interface RoomAuthorityPort { long kick(Command command); }
  private final RoomAuthorityPort authority; private final JdbcClubService clubs;
  public ClubRoomKickCoordinator(RoomAuthorityPort authority,JdbcClubService clubs){this.authority=Objects.requireNonNull(authority);this.clubs=Objects.requireNonNull(clubs);}
- public Receipt kick(Command command){long version=authority.kick(command);JdbcClubService.State state=clubs.kickAfterRoomAuthority("room-kick:"+command.requestId(),command.clubId(),command.actorId(),command.targetPlayerId());return new Receipt(true,version,state);}
+ public Receipt kick(Command command){
+     if (clubs.get(command.clubId()).members().containsKey(command.targetPlayerId()))
+         clubs.previewKick(command.clubId(),command.actorId(),command.targetPlayerId(),command.roomId()).confirm(java.util.Map.of());
+     long version=authority.kick(command);JdbcClubService.State state=clubs.kickAfterRoomAuthority("room-kick:"+command.requestId(),command.clubId(),command.actorId(),command.targetPlayerId());return new Receipt(true,version,state);}
 }

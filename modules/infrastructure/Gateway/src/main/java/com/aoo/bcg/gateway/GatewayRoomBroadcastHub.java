@@ -172,6 +172,8 @@ public final class GatewayRoomBroadcastHub implements GatewayWebSocketFrameHandl
      */
     private static String statePushId(String msgId){
         if(msgId==null)return "common.room.state_push";
+        if (GeneratedProtocolIds.MAHJONG_MAHJONG1000_DISPATCH.equals(msgId))
+            return GeneratedProtocolIds.MAHJONG_MAHJONG1000_STATE_PUSH;
         java.util.regex.Matcher region=POKER_REGION_DISPATCH.matcher(msgId);
         if(!region.matches()||!GeneratedProtocolIds.DEFINITIONS.containsKey(msgId))return "common.room.state_push";
         String regionPush="poker."+region.group(1)+".state_push";

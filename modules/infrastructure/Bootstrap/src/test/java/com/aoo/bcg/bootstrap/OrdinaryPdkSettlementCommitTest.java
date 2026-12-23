@@ -518,7 +518,7 @@ final class OrdinaryPdkSettlementCommitTest {
         Fixture(boolean awaitingForcedPass,boolean finalHand,List<Integer> straightFixture,boolean alliance) throws Exception {
             this.alliance=alliance;
             db.setURL("jdbc:h2:mem:pdk_settle_"+UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1");
-            for(String ddl:(JdbcGatewayRoomAuthorityAtomicCommitTest.FIXTURE+ChengduLifecycleSettlementCommitTest.EXTRA_DDL).split(";"))
+            for(String ddl:(JdbcGatewayRoomAuthorityAtomicCommitTest.FIXTURE+MahjongLifecycleSettlementCommitTest.EXTRA_DDL).split(";"))
                 if(!ddl.isBlank())sql(ddl);
             sql("ALTER TABLE aoo_room_runtime_identity_authority ADD COLUMN IF NOT EXISTS recovery_commit_proof CHAR(64) NULL");
             sql("ALTER TABLE aoo_room_authority_route ADD COLUMN updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP");
@@ -608,7 +608,7 @@ final class OrdinaryPdkSettlementCommitTest {
                 q.execute("CREATE TABLE aoo_room_create_saga(request_id VARCHAR(128) PRIMARY KEY,request_hash CHAR(64),account_id BIGINT,room_id BIGINT)");
                 for(String name:List.of("V20261017_01__room_card_billing_intent_journal.sql",
                         "V20261017_02__room_billing_subject_source_binding.sql","V20261017_03__room_billing_business_outcome_receipt.sql")){
-                    RunScript.execute(conn,new StringReader(Files.readString(ChengduLifecycleSettlementCommitTest.migrations().resolve(name))));
+                    RunScript.execute(conn,new StringReader(Files.readString(MahjongLifecycleSettlementCommitTest.migrations().resolve(name))));
                 }
                 q.execute("INSERT INTO aoo_room_create_saga VALUES('fixture-source-request','"+"d".repeat(64)+"',17,42)");
                 conn.setAutoCommit(false);
@@ -656,13 +656,13 @@ final class OrdinaryPdkSettlementCommitTest {
         GameRoomHandle room(AuthoritativeGameSession game){return new GameRoomHandle(ROOM,GAME,PLAY,game,null,META,id(game.stateVersion()));}
         JdbcGatewayGameCommandCommitter committer(){
             var games=GameRegistryFactory.compatibility();games.register(provider);
-            if(alliance)return new JdbcGatewayGameCommandCommitter(ChengduLifecycleSettlementCommitTest.h2MySqlDates(db),JSON.copy().findAndRegisterModules(),CLOCK,
+            if(alliance)return new JdbcGatewayGameCommandCommitter(MahjongLifecycleSettlementCommitTest.h2MySqlDates(db),JSON.copy().findAndRegisterModules(),CLOCK,
                     RETENTION,new DurableGameSettlementService(games,new SettlementExecutor(new JdbcSettlementRepository(db,JSON,()->42L,CLOCK))));
             var projection=new SettlementRepository(){
                 @Override public SettlementResult save(String bid,SettlementResult result){throw new AssertionError("no projection inside room commit");}
                 @Override public Optional<SettlementResult> find(String bid){return Optional.empty();}
             };
-            return new JdbcGatewayGameCommandCommitter(ChengduLifecycleSettlementCommitTest.h2MySqlDates(db),JSON,CLOCK,
+            return new JdbcGatewayGameCommandCommitter(MahjongLifecycleSettlementCommitTest.h2MySqlDates(db),JSON,CLOCK,
                     RETENTION,new DurableGameSettlementService(games,new SettlementExecutor(projection)));
         }
         SettlementResult result() throws Exception {

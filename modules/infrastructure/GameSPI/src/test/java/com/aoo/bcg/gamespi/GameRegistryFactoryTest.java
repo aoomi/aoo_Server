@@ -43,7 +43,7 @@ class GameRegistryFactoryTest {
         IllegalStateException error = assertThrows(IllegalStateException.class,
                 () -> GameRegistryFactory.requireCompleteProductionProjection(partial));
 
-        assertEquals("PRODUCTION_PROJECTION_INCOMPLETE currentCount=1 expected=32", error.getMessage());
+        assertEquals("PRODUCTION_PROJECTION_INCOMPLETE currentCount=1 expected=33", error.getMessage());
     }
 
     @Test

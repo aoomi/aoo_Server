@@ -1,8 +1,9 @@
 package com.aoo.bcg.lobby;
 
 import com.aoo.bcg.hall.http.HallError;
-import com.aoo.bcg.gamespi.ChengduMahjongBaseScore;
-import com.aoo.bcg.gamespi.ChengduMahjongIdentity;
+import com.aoo.bcg.gamespi.MahjongBaseScore;
+import com.aoo.bcg.gamespi.MahjongIdentity;
+import com.aoo.bcg.gamespi.ChengduPdkIdentity;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.w3c.dom.Element;
 import java.nio.file.*;
@@ -15,14 +16,26 @@ final class ChessGroupConfiguration {
     static final String FORMAT="chess-groups-v1";
     static XmlGameConfigurationRepository.Game load(Path root,Element game,Map<Integer,Element> groups,Map<Integer,Element> definitions,ObjectMapper json,SharedOpeningRuleBook sharedOpening)throws Exception{
         long id=Long.parseLong(required(game,"gameId"));
-        if (id != 2001 && id != 2003 && ChengduMahjongIdentity.find(id, required(game,"gameCode"), required(game,"playVersion")).isEmpty())
-            throw invalid("group runtime is restricted to the published Chengdu identities");
+        boolean kaoKao = XmlGameConfigurationRepository.isJintangKaoKao(id, game.getAttribute("gameCode"), game.getAttribute("playVersion"));
+        String code=required(game,"gameCode"),play=required(game,"playVersion");
+        var pdkVariant=ChengduPdkIdentity.find(id,code,play);
+        boolean pdk=pdkVariant.isPresent() || ChengduPdkIdentity.legacy(id,code,play)
+                || id==2003 && "liangshan2003".equals(code) && "liangshan2003-v1.0.0".equals(play);
+        if (!kaoKao && !pdk && MahjongIdentity.find(id,code,play).isEmpty())
+            throw invalid("group runtime is restricted to registered game identities");
+        int fixedPlayers=MahjongIdentity.find(id,game.getAttribute("gameCode"),game.getAttribute("playVersion"))
+                .map(MahjongIdentity::fixedPlayers).orElseGet(()->pdkVariant.map(ChengduPdkIdentity::players).orElse(0));
         int table=Integer.parseInt(required(game,"ruleDefinitionTable")),common=Integer.parseInt(required(game,"commonRuleTable"));
-        if(common==5000 && table!=5200)groups=sharedOpening.indexedGroups(game,groups);
+        if(common==5000)groups=sharedOpening.indexedGroups(game,groups,table==5200);
         Map<String,Object> book=new TreeMap<>();
         for(var e:definitions.entrySet())if(e.getKey()/10000==table||e.getKey()/10000==common
                 &&!sharedOpening.isNewDefinitionForLegacyPlay(e.getKey(),groups)){
-            var row=e.getValue();book.put(e.getKey().toString(),Map.of("ruleId",e.getKey(),"type",Integer.parseInt(required(row,"runtimeType")),"xmlType",Integer.parseInt(required(row,"type")),"array",numbers(required(row,"array")),"memo",row.getAttribute("memo")));
+            var row=e.getValue();
+            // Keep game-scoped definitions out of unrelated frozen rule books and source hashes.
+            String onlyGame=row.getAttribute("onlyGameId");
+            if(!onlyGame.isBlank() && Long.parseLong(onlyGame)!=id
+                    && !(fixedPlayers>0 && Long.parseLong(onlyGame)==(pdk?2001:1000)))continue;
+            book.put(e.getKey().toString(),Map.of("ruleId",e.getKey(),"type",Integer.parseInt(required(row,"runtimeType")),"xmlType",Integer.parseInt(required(row,"type")),"array",numbers(required(row,"array")),"memo",row.getAttribute("memo")));
         }
         List<Map<String,Object>> fields=new ArrayList<>(),rows=new ArrayList<>();
         for(var e:groups.entrySet()){
@@ -44,6 +57,12 @@ final class ChessGroupConfiguration {
                 options.add(option);
             }
             int firstType=((Number)options.getFirst().get("runtimeType")).intValue();
+            if(fixedPlayers>0 && options.stream().anyMatch(o->Integer.valueOf(10).equals(o.get("runtimeType")))){
+                if(multi || options.stream().anyMatch(o->!Integer.valueOf(10).equals(o.get("runtimeType"))
+                        || !(o.get("parameters") instanceof List<?> values) || values.size()!=(pdk?5:4)
+                        || !Integer.valueOf(fixedPlayers).equals(values.getFirst())))
+                    throw invalid("Chengdu split table contains another player count");
+            }
             String title=switch(firstType){case 8->"局数";case 10->"人数与牌组";case 28->"底分";case 50->"房卡支付";case 51->"离线解散";case 52->"操作时间";case 54->"准备方式";case 64->"小结算";case 65->"进入方式";case 2->"自摸";case 7->"封顶";default->multi?"可选玩法":"玩法规则";};
             Map<String,Object> field=new LinkedHashMap<>();field.put("key",key);field.put("label",title);field.put("helpText",text);
             field.put("control",multi?"checkbox":"radio");field.put("visible",visible);field.put("disabled",!visible);field.put("order",fields.size());
@@ -70,6 +89,9 @@ final class ChessGroupConfiguration {
             }
             rows.add(row);
         }
+        if(fixedPlayers>0 && fields.stream().filter(f->f.get("options") instanceof List<?> choices
+                && choices.getFirst() instanceof Map<?,?> choice && Integer.valueOf(10).equals(choice.get("runtimeType"))).count()!=1)
+            throw invalid("Chengdu split table must have one table-shape group");
         for(var row:rows)if(row.containsKey("openReplacedByRuleId")&&fields.stream().noneMatch(field->
                 field.get("openFixedRuleIds") instanceof List<?> fixed&&fixed.contains(row.get("openReplacedByRuleId"))))
             throw invalid("opening replacement must be fixed in another rule group");
@@ -91,14 +113,14 @@ final class ChessGroupConfiguration {
         Map<String,Object> ui=new LinkedHashMap<>();ui.put("fields",fields.stream().filter(f->Boolean.TRUE.equals(f.get("visible"))).toList());ui.put("configurationSource","NEWSERVER_XML");ui.put("roomRuleSourceHash",hash);ui.put("roomCardCosts",costs);ui.put("roomCardKeyFormula","players*100+rounds");ui.put("xmlGroupFormat",FORMAT);
         for(var field:fields)if(Boolean.TRUE.equals(field.get("spectatorEntry")))
             ui.put("spectatorEntry",Map.of("fieldKey",field.get("key"),"unavailableValue",0,"availableValue",1));
-        if(id==2001 || id==2003 || (greatestOptionParameter(fields,8)<=ChengduMahjongBaseScore.MAX_ROUNDS
-                && greatestOptionParameter(fields,10)<=ChengduMahjongBaseScore.MAX_PLAYERS)){
+        if(kaoKao || pdk || (greatestOptionParameter(fields,8)<=MahjongBaseScore.MAX_ROUNDS
+                && greatestOptionParameter(fields,10)<=MahjongBaseScore.MAX_PLAYERS)){
             // Both compiled providers use hundredths. Keep signed XML choices—including
             // type 28—unchanged for older clients, templates and pinned snapshots.
             ui.put(RoomBaseScore.UI_KEY,RoomBaseScore.input());
         }
         for(String key:List.of("bundle","scene","smallSettleTemplate","bigSettleTemplate"))ui.put(key,required(game,key));
-        Map<String,Object> config=new LinkedHashMap<>(catalog);config.put("xmlGroupData",data);config.put("referenceMode",MAHJONG_SOURCE);config.put("rules",schema);config.put("ui",ui);config.put("sourceHash",hash);config.put("cacheEpoch",catalog.get("indexGeneration"));config.put("components",json.readValue(required(game,"componentsJson"),Object.class));config.put("bundleHash",required(game,"bundleHash"));
+        Map<String,Object> config=new LinkedHashMap<>(catalog);config.put("xmlGroupData",data);config.put("referenceMode",kaoKao?"JINTANG_KAOKAO_V1":MAHJONG_SOURCE);config.put("rules",schema);config.put("ui",ui);config.put("sourceHash",hash);config.put("cacheEpoch",catalog.get("indexGeneration"));config.put("components",json.readValue(required(game,"componentsJson"),Object.class));config.put("bundleHash",required(game,"bundleHash"));
         for(String key:List.of("snapshotSchemaVersion","cardCodecVersion","eventInterpreterVersion","protocolVersion"))config.put(key,required(game,key));
         return new XmlGameConfigurationRepository.Game(freeze(catalog),freeze(config),Map.of(),required(game,"endpoint"),required(game,"compatibilityFloor"),hash);
     }
@@ -176,6 +198,11 @@ final class ChessGroupConfiguration {
         var data=map(game.configuration().get("xmlGroupData"));var book=map(data.get("definitions"));Map<String,Object> types=new TreeMap<>();List<Integer> ids=new ArrayList<>();List<String> summary=new ArrayList<>();
         var groups=(List<Map<String,Object>>)data.get("groups");
         int deckSuits = configuredDeckSuits(groups, selected, book);
+        // New Chengdu menus own exchange in a separate radio. The old slot
+        // stays reserved for positional templates and is never applied twice.
+        boolean standaloneExchange=MahjongIdentity.find(game.id(),game.catalog().get("gameCode"),game.playVersion()).isPresent() && groups.stream().anyMatch(group ->
+                "xmlGroup_10000030".equals(group.get("key")) && Boolean.FALSE.equals(group.get("multi"))
+                && List.of(51001101,51001102).equals(group.get("ruleIds")));
         Set<Integer> openingReplacements=new HashSet<>();
         if(groups.stream().anyMatch(group->group.containsKey("openReplacedByRuleId")))
             for(var group:groups)openingReplacements.addAll(selectedRuleIds(group,selected));
@@ -184,6 +211,7 @@ final class ChessGroupConfiguration {
             // the legacy fallback only in the authored revision that declares it.
             if(openingReplacements.contains(group.get("openReplacedByRuleId")))continue;
             for(int selectedId:selectedRuleIds(group,selected)){
+                if(standaloneExchange && selectedId==51001101 && "xmlGroup_10000011".equals(group.get("key")))continue;
                 int id = group.get("dingQueAtSuitCount") instanceof Number required && required.intValue() != deckSuits
                         ? ((Number) group.get("dingQueFallbackRuleId")).intValue() : selectedId;
                 var row=map(book.get(Integer.toString(id)));String type=String.valueOf(row.get("type"));
@@ -195,19 +223,21 @@ final class ChessGroupConfiguration {
         int players=parameter(types,"10",0),rounds=parameter(types,"8",0),base=parameter(types,"28",0);
         String key=Integer.toString(Math.addExact(Math.multiplyExact(players,100),rounds));Object cost=map(data.get("roomCardCosts")).get(key);
         if(cost==null)throw HallError.bad("HALL_ROOM_CARD_PRICE_MISSING","房卡表未配置人数和局数组合："+key);
-        boolean pdk=game.id()==2001||game.id()==2003;
+        boolean pdk=game.id()==2001||game.id()==2003
+                || ChengduPdkIdentity.find(game.id(),game.catalog().get("gameCode"),game.playVersion()).isPresent();
         Map<String,Object> result=new LinkedHashMap<>();
-        if(pdk)result.put("_pdkOpeningV1", Map.of("gameCode",game.catalog().get("gameCode"),
+        boolean kaoKao=XmlGameConfigurationRepository.isJintangKaoKao(game.id(),game.catalog().get("gameCode"),game.playVersion());
+        if(pdk || kaoKao)result.put(kaoKao?"_kaokaoOpeningV1":"_pdkOpeningV1", Map.of("gameCode",game.catalog().get("gameCode"),
                 "releaseId",game.catalog().get("releaseId").toString(),"indexGeneration",game.catalog().get("indexGeneration").toString(),
                 "regionCode",game.catalog().get("classificationRegionCode"),"sourceHash",game.sourceHash(),
                 "valuesByType",types,"definitions",book));
-        else result.put("chengduReferenceRules",Map.of("source",MAHJONG_SOURCE,"gameId",game.id(),"ruleIds",ids,"valuesByType",types,"definitions",book));result.put("referenceRuleSummary",summary);
+        else result.put(com.aoo.bcg.gamespi.MahjongIdentity.REFERENCE_RULES,Map.of("source",MAHJONG_SOURCE,"gameId",game.id(),"ruleIds",ids,"valuesByType",types,"definitions",book));result.put("referenceRuleSummary",summary);
         if(displayBase.isPresent())result.putAll(RoomBaseScore.lockedValues(displayBase.getAsInt()));
         else {
             result.put(RoomBaseScore.RUNTIME_SCALE_KEY,RoomBaseScore.SCALE);
             result.put(RoomBaseScore.RUNTIME_VALUE_KEY,Math.multiplyExact(base,RoomBaseScore.SCALE));
         }
-        result.put(pdk?"playerCount":"playerNum",players);result.put(pdk?"roundCount":"setCount",rounds);
+        result.put(pdk || kaoKao?"playerCount":"playerNum",players);result.put(pdk || kaoKao?"roundCount":"setCount",rounds);
         result.put("autoReady",parameter(types,"54",0)==1);result.put("offlineDissolveSeconds",parameter(types,"51",0));result.put("hostingMissThreshold",types.containsKey("71")?parameter(types,"71",0):-1);
         result.put("textChatEnabled",!types.containsKey("63"));result.put("interactionEnabled",!types.containsKey("75"));result.put("gpsAdmissionRequired",types.containsKey("61"));result.put("uniqueIpRequired",types.containsKey("62"));result.put("gpsMinimumDistanceMeters",300);
         result.put("payerMode","OWNER");result.put("xmlRoomCardKey",Integer.parseInt(key));result.put("xmlRoomCardCost",cost);return freeze(result);
@@ -254,7 +284,9 @@ final class ChessGroupConfiguration {
         Object id=configuration.get("gameId");
         Map<String,Object> ui=map(configuration.get("ui"));
         return id instanceof Number game && (game.longValue()==2001 || game.longValue()==2003
-                || ChengduMahjongIdentity.find(game.longValue(), configuration.get("gameCode"), configuration.get("playVersion")).isPresent())
+                || XmlGameConfigurationRepository.isJintangKaoKao(game.longValue(),configuration.get("gameCode"),configuration.get("playVersion"))
+                || ChengduPdkIdentity.find(game.longValue(), configuration.get("gameCode"), configuration.get("playVersion")).isPresent()
+                || MahjongIdentity.find(game.longValue(), configuration.get("gameCode"), configuration.get("playVersion")).isPresent())
                 && FORMAT.equals(ui.get("xmlGroupFormat"))
                 && RoomBaseScore.REQUEST_KEY.equals(map(ui.get(RoomBaseScore.UI_KEY)).get("key"));
     }

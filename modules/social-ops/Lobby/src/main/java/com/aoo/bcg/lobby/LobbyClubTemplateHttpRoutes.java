@@ -81,6 +81,7 @@ public final class LobbyClubTemplateHttpRoutes {
             create.put("scope", Map.of("type", "CLUB", "clubId", clubId,
                     "templateCode", templateCode));
             create.put("_traceId", trace);
+            attachAdmission(create,request,exchange.getRemoteAddress().getAddress());
             // LobbyRoomCreateSaga registers the creator as seat 0 atomically. There is no
             // second Club/WebSocket join step and therefore no duplicate lifecycle.
             Map<String, Object> result = new LinkedHashMap<>(saga.createClubTemplate(actor, requestId, create));
@@ -102,11 +103,25 @@ public final class LobbyClubTemplateHttpRoutes {
         }
     }
 
+    // Match the personal opening endpoint. Only the transport supplies the address.
+    static void attachAdmission(Map<String,Object> command,Map<String,Object> request,java.net.InetAddress remote){
+        if(request.containsKey("admission")||request.keySet().stream().anyMatch(k->k.startsWith("_admission")))
+            throw HallError.bad("HALL_AUTHORITATIVE_FIELD_FORBIDDEN","internal admission fields are forbidden");
+        command.put("_admissionIp",remote.getHostAddress());
+        if(!request.containsKey("latitude")&&!request.containsKey("longitude"))return;
+        if(!(request.get("latitude") instanceof Number lat)||!(request.get("longitude") instanceof Number lon)
+                || !Double.isFinite(lat.doubleValue())||!Double.isFinite(lon.doubleValue())
+                || Math.abs(lat.doubleValue())>90||Math.abs(lon.doubleValue())>180)
+            throw HallError.bad("HALL_INVALID_REQUEST","invalid room coordinates");
+        command.put("_admissionLatitude",lat.doubleValue());
+        command.put("_admissionLongitude",lon.doubleValue());
+    }
+
     static Map<String, Object> gameplayRules(Map<String, Object> configuration, Object rawRules) {
         if (!(rawRules instanceof Map<?, ?> source)) return Map.of();
         Set<String> allowed = new HashSet<>();
         Object ui = configuration.get("ui");
-        boolean chengduBaseInput = ChessGroupConfiguration.advertisesBaseScore(configuration);
+        boolean configuredBaseInput = ChessGroupConfiguration.advertisesBaseScore(configuration);
         boolean ordinaryPdk = LobbyPublishedPdkBaseScore.ordinaryConfiguration(configuration);
         boolean ordinaryPdkBaseInput = LobbyPublishedPdkBaseScore.advertises(configuration);
         if (ordinaryPdk && source.containsKey(RoomBaseScore.REQUEST_KEY)) {
@@ -114,7 +129,7 @@ public final class LobbyClubTemplateHttpRoutes {
             // Unlike the Chengdu legacy fee alias, both SQL forms in one template are ambiguous.
             RoomBaseScore.readDisplayInput(source);
         }
-        if (chengduBaseInput || ordinaryPdkBaseInput) allowed.add(RoomBaseScore.REQUEST_KEY);
+        if (configuredBaseInput || ordinaryPdkBaseInput) allowed.add(RoomBaseScore.REQUEST_KEY);
         if (ui instanceof Map<?, ?> uiObject && uiObject.get("fields") instanceof List<?> fields) {
             for (Object rawField : fields) {
                 if (rawField instanceof Map<?, ?> field) {
@@ -127,7 +142,7 @@ public final class LobbyClubTemplateHttpRoutes {
         source.forEach((key, value) -> {
             String name = String.valueOf(key);
             // The payment form historically stores a display alias. It is never a gameplay value.
-            if (chengduBaseInput && (RoomBaseScore.RUNTIME_VALUE_KEY.equals(name)
+            if (configuredBaseInput && (RoomBaseScore.RUNTIME_VALUE_KEY.equals(name)
                     || RoomBaseScore.RUNTIME_SCALE_KEY.equals(name))) return;
             if (allowed.contains(name) || TEMPLATE_POLICY_FIELDS.contains(name)) rules.put(name, value);
         });

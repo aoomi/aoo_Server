@@ -9,7 +9,7 @@ import com.aoo.bcg.common.recovery.CanonicalRoomSnapshotMetadataSource;
 import com.aoo.bcg.common.recovery.JdbcRoomSnapshotStore;
 import com.aoo.bcg.common.recovery.RoomSnapshot;
 import com.aoo.bcg.common.recovery.RoomSnapshotMetadata;
-import com.aoo.bcg.gamespi.ChengduMahjongIdentity;
+import com.aoo.bcg.gamespi.MahjongIdentity;
 import com.aoo.bcg.gamespi.GameCommandCommitter;
 import com.aoo.bcg.gamespi.GameCommandRequest;
 import com.aoo.bcg.gamespi.GameCommandResult;
@@ -207,7 +207,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
 
     private boolean stageTerminalClubFee(Connection tx,GameRoomHandle room,Map<String,Object> state,boolean alliance)throws Exception {
         if(!clubMatches.terminalFeesEnabled()||!alliance||room.gameId()!=1000||!"mahjong1000-v1.0.0".equals(room.playVersion())
-                ||!chengduMahjongRoom(room,state)) return false;
+                ||!configuredMahjongRoom(room,state)) return false;
         var session=room.requireAuthoritativeSession();
         String reason=session instanceof com.aoo.bcg.gamespi.RoomLifecycleAuthority lifecycle&&lifecycle.isTerminal()
                 ?lifecycle.terminalReason():"";
@@ -516,9 +516,9 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
         } catch(Exception failure){throw new IllegalStateException("cannot commit fresh waiting seat",failure);}
     }
 
-    void saveChengduLifecycleSnapshot(GameRoomHandle room,RoomRuntimeIdentity expected) {
+    void saveMahjongLifecycleSnapshot(GameRoomHandle room,RoomRuntimeIdentity expected) {
         RoomRuntimeIdentity next = room.runtimeIdentity();
-        if (!chengduMahjongRoom(room,room.requireAuthoritativeSession().authoritativeState()) || next == null || expected == null || !next.sameGeneration(expected)
+        if (!configuredMahjongRoom(room,room.requireAuthoritativeSession().authoritativeState()) || next == null || expected == null || !next.sameGeneration(expected)
                 || next.stateVersion() != Math.addExact(expected.stateVersion(), 1L)) {
             throw new IllegalStateException("CHENGDU_LIFECYCLE_SETTLEMENT_IDENTITY_CONFLICT");
         }
@@ -526,7 +526,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
     }
 
     private void saveSnapshot(GameRoomHandle room, long fencingToken,boolean createReceipt,String sourceRequestId,
-                              long creatorId,RoomRuntimeIdentity expectedIdentity,boolean chengduLifecycle) {
+                              long creatorId,RoomRuntimeIdentity expectedIdentity,boolean mahjongLifecycle) {
         var authority = room.requireAuthoritativeSession();
         boolean settlementQueued = false;
         try (Connection connection = dataSource.getConnection()) {
@@ -542,9 +542,10 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
                     throw new SecurityException("snapshot fencing token is stale");
                 }
                 Map<String,Object> state = authority.authoritativeState();
-                int timeoutRound = chengduLifecycle
-                        ? newChengduLifecycleRound(connection, room, expectedIdentity, state) : 0;
-                if (!chengduLifecycle && expectedIdentity != null && publishedPdk(room)) {
+                int timeoutRound = mahjongLifecycle
+                        ? newMahjongLifecycleRound(connection, room, expectedIdentity, state) : 0;
+                if (!mahjongLifecycle && expectedIdentity != null && (publishedPdk(room)
+                        || com.aoo.bcg.longcard.kaokao.JintangGameProvider.owns(room))) {
                     int scored = completedRound(room, state);
                     if (scored > 0 && isNewOrdinaryPdkRound(connection, room, expectedIdentity, scored))
                         timeoutRound = scored;
@@ -561,8 +562,8 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
                 }
                 if (timeoutRound != 0) {
                     enqueueSettlement(connection,room,settlements.prepare(room, timeoutRound),isUnionBilling(billingBound));
-                    if (chengduLifecycle) {
-                        recordChengduLifecycleSettlement(connection, room, metadata, authority.stateVersion(), timeoutRound, state);
+                    if (mahjongLifecycle) {
+                        recordMahjongLifecycleSettlement(connection, room, metadata, authority.stateVersion(), timeoutRound, state);
                     } else {
                         // The same fenced lifecycle save has already written private replay and manifest.
                         new core.replay.ReplayCodeService(new TransactionReplayCodeRepository(connection))
@@ -570,7 +571,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
                     }
                     settlementQueued = true;
                 } else if(!createReceipt&&isUnionBilling(billingBound)) allianceRoundScore.persistNativeIfEnabled(connection,room);
-                if(!createReceipt&&chengduLifecycle&&expectedIdentity!=null
+                if(!createReceipt&&mahjongLifecycle&&expectedIdentity!=null
                         &&stageTerminalClubFee(connection,room,state,isUnionBilling(billingBound)))
                     settlementQueued=true;
                 carryPort.finalizeStored(connection,room,carryBatch,"carry-system-"+room.roomId()+"-"+room.runtimeIdentity().stateVersion());
@@ -713,7 +714,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
         return new AutomaticReadinessResult(Optional.of(advanced), null);
     }
 
-    private int newChengduLifecycleRound(Connection connection, GameRoomHandle room,
+    private int newMahjongLifecycleRound(Connection connection, GameRoomHandle room,
                                          RoomRuntimeIdentity expected, Map<String,Object> state) throws Exception {
         int round = completedRound(room,state);
         if (round == 0) return 0; // Never treat waiting, play, or a dissolve vote as freshly scored.
@@ -741,7 +742,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
         }
     }
 
-    private void recordChengduLifecycleSettlement(Connection connection, GameRoomHandle room, Metadata metadata,
+    private void recordMahjongLifecycleSettlement(Connection connection, GameRoomHandle room, Metadata metadata,
                                                     long sequence, int round, Map<String,Object> state) throws Exception {
         var players = replayParticipants(state.get("players"));
         if (players.isEmpty()) throw new IllegalStateException("CHENGDU_LIFECYCLE_SETTLEMENT_PARTICIPANTS_REQUIRED");
@@ -753,54 +754,12 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
 
     GameRoomHandle reconcileWaitingMembers(GameRoomHandle room, com.aoo.bcg.gamespi.GameProvider provider,
                                           RoomRuntimeIdentity acknowledged, String node) {
-        var session = room.requireAuthoritativeSession();
-        if (!(session instanceof com.aoo.bcg.gamespi.WaitingSeatAuthority w)) return room;
-        var seats = w.waitingSeats();
-        var prior = room.runtimeIdentity();
-        if (seats.isEmpty() || session.stateVersion() != prior.stateVersion()) return room;
-        var source = session.authoritativeState();
-        long owner = ((Number) source.get("ownerId")).longValue();
         try (var c = dataSource.getConnection()) {
             c.setAutoCommit(false);
             try {
-                var bound = billingLifecycle.requireRoom(c, room.roomId());
-                var locked = metadata(c, room, true, prior.stateVersion());
-                billingLifecycle.requireCommitted(c, bound, prior);
-                var departures = new java.util.TreeMap<Integer, Long>();
-                for (var entry : new java.util.TreeMap<>(seats).entrySet()) {
-                    if (entry.getValue() > 0 && WaitingDeparture.confirmed(c, json, room, owner,
-                            entry.getValue(), entry.getKey(), acknowledged))
-                        departures.put(entry.getKey(), entry.getValue());
-                }
-                if (departures.isEmpty()) {
-                    c.rollback();
-                    return room;
-                }
-                var detached = provider.restoreAuthoritativeSession(source).orElseThrow();
-                com.aoo.bcg.common.room.RoomOwnerBinding.copyVerified(session,detached);
-                if (detached == session) throw new IllegalStateException("WAITING_COPY_REQUIRED");
-                ((com.aoo.bcg.gamespi.WaitingSeatAuthority) detached).releaseWaitingSeats(departures);
-                var state = detached.authoritativeState();
-                var expected = new java.util.HashMap<>((Map<?,?>) source.get("players"));
-                if (!expected.entrySet().removeAll(departures.entrySet()) || !expected.equals(state.get("players"))
-                        || !Long.valueOf(owner).equals(state.get("ownerId"))
-                        || detached.stateVersion() != Math.addExact(prior.stateVersion(), 1L))
-                    throw new IllegalStateException("WAITING_RELEASE_CONFLICT");
-                var next = new RoomRuntimeIdentity(prior.roomInstanceId(), prior.lifecycleEpoch(),
-                        prior.fencingToken(), detached.stateVersion());
-                var advanced = new GameRoomHandle(room.roomId(), room.gameId(), room.playVersion(), detached,
-                        room.compatibilityOrigin(), room.snapshotMetadataSource(), next);
-                new RoomRuntimeIdentityStore(dataSource).compareAndSet(c, room.roomId(), prior, next);
-                var meta = new Metadata(locked.fencingToken(), locked.releaseId(), locked.snapshotMetadata(), next);
-                upsertSnapshot(c, advanced, meta, next.stateVersion(),
-                        withAutomaticReadiness(c, advanced, prior, state, 0));
-                if (VacatedWaitingRoom.empty(state) && !VacatedWaitingRoom.claim(c,node,room.roomId(),next)) {
-                    // A concurrent reservation owns the next admission. Do not strand an empty snapshot.
-                    c.rollback();
-                    return room;
-                }
+                var result = reconcileWaitingMembers(c,room,provider,acknowledged,node);
                 c.commit();
-                return advanced;
+                return result;
             } catch (Exception failure) {
                 c.rollback();
                 throw failure;
@@ -808,6 +767,53 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
         } catch (Exception failure) {
             throw new IllegalStateException("WAITING_RELEASE_FAILED", failure);
         }
+    }
+
+    // A cold mount advances the fence in this same transaction. Failure retains the
+    // original generation, so retry never needs to accept an older departure stamp.
+    GameRoomHandle reconcileWaitingMembers(Connection c, GameRoomHandle room,
+            com.aoo.bcg.gamespi.GameProvider provider, RoomRuntimeIdentity acknowledged, String node) throws Exception {
+        if (c.getAutoCommit()) throw new IllegalStateException("WAITING_RELEASE_TRANSACTION_REQUIRED");
+        var session = room.requireAuthoritativeSession();
+        if (!(session instanceof com.aoo.bcg.gamespi.WaitingSeatAuthority w)) return room;
+        var seats = w.waitingSeats();
+        var prior = room.runtimeIdentity();
+        if (seats.isEmpty() || session.stateVersion() != prior.stateVersion()) return room;
+        var source = session.authoritativeState();
+        long owner = ((Number) source.get("ownerId")).longValue();
+        boolean recovering = prior.fencingToken()!=acknowledged.fencingToken();
+        var bound = billingLifecycle.requireRoom(c, room.roomId());
+        var locked = metadata(c, room, !recovering, prior.stateVersion());
+        billingLifecycle.requireCommitted(c, bound, prior);
+        var departures = new java.util.TreeMap<Integer, Long>();
+        for (var entry : new java.util.TreeMap<>(seats).entrySet()) {
+            if (entry.getValue() > 0 && WaitingDeparture.confirmed(c, json, room, owner,
+                    entry.getValue(), entry.getKey(), acknowledged))
+                departures.put(entry.getKey(), entry.getValue());
+        }
+        if (departures.isEmpty()) return room;
+        var detached = provider.restoreAuthoritativeSession(source).orElseThrow();
+        com.aoo.bcg.common.room.RoomOwnerBinding.copyVerified(session,detached);
+        if (detached == session) throw new IllegalStateException("WAITING_COPY_REQUIRED");
+        ((com.aoo.bcg.gamespi.WaitingSeatAuthority) detached).releaseWaitingSeats(departures);
+        var state = detached.authoritativeState();
+        var expected = new java.util.HashMap<>((Map<?,?>) source.get("players"));
+        if (!expected.entrySet().removeAll(departures.entrySet()) || !expected.equals(state.get("players"))
+                || !Long.valueOf(owner).equals(state.get("ownerId"))
+                || detached.stateVersion() != Math.addExact(prior.stateVersion(), 1L))
+            throw new IllegalStateException("WAITING_RELEASE_CONFLICT");
+        var next = new RoomRuntimeIdentity(prior.roomInstanceId(), prior.lifecycleEpoch(),
+                prior.fencingToken(), detached.stateVersion());
+        var advanced = new GameRoomHandle(room.roomId(), room.gameId(), room.playVersion(), detached,
+                room.compatibilityOrigin(), room.snapshotMetadataSource(), next);
+        boolean vacant = VacatedWaitingRoom.empty(state);
+        if (vacant && !VacatedWaitingRoom.unreserved(c,room.roomId())) return room;
+        new RoomRuntimeIdentityStore(dataSource).compareAndSet(c, room.roomId(), prior, next);
+        var meta = new Metadata(locked.fencingToken(), locked.releaseId(), locked.snapshotMetadata(), next);
+        upsertSnapshot(c, advanced, meta, next.stateVersion(),
+                withAutomaticReadiness(c, advanced, prior, state, 0));
+        if (vacant) VacatedWaitingRoom.claim(c,node,room.roomId(),next,recovering);
+        return advanced;
     }
 
     private Metadata metadata(Connection connection, GameRoomHandle room, boolean requireActive,
@@ -995,7 +1001,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
         var session = room.requireAuthoritativeSession();
         // Preserve the existing mahjong finished projection;
         // all other native providers may expose the generic scored-round contract.
-        boolean legacyFinishedProjection = chengduMahjongRoom(room,state);
+        boolean legacyFinishedProjection = configuredMahjongRoom(room,state);
         if (!legacyFinishedProjection && session instanceof com.aoo.bcg.gamespi.ScoredRoundAuthority scored)
             return Math.max(0, scored.scoredRoundForPersistence());
         if(!Boolean.TRUE.equals(state.get("roundScored"))
@@ -1032,12 +1038,13 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
         }
     }
 
-    static boolean chengduMahjongRoom(GameRoomHandle room, Map<String,Object> state) {
-        return ChengduMahjongIdentity.find(room.gameId(), state.get("gameCode"), room.playVersion()).isPresent();
+    static boolean configuredMahjongRoom(GameRoomHandle room, Map<String,Object> state) {
+        return MahjongIdentity.find(room.gameId(), state.get("gameCode"), room.playVersion()).isPresent();
     }
 
     static int replaySetId(GameRoomHandle room,Map<String,Object> state,GameCommandRequest request) {
-        if(chengduMahjongRoom(room,state)||isPdkReplayState(state)){
+        if(configuredMahjongRoom(room,state)||isPdkReplayState(state)
+                ||com.aoo.bcg.longcard.kaokao.JintangGameProvider.owns(room)){
             Object round=state.get("roundNo");
             return Math.max(0,(round instanceof Number n?n.intValue():request.roundNo())-1);
         }
@@ -1093,7 +1100,8 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
     private void recordPokerLifecycleReplay(Connection connection, GameRoomHandle room, Metadata metadata,
                                             long sequence, Map<String,Object> state) throws Exception{
         Object rawRound = state.get("roundNo");
-        if (!isPdkReplayState(state) || sequence <= 0 || !(rawRound instanceof Number round) || round.intValue() <= 0) return;
+        boolean kaoKao = com.aoo.bcg.longcard.kaokao.JintangGameProvider.owns(room);
+        if ((!kaoKao && !isPdkReplayState(state)) || sequence <= 0 || !(rawRound instanceof Number round) || round.intValue() <= 0) return;
         int setId = round.intValue() - 1;
         // Lifecycle save can also follow an already recorded command. Do not
         // overwrite that immutable event or its original time with a later read.
@@ -1103,7 +1111,8 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
         }
         var players = replayParticipants(state.get("players"));
         if (players.isEmpty()) return;
-        persistReplayPerspectives(connection, room, metadata, setId, sequence, "replay.pdk.lifecycle_resp", players, true);
+        persistReplayPerspectives(connection, room, metadata, setId, sequence,
+                kaoKao ? "replay.kaokao.lifecycle_resp" : "replay.pdk.lifecycle_resp", players, true);
         if (Boolean.TRUE.equals(state.get("roundScored"))) upsertReplayManifest(connection, room, setId);
     }
 
@@ -1118,7 +1127,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
         var authority = room.requireAuthoritativeSession();
         for (long playerId : players.values()) {
             Map<String,Object> view = authority.viewFor(playerId);
-            if (!pdk && ChengduMahjongIdentity.find(room.gameId(),view.get("gameCode"),room.playVersion()).isPresent())
+            if (!pdk && MahjongIdentity.find(room.gameId(),view.get("gameCode"),room.playVersion()).isPresent())
                 view = preservePrivateMahjongReplayMelds(view);
             if (pdk) {
                 // Persist only presentation fields which are needed to replay a

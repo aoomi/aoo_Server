@@ -20,11 +20,11 @@ final class PdkPublishedRoomRuleCompatibilityTest {
   @Test
   void historicalFieldAliasesRequireExplicitIdentityMigrationAndReturnCanonicalKeys() {
     assertHistoricalFieldAlias("rule_mn201_0001", "rule_mianning2004_0001", 2004,
-        "mianning2004-v1.0.0", new MianningPdkRegionRules().defaults());
+        "mianning2004-v1.0.0", PdkRegionRules.require(PdkBusinessCodes.MIANNING).defaults());
     assertHistoricalFieldAlias("rule_ay201_0001", "rule_anyue2005_0001", 2005,
-        "anyue2005-v1.0.0", new AnyuePdkRegionRules().defaults());
+        "anyue2005-v1.0.0", PdkRegionRules.require(PdkBusinessCodes.ANYUE).defaults());
     assertHistoricalFieldAlias("rule_pz201_0001", "rule_panzhihua2006_0001", 2006,
-        "panzhihua2006-v1.0.0", new PanzhihuaPdkRegionRules().defaults());
+        "panzhihua2006-v1.0.0", PdkRegionRules.require(PdkBusinessCodes.PANZHIHUA).defaults());
     org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
         () -> PdkPublishedRuleOptions.normalizePublishedRoomFields(
             Map.of("rule_ls201_0001", List.of("option_0001")), 2004, "mianning2004-v1.0.0"));

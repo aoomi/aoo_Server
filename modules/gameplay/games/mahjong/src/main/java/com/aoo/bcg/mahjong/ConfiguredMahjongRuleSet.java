@@ -10,13 +10,9 @@ final class ConfiguredMahjongRuleSet implements MahjongRuleSet<MahjongState> {
     ConfiguredMahjongRuleSet(MahjongRuleConfig configuration){this.configuration=Objects.requireNonNull(configuration);}
     @Override public Set<MahjongOperation> allowedOperations(int seat,MahjongState state){
         if(seat==state.lastDiscardSeat()||state.lastDiscard()<=0||state.winners().contains(seat))return Set.of();
-        List<Integer> hand=state.hands().get(seat);if(hand==null)return Set.of();
-        EnumSet<MahjongOperation> result=EnumSet.noneOf(MahjongOperation.class);
-        int copies=Collections.frequency(hand,state.lastDiscard());
-        if(!isForbidden(seat,state.lastDiscard(),state)){if(copies>=2)result.add(MahjongOperation.PENG);if(copies>=3&&!state.wall().isEmpty())result.add(MahjongOperation.GANG);}
-        if(canWin(seat,hand,state.lastDiscard(),state))result.add(MahjongOperation.HU);
-        if(!result.isEmpty())result.add(MahjongOperation.PASS);
-        return Set.copyOf(result);
+        boolean mayClaim = !isForbidden(seat, state.lastDiscard(), state);
+        return MahjongDiscardResponses.allowed(seat, state, this, false, mayClaim,
+                mayClaim && !state.wall().isEmpty());
     }
     @Override public boolean canWin(int seat,List<Integer> concealed,int tile,MahjongState state){
         if(state.currentSeat()==seat&&state.currentSeatHasDrawn()&&tile<=0)return false;

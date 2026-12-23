@@ -265,7 +265,7 @@ class MahjongOpeningDiceTest {
                 Map.of("array", IntStream.range(0, suits * 9).boxed().toList())));
         return (CatalogMahjongFamilySession) provider.createAuthoritativeSession(new RoomCreationContext(
                 ROOM, 10, RulePayload.copyOf(Map.of("playerNum", seats, "setCount", 8,
-                "chengduReferenceRules", referenceRules)))).orElseThrow();
+                "mahjongReferenceRules", referenceRules)))).orElseThrow();
     }
 
     private static int ready(AuthoritativeGameSession session, int seats) {
@@ -277,7 +277,7 @@ class MahjongOpeningDiceTest {
 
     private static GameCommandRequest request(int sequence, int round, int seat,
                                               String action, Map<String,Object> payload) {
-        return new GameCommandRequest("mahjong.chengdu1001.dispatch", "opening-dice-" + sequence,
+        return new GameCommandRequest("mahjong.mahjong1000.dispatch", "opening-dice-" + sequence,
                 sequence, ROOM, round, PLAY_VERSION, String.valueOf(10 + seat), seat,
                 Map.of("action", action, "payload", payload));
     }

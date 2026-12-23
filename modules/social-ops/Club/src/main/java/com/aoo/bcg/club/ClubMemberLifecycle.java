@@ -16,11 +16,19 @@ final class ClubMemberLifecycle {
     private static final String TRUNCATED_KEY="memberLifecycle.overflowAt";
     enum Kind {
         JOIN_SELF(true), JOIN_INVITED(true), JOIN_ACCEPTED(true), JOIN_APPROVED(true),
-        EXIT_SELF(false), EXIT_APPROVED(false), REMOVED(false);
+        EXIT_SELF(false), EXIT_APPROVED(false), REMOVED(false),
+        ALLIANCE(false), POINT(false), PERMISSION(false), ROOM(false), SHARE(false);
         final boolean join;
         Kind(boolean join){this.join=join;}
     }
-    record Event(Kind kind,long target,long operator,Instant occurredAt){}
+    record Event(Kind kind,long target,long operator,Instant occurredAt,String detail,String id){
+        String category() {
+            return switch(kind) {
+                case POINT,PERMISSION,ROOM,SHARE -> kind.name();
+                default -> "MEMBER";
+            };
+        }
+    }
     record Window(Instant start,Instant end){}
     private ClubMemberLifecycle(){}
 
@@ -29,9 +37,14 @@ final class ClubMemberLifecycle {
         if(before.members().containsKey(target)==after.members().containsKey(target)
                 ||after.members().containsKey(target)!=kind.join) return after;
         if(target<=0||operator<=0||before.id()!=after.id()) throw new IllegalArgumentException("invalid club member change identity");
+        return append(after,List.of(new Event(kind,target,operator,at,"",java.util.UUID.randomUUID().toString())),at);
+    }
+
+    static JdbcClubService.State append(JdbcClubService.State after,List<Event> additions,Instant at) {
+        if (additions.isEmpty()) return after;
         var keepFrom=window(at,3).start();
         var events=new ArrayList<>(events(after).stream().filter(e->!e.occurredAt().isBefore(keepFrom)).toList());
-        events.add(new Event(kind,target,operator,at));
+        events.addAll(additions);
         var settings=new LinkedHashMap<>(after.settings());
         int excess=events.size()-MAX_EVENTS;
         if(excess>0) {
@@ -39,7 +52,7 @@ final class ClubMemberLifecycle {
             events.subList(0,excess).clear();
         } else if(truncation(after).isBefore(keepFrom)) settings.remove(TRUNCATED_KEY);
         settings.put(KEY,events.stream().map(e->Map.of("kind",e.kind().name(),"target",e.target(),
-                "operator",e.operator(),"occurredAt",e.occurredAt().toString())).toList());
+                "operator",e.operator(),"occurredAt",e.occurredAt().toString(),"detail",e.detail(),"id",e.id())).toList());
         return JdbcClubService.copy(after,after.name(),after.status(),after.members(),after.templates(),
                 after.tables(),after.invites(),after.records(),after.ledger(),settings,after.applications(),
                 after.memberExtras(),after.groupings(),after.roomBans(),after.viewedRooms());
@@ -53,7 +66,8 @@ final class ClubMemberLifecycle {
                 long target=Long.parseLong(String.valueOf(row.get("target")));
                 long operator=Long.parseLong(String.valueOf(row.get("operator")));
                 if(target>0&&operator>0) events.add(new Event(Kind.valueOf(String.valueOf(row.get("kind"))),
-                        target,operator,Instant.parse(String.valueOf(row.get("occurredAt")))));
+                        target,operator,Instant.parse(String.valueOf(row.get("occurredAt"))),
+                        java.util.Objects.toString(row.get("detail"),""),java.util.Objects.toString(row.get("id"),"")));
             } catch(IllegalArgumentException|java.time.DateTimeException ignored) { /* Never infer malformed or old events. */ }
         }
         return List.copyOf(events);
@@ -66,8 +80,9 @@ final class ClubMemberLifecycle {
 
     /** Legacy mutation responses may contain a State; never serialize this private log on those routes. */
     static JdbcClubService.State withoutPrivateHistory(JdbcClubService.State state) {
-        if(!state.settings().containsKey(KEY)&&!state.settings().containsKey(TRUNCATED_KEY))return state;
-        var settings=new LinkedHashMap<>(state.settings());settings.remove(KEY);settings.remove(TRUNCATED_KEY);
+
+        var settings=new LinkedHashMap<>(state.settings());
+        if (!settings.keySet().removeIf(key->key.startsWith("memberLifecycle."))) return state;
         return JdbcClubService.copy(state,state.name(),state.status(),state.members(),state.templates(),state.tables(),
                 state.invites(),state.records(),state.ledger(),settings,state.applications(),
                 state.memberExtras(),state.groupings(),state.roomBans(),state.viewedRooms());

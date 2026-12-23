@@ -23,7 +23,7 @@ class MahjongCatalogFamilyRuntimeTest {
                 Map.of("array",java.util.stream.IntStream.range(0,18).boxed().toList())));
         var session=(CatalogMahjongFamilySession)provider.createAuthoritativeSession(new RoomCreationContext(roomId,10,
                 RulePayload.copyOf(Map.of("playerNum",2,"setCount",8,"autoReady",true,
-                        "chengduReferenceRules",references)))).orElseThrow();
+                        "mahjongReferenceRules",references)))).orElseThrow();
 
         session.execute(commandRound(profile,roomId,1,0,0,10,"join",Map.of()));
         session.execute(commandRound(profile,roomId,2,0,1,20,"join",Map.of()));
@@ -139,7 +139,7 @@ class MahjongCatalogFamilyRuntimeTest {
         assertSame(source,room.requireRoomSnapshotMetadataSource());
     }
 
-    @Test void chengdu1001RejectsChiAndStaleGangAtPublicDispatch() {
+    @Test void configuredMahjongRejectsChiAndStaleGangAtPublicDispatch() {
         MahjongRegionRuntimeProfile profile=MahjongRegionRuntimeProfiles.all().stream()
                 .filter(item->item.gameId()==1000).findFirst().orElseThrow();
         CatalogMahjongFamilyProvider provider=(CatalogMahjongFamilyProvider)MahjongCatalogRuntimeRegistry
@@ -180,7 +180,7 @@ class MahjongCatalogFamilyRuntimeTest {
         for(var profile:representative.values()) runNineStages(profile,++roomSeed);
     }
 
-    @Test void chengdu1001MatchSettlementSurvivesRestoreAndExposesBootstrapTriggerFields() {
+    @Test void mahjongMatchSettlementSurvivesRestoreAndExposesBootstrapTriggerFields() {
         MahjongRegionRuntimeProfile profile=MahjongRegionRuntimeProfiles.all().stream()
                 .filter(item->item.gameId()==1000).findFirst().orElseThrow();
         CatalogMahjongFamilyProvider provider=(CatalogMahjongFamilyProvider)MahjongCatalogRuntimeRegistry
@@ -192,8 +192,9 @@ class MahjongCatalogFamilyRuntimeTest {
         assertFalse(state.containsKey("roundScoreDelta"));
         MahjongMatchSettlementState match=new MahjongMatchSettlementState(2);
         match.record(100101,1,"finish-round-1",Map.of(10L,4L,20L,-4L));
-        state.put("chengdu1001MatchSettlement",match.snapshot());
+        state.put("mahjongMatchSettlement",match.snapshot());
         state.put("phase","SETTLED");
+        state.put("roundNo",1); state.put("completedRounds",1);
         Map<String,Object> coreState=new LinkedHashMap<>(map(state.get("mahjongAuthority")));
         coreState.put("roundNo",1);
         state.put("mahjongAuthority",coreState);
@@ -212,7 +213,7 @@ class MahjongCatalogFamilyRuntimeTest {
         assertEquals(Map.of(10L,4L,20L,-4L),settlement.scoreDelta());
     }
 
-    @Test void nonChengdu1001ViewerDoesNotExposeChengdu1001RoundSettlementProjection() {
+    @Test void nonMahjongViewerDoesNotExposeMahjongRoundSettlementProjection() {
         MahjongRegionRuntimeProfile profile=MahjongRegionRuntimeProfiles.all().stream()
                 .filter(item->item.sourceAvailable()&&item.gameId()!=1000).findFirst().orElseThrow();
         CatalogMahjongFamilyProvider provider=(CatalogMahjongFamilyProvider)MahjongCatalogRuntimeRegistry
@@ -228,7 +229,7 @@ class MahjongCatalogFamilyRuntimeTest {
         assertFalse(authority.containsKey("roundScored"));
     }
 
-    @Test void chengdu1001OnlyMigratesUnfinishedSnapshotsWithoutMatchState() {
+    @Test void configuredMahjongOnlyMigratesUnfinishedSnapshotsWithoutMatchState() {
         MahjongRegionRuntimeProfile profile=MahjongRegionRuntimeProfiles.all().stream()
                 .filter(item->item.gameId()==1000).findFirst().orElseThrow();
         CatalogMahjongFamilyProvider provider=(CatalogMahjongFamilyProvider)MahjongCatalogRuntimeRegistry
@@ -236,7 +237,7 @@ class MahjongCatalogFamilyRuntimeTest {
         GameRoomHandle room=provider.roomFactory().create(new RoomCreationContext(100102,10,
                 RulePayload.copyOf(Map.of("playerNum",2,"setCount",2))));
         Map<String,Object> legacy=new LinkedHashMap<>(room.requireAuthoritativeSession().authoritativeState());
-        legacy.remove("chengdu1001MatchSettlement");
+        legacy.remove("mahjongMatchSettlement");
         assertEquals(0,provider.restoreAuthoritativeSession(legacy).orElseThrow().authoritativeState().get("roundNo"));
         Map<String,Object> finishedLegacy=new LinkedHashMap<>(legacy);
         Map<String,Object> authority=new LinkedHashMap<>(map(legacy.get("mahjongAuthority")));
@@ -246,7 +247,7 @@ class MahjongCatalogFamilyRuntimeTest {
                 ()->provider.restoreAuthoritativeSession(finishedLegacy).orElseThrow());
     }
 
-    @Test void chengdu1001ContinueIsIdempotentRestorableAndStartsNextRoundOnlyAfterAllPlayers() throws Exception {
+    @Test void configuredMahjongContinueIsIdempotentRestorableAndStartsNextRoundOnlyAfterAllPlayers() throws Exception {
         MahjongRegionRuntimeProfile profile=MahjongRegionRuntimeProfiles.all().stream().filter(item->item.gameId()==1000).findFirst().orElseThrow();
         CatalogMahjongFamilyProvider provider=(CatalogMahjongFamilyProvider)MahjongCatalogRuntimeRegistry.providerFor(descriptor(profile)).orElseThrow();
         long roomId=100103;
@@ -260,8 +261,14 @@ class MahjongCatalogFamilyRuntimeTest {
         Map<String,Object> settled=finishedState(room.requireAuthoritativeSession().authoritativeState());
         MahjongMatchSettlementState match=new MahjongMatchSettlementState(2);
         match.record(roomId,1,"settled-1",Map.of(10L,4L,20L,-4L));
-        settled.put("chengdu1001MatchSettlement",match.snapshot());
+        settled.put("mahjongMatchSettlement",match.snapshot());
         settled.put("phase","SETTLED");
+        settled.put("roundNo",1); settled.put("completedRounds",1);
+        var badPhase=new LinkedHashMap<>(settled);
+        badPhase.put("phase","PLAYING");
+        assertThrows(IllegalArgumentException.class,()->provider.restoreAuthoritativeSession(badPhase));
+        badPhase.remove("phase");
+        assertEquals("SETTLED",provider.restoreAuthoritativeSession(badPhase).orElseThrow().authoritativeState().get("phase"));
         AuthoritativeGameSession session=provider.restoreAuthoritativeSession(settled).orElseThrow();
 
         session.execute(command(profile,roomId,4,0,10,"continue",Map.of()));
@@ -277,9 +284,9 @@ class MahjongCatalogFamilyRuntimeTest {
         assertEquals(List.of(0),restored.viewFor(10).get("continueSeats"));
         assertThrows(IllegalArgumentException.class,()->restored.execute(command(profile,roomId,4,1,20,"continue",Map.of())));
         assertThrows(IllegalArgumentException.class,()->restored.execute(command(profile,roomId,4,0,20,"continue",Map.of())));
-        assertThrows(IllegalArgumentException.class,()->restored.execute(new GameCommandRequest("mahjong."+profile.code()+".dispatch","chengdu10014",4,roomId,2,descriptor(profile).version(),"10",0,Map.of("action","continue","payload",Map.of()))));
-        assertThrows(IllegalArgumentException.class,()->restored.execute(new GameCommandRequest("mahjong."+profile.code()+".dispatch","chengdu10014",4,roomId+1,1,descriptor(profile).version(),"10",0,Map.of("action","continue","payload",Map.of()))));
-        assertThrows(IllegalArgumentException.class,()->restored.execute(new GameCommandRequest("mahjong."+profile.code()+".dispatch","chengdu10014",4,roomId,1,"wrong-version","10",0,Map.of("action","continue","payload",Map.of()))));
+        assertThrows(IllegalArgumentException.class,()->restored.execute(new GameCommandRequest("mahjong."+profile.code()+".dispatch",profile.code()+4,4,roomId,2,descriptor(profile).version(),"10",0,Map.of("action","continue","payload",Map.of()))));
+        assertThrows(IllegalArgumentException.class,()->restored.execute(new GameCommandRequest("mahjong."+profile.code()+".dispatch",profile.code()+4,4,roomId+1,1,descriptor(profile).version(),"10",0,Map.of("action","continue","payload",Map.of()))));
+        assertThrows(IllegalArgumentException.class,()->restored.execute(new GameCommandRequest("mahjong."+profile.code()+".dispatch",profile.code()+4,4,roomId,1,"wrong-version","10",0,Map.of("action","continue","payload",Map.of()))));
         assertThrows(SecurityException.class,()->restored.execute(command(profile,roomId,40,0,99,"continue",Map.of())));
 
         restored.execute(command(profile,roomId,5,1,20,"continue",Map.of()));
@@ -292,15 +299,22 @@ class MahjongCatalogFamilyRuntimeTest {
         assertEquals(1,restored.viewFor(10).get("completedRounds"));
         assertEquals(2,map(authority.get("mahjongAuthority")).get("roundNo"));
         assertFalse(((MahjongState)map(authority.get("mahjongAuthority")).get("state")).finished());
+        var lost=new LinkedHashMap<>(restored.authoritativeState());
+        lost.remove("mahjongMatchSettlement");
+        assertThrows(IllegalArgumentException.class,()->provider.restoreAuthoritativeSession(lost));
+        lost.put("mahjongMatchSettlement",new MahjongMatchSettlementState(((Number)lost.get("totalRounds")).intValue()).snapshot());
+        assertThrows(IllegalArgumentException.class,()->provider.restoreAuthoritativeSession(lost));
+        assertTrue(provider.restoreAuthoritativeSession(restored.authoritativeState()).isPresent());
         long afterStart=restored.stateVersion();
         restored.execute(command(profile,roomId,5,1,20,"continue",Map.of()));
         assertEquals(afterStart,restored.stateVersion());
 
         Map<String,Object> roundTwoSettled=finishedState(restored.authoritativeState());
-        MahjongMatchSettlementState twoRounds=MahjongMatchSettlementState.restore(roundTwoSettled.get("chengdu1001MatchSettlement"));
+        MahjongMatchSettlementState twoRounds=MahjongMatchSettlementState.restore(roundTwoSettled.get("mahjongMatchSettlement"));
         twoRounds.record(roomId,2,"settled-2",Map.of(10L,-2L,20L,2L));
-        roundTwoSettled.put("chengdu1001MatchSettlement",twoRounds.snapshot());
+        roundTwoSettled.put("mahjongMatchSettlement",twoRounds.snapshot());
         roundTwoSettled.put("phase","SETTLED");
+        roundTwoSettled.put("roundNo",2); roundTwoSettled.put("completedRounds",2);
         AuthoritativeGameSession objectRestored=provider.restoreAuthoritativeSession(roundTwoSettled).orElseThrow();
         assertEquals(2,objectRestored.viewFor(10).get("roundNo"));
         assertEquals(true,objectRestored.viewFor(10).get("roundScored"));
@@ -316,7 +330,7 @@ class MahjongCatalogFamilyRuntimeTest {
         assertEquals(objectRestored.viewFor(20),jsonRestored.viewFor(20));
     }
 
-    @Test void chengdu1001V2CatalogCommandsAuthoritativelySettleTwoConsecutiveRounds() throws Exception {
+    @Test void configuredMahjongV2CatalogCommandsAuthoritativelySettleTwoConsecutiveRounds() throws Exception {
         MahjongRegionRuntimeProfile profile=MahjongRegionRuntimeProfiles.all().stream().filter(item->item.gameId()==1000).findFirst().orElseThrow();
         CatalogMahjongFamilyProvider provider=(CatalogMahjongFamilyProvider)MahjongCatalogRuntimeRegistry.providerFor(descriptor(profile)).orElseThrow();
         long roomId=100106;
@@ -359,17 +373,21 @@ class MahjongCatalogFamilyRuntimeTest {
         assertEquals(finalView,restored.viewFor(10));
     }
 
-    @Test void chengdu1001ContinueRejectsFinishedMatchAndOtherMahjongProfilesStayIsolated() {
-        MahjongRegionRuntimeProfile chengdu1001=MahjongRegionRuntimeProfiles.all().stream().filter(item->item.gameId()==1000).findFirst().orElseThrow();
-        CatalogMahjongFamilyProvider provider=(CatalogMahjongFamilyProvider)MahjongCatalogRuntimeRegistry.providerFor(descriptor(chengdu1001)).orElseThrow();
+    @Test void configuredMahjongContinueRejectsFinishedMatchAndOtherMahjongProfilesStayIsolated() {
+        MahjongRegionRuntimeProfile configuredMahjong=MahjongRegionRuntimeProfiles.all().stream().filter(item->item.gameId()==1000).findFirst().orElseThrow();
+        CatalogMahjongFamilyProvider provider=(CatalogMahjongFamilyProvider)MahjongCatalogRuntimeRegistry.providerFor(descriptor(configuredMahjong)).orElseThrow();
         GameRoomHandle room=provider.roomFactory().create(new RoomCreationContext(100104,10,RulePayload.copyOf(Map.of("playerNum",2,"setCount",1))));
         Map<String,Object> settled=new LinkedHashMap<>(room.requireAuthoritativeSession().authoritativeState());
         MahjongMatchSettlementState finished=new MahjongMatchSettlementState(1);
         finished.record(100104,1,"settled-final",Map.of(10L,1L,20L,-1L));
-        settled.put("chengdu1001MatchSettlement",finished.snapshot());
+        settled.put("mahjongMatchSettlement",finished.snapshot());
+        var authority=new LinkedHashMap<>(map(settled.get("mahjongAuthority")));
+        authority.put("roundNo",1);
+        settled.put("mahjongAuthority",authority);
         settled.put("phase","SETTLED");
+        settled.put("roundNo",1); settled.put("completedRounds",1);
         AuthoritativeGameSession restored=provider.restoreAuthoritativeSession(settled).orElseThrow();
-        assertThrows(IllegalStateException.class,()->restored.execute(command(chengdu1001,100104,1,0,10,"continue",Map.of())));
+        assertThrows(IllegalStateException.class,()->restored.execute(command(configuredMahjong,100104,1,0,10,"continue",Map.of())));
 
         MahjongRegionRuntimeProfile other=MahjongRegionRuntimeProfiles.all().stream().filter(item->item.sourceAvailable()&&item.gameId()!=1000).findFirst().orElseThrow();
         CatalogMahjongFamilyProvider otherProvider=(CatalogMahjongFamilyProvider)MahjongCatalogRuntimeRegistry.providerFor(descriptor(other)).orElseThrow();
@@ -421,8 +439,8 @@ class MahjongCatalogFamilyRuntimeTest {
     }
 
     private static Map<String,Object>finishedState(Map<String,Object>state){Map<String,Object>out=new LinkedHashMap<>(state),authority=new LinkedHashMap<>(map(state.get("mahjongAuthority")));MahjongState item=(MahjongState)authority.get("state");Map<String,Object>s=new LinkedHashMap<>();s.put("wall",item.wall());s.put("hands",item.hands());s.put("currentSeat",item.currentSeat());s.put("currentSeatHasDrawn",item.currentSeatHasDrawn());s.put("lastDiscard",item.lastDiscard());s.put("lastDiscardSeat",item.lastDiscardSeat());s.put("window",Map.of("candidates",Map.of()));s.put("finished",true);s.put("winnerSeat",0);authority.put("state",s);out.put("mahjongAuthority",authority);return out;}
-    private static GameCommandRequest command(MahjongRegionRuntimeProfile p,long room,long seq,int seat,long user,String action,Map<String,Object>payload){return new GameCommandRequest(p.gameId()==1000?ChengduMahjongIdentity.DISPATCH:"mahjong."+p.code()+".dispatch",p.code()+seq,seq,room,1,descriptor(p).version(),String.valueOf(user),seat,Map.of("action",action,"payload",payload));}
-    private static GameCommandRequest commandRound(MahjongRegionRuntimeProfile p,long room,long seq,int round,int seat,long user,String action,Map<String,Object>payload){return new GameCommandRequest(p.gameId()==1000?ChengduMahjongIdentity.DISPATCH:"mahjong."+p.code()+".dispatch",p.code()+seq,seq,room,round,descriptor(p).version(),String.valueOf(user),seat,Map.of("action",action,"payload",payload));}
+    private static GameCommandRequest command(MahjongRegionRuntimeProfile p,long room,long seq,int seat,long user,String action,Map<String,Object>payload){return new GameCommandRequest(p.gameId()==1000?MahjongIdentity.DISPATCH:"mahjong."+p.code()+".dispatch",p.code()+seq,seq,room,1,descriptor(p).version(),String.valueOf(user),seat,Map.of("action",action,"payload",payload));}
+    private static GameCommandRequest commandRound(MahjongRegionRuntimeProfile p,long room,long seq,int round,int seat,long user,String action,Map<String,Object>payload){return new GameCommandRequest(p.gameId()==1000?MahjongIdentity.DISPATCH:"mahjong."+p.code()+".dispatch",p.code()+seq,seq,room,round,descriptor(p).version(),String.valueOf(user),seat,Map.of("action",action,"payload",payload));}
     private static GameDescriptor descriptor(MahjongRegionRuntimeProfile p){if(p.gameId()==1000)return new GameDescriptor(1000,p.code(),p.code(),GameCategory.MAHJONG,p.family(),RegionScope.CITY,"SC","CD","mahjong1000-v1.0.0");String[]region=p.region().split("/",2);RegionScope scope=region[0].equals("NATIONAL")?RegionScope.NATIONAL:region[0].equals("CITY")?RegionScope.CITY:RegionScope.PROVINCE;String province=scope==RegionScope.NATIONAL?"":region.length>1?region[1]:"";return new GameDescriptor(p.gameId(),p.code(),p.code(),GameCategory.MAHJONG,p.family().replace(':','-'),scope,province,"","1.0.0");}
     private static Map<String,Object>map(Object value){Map<String,Object>out=new LinkedHashMap<>();((Map<?,?>)value).forEach((k,v)->out.put(String.valueOf(k),v));return out;}
 }

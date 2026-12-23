@@ -13,7 +13,8 @@ final class PdkCommonArchitectureTest {
             "PokerAuthoritativeSession.java", "PaoDeKuaiConfig.java", "PaoDeKuaiFamily.java",
             "PaoDeKuaiRuleSet.java", "PdkCardPatternPolicy.java",
             "PdkScoringPolicy.java", "PdkSettlementContext.java", "PdkVariantPolicy.java",
-            "PdkRuleProfiles.java", "PdkPublishedRuleOptions.java");
+            "PdkRuleProfiles.java", "PdkPublishedRuleOptions.java",
+            "PdkHostedDecision.java", "PdkRegionRules.java");
 
     @Test void commonFoundationContainsNoRegionalIdentityOrGameIdSwitch() throws Exception {
         Path root = Path.of("src/main/java/com/aoo/bcg/poker");

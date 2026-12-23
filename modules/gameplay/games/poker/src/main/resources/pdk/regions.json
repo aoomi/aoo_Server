@@ -1,0 +1,2523 @@
+[
+  {
+    "allowed": {},
+    "defaultCardsPerPlayer": 16,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 3,
+    "defaults": {},
+    "gameCode": "chengdu2001",
+    "providerKey": "native-pdk",
+    "variant": "XML"
+  },
+  {
+    "allowed": {
+      "bombScore": [
+        5,
+        10,
+        20,
+        30
+      ],
+      "firstPlayRule": [
+        "winner_first",
+        "spade_three_first"
+      ],
+      "playRule": [
+        "four_threes_direct_win",
+        "four_with_two",
+        "remove_three_four",
+        "require_spade_three",
+        "three_no_attachment",
+        "triple_ace_bomb"
+      ],
+      "roomRestriction": [
+        "chat_muted",
+        "distance_warning",
+        "gps_limit",
+        "interaction_forbidden",
+        "ip_limit",
+        "timeout_auto_play"
+      ],
+      "roundCount": [
+        8,
+        12,
+        16
+      ]
+    },
+    "defaultCardsPerPlayer": 16,
+    "defaultDeckMode": "CUT_40",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": 5,
+      "firstPlayRule": "winner_first",
+      "operationTime": 10,
+      "playRule": [
+        "four_with_two",
+        "remove_three_four",
+        "three_no_attachment",
+        "triple_ace_bomb"
+      ],
+      "roomRestriction": [],
+      "roundCount": 8
+    },
+    "gameCode": "neijiang2002",
+    "policy": {
+      "cutSelection": "remove_three_four",
+      "everyRoundFirst": "spade_three_first",
+      "maxPlayers": 3,
+      "timeoutKey": "operationTime"
+    },
+    "providerKey": "native-pdk-neijiang2002",
+    "variant": "OPTIONS"
+  },
+  {
+    "allowed": {},
+    "defaultCardsPerPlayer": 16,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 3,
+    "defaults": {},
+    "gameCode": "liangshan2003",
+    "providerKey": "native-pdk-liangshan2003",
+    "variant": "XML"
+  },
+  {
+    "allowed": {},
+    "defaultCardsPerPlayer": 13,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {},
+    "gameCode": "mianning2004",
+    "policy": {
+      "bombCaps": {
+        "1": 1,
+        "2": 2,
+        "3": 3,
+        "no_multiplier": 0,
+        "unlimited_multiplier": 30
+      },
+      "fixed": {
+        "competeDealerEnabled": true,
+        "operationTimeoutSeconds": 0
+      },
+      "maxPlayers": 3,
+      "presentationKey": "rule_mianning2004_0001",
+      "threshold": 3
+    },
+    "providerKey": "native-pdk-mianning2004",
+    "variant": "OPTIONS"
+  },
+  {
+    "allowed": {},
+    "defaultCardsPerPlayer": 16,
+    "defaultDeckMode": "CUT_40",
+    "defaultPlayers": 2,
+    "defaults": {},
+    "gameCode": "anyue2005",
+    "policy": {
+      "bombPoints": 5,
+      "choices": [
+        [
+          "three_no_attachment",
+          "tripleWithoutAttachmentTiming",
+          "ANYTIME",
+          "FINAL_ONLY"
+        ],
+        [
+          "plane_no_attachment",
+          "airplaneWithoutAttachmentTiming",
+          "ANYTIME",
+          "FINAL_ONLY"
+        ],
+        [
+          "four_with_two",
+          "fourAttachmentMode",
+          "SINGLES",
+          "DISABLED"
+        ],
+        [
+          "triple_ace_bomb",
+          "specialTripleBombRanks",
+          [
+            14
+          ],
+          []
+        ]
+      ],
+      "direct": [
+        [
+          "four_threes_direct_win",
+          [
+            105,
+            205,
+            305,
+            405
+          ]
+        ],
+        [
+          "triple_ace_plus_two_direct_win",
+          [
+            114,
+            214,
+            314,
+            115
+          ]
+        ]
+      ],
+      "firstCard": 105,
+      "maxPlayers": 3,
+      "presentationKey": "rule_anyue2005_0001",
+      "threshold": 3,
+      "timeout": 10
+    },
+    "providerKey": "native-pdk-anyue2005",
+    "variant": "OPTIONS"
+  },
+  {
+    "allowed": {},
+    "defaultCardsPerPlayer": 10,
+    "defaultDeckMode": "PZ_5_TO_ACE",
+    "defaultPlayers": 2,
+    "defaults": {},
+    "gameCode": "panzhihua2006",
+    "policy": {
+      "bombPoints": 10,
+      "choices": [
+        [
+          "triple_five_to_ace_bomb",
+          "specialTripleBombRanks",
+          [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          []
+        ]
+      ],
+      "firstCard": 105,
+      "maxPlayers": 4,
+      "patternUnit": 5,
+      "patterns": [
+        "all_singles",
+        "all_pairs",
+        "all_black",
+        "all_red",
+        "all_big",
+        "all_small"
+      ],
+      "presentationKey": "rule_panzhihua2006_0001",
+      "threshold": 3
+    },
+    "providerKey": "native-pdk-panzhihua2006",
+    "variant": "OPTIONS"
+  },
+  {
+    "allowed": {
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        180,
+        300
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "every_round_spade_three_first",
+        "first_round_spade_three_first",
+        "not_required_four_with_three"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "same_ip_blocked",
+        "same_location_blocked"
+      ],
+      "roundCount": [
+        16,
+        4,
+        8
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_spade_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roundCount": 4
+    },
+    "gameCode": "wannian2007",
+    "providerKey": "native-pdk-wannian2007",
+    "variant": "A1_MINIMAL"
+  },
+  {
+    "allowed": {
+      "bombScore": [
+        "double",
+        10
+      ],
+      "bombSettlementMode": [
+        "count_any_bomb",
+        "max_bomb_per_round",
+        "max_bomb_to_owner",
+        0
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "fourWithMode": [
+        "four_with_one",
+        "four_with_three",
+        "four_with_two"
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "anti_cheat",
+        "bomb_splittable",
+        "every_round_spade_three_first",
+        "first_play_spade_three_optional",
+        "first_round_spade_three_first",
+        "heart_ten_bonus",
+        "last_card_scoring",
+        "manual_pass",
+        "manual_ready",
+        "may_pass",
+        "no_bomb",
+        "show_hand",
+        "triple_ace_bomb",
+        "triple_ace_max_bomb"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "dissolve_after_two_rounds_trustee",
+        "dissolve_on_round_trustee",
+        "switch_player_count"
+      ],
+      "roundCount": [
+        12,
+        16,
+        8
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": "double",
+      "bombSettlementMode": "max_bomb_to_owner",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "fourWithMode": [
+        "four_with_one"
+      ],
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_spade_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "leping2008",
+    "providerKey": "native-pdk-leping2008",
+    "variant": "A2_WITH_FOUR"
+  },
+  {
+    "allowed": {
+      "bombScore": [
+        "double",
+        10
+      ],
+      "bombSettlementMode": [
+        "count_any_bomb",
+        "max_bomb_per_round",
+        "max_bomb_to_owner",
+        0
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playMode": [
+        "big_run",
+        "small_run"
+      ],
+      "playRule": [
+        "anti_cheat",
+        "bomb_splittable",
+        "every_round_heart_three_first",
+        "every_round_spade_three_first",
+        "first_play_heart_three_optional",
+        "first_play_spade_three_optional",
+        "first_round_heart_three_first",
+        "first_round_spade_three_first",
+        "heart_ten_bonus",
+        "last_card_scoring",
+        "manual_pass",
+        "manual_ready",
+        "may_pass",
+        "no_bomb",
+        "show_hand",
+        "triple_ace_bomb",
+        "triple_ace_max_bomb"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "dissolve_after_two_rounds_trustee",
+        "dissolve_on_round_trustee",
+        "switch_player_count"
+      ],
+      "roundCount": [
+        10,
+        20,
+        30
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": "double",
+      "bombSettlementMode": "max_bomb_to_owner",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_spade_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 10
+    },
+    "gameCode": "bozhou2009",
+    "providerKey": "native-pdk-bozhou2009",
+    "variant": "A3_WITHOUT_FOUR"
+  },
+  {
+    "allowed": {
+      "bombScore": [
+        "double",
+        10
+      ],
+      "bombSettlementMode": [
+        "count_any_bomb",
+        "max_bomb_per_round",
+        "max_bomb_to_owner",
+        0
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "anti_cheat",
+        "bomb_splittable",
+        "every_round_spade_three_first",
+        "first_play_spade_three_optional",
+        "first_round_spade_three_first",
+        "heart_ten_bonus",
+        "last_card_scoring",
+        "manual_pass",
+        "manual_ready",
+        "may_pass",
+        "no_bomb",
+        "show_hand",
+        "triple_ace_bomb",
+        "triple_ace_max_bomb"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "dissolve_after_two_rounds_trustee",
+        "dissolve_on_round_trustee",
+        "switch_player_count"
+      ],
+      "roundCount": [
+        12,
+        6,
+        9
+      ],
+      "trusteePenalty": [
+        0,
+        10,
+        20,
+        5,
+        50
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": "double",
+      "bombSettlementMode": "max_bomb_to_owner",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_spade_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 6
+    },
+    "gameCode": "yugan2010",
+    "providerKey": "native-pdk-yugan2010",
+    "variant": "A3_WITHOUT_FOUR"
+  },
+  {
+    "allowed": {
+      "bombScore": [
+        "double",
+        10
+      ],
+      "bombSettlementMode": [
+        "count_any_bomb",
+        "max_bomb_per_round",
+        "max_bomb_to_owner",
+        0
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "fourWithMode": [
+        "four_with_one",
+        "four_with_three",
+        "four_with_two"
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "anti_cheat",
+        "bomb_splittable",
+        "every_round_spade_three_first",
+        "first_play_spade_three_optional",
+        "first_round_spade_three_first",
+        "heart_ten_bonus",
+        "last_card_scoring",
+        "manual_pass",
+        "manual_ready",
+        "match_score_floor_zero",
+        "may_pass",
+        "no_bomb",
+        "show_hand",
+        "triple_ace_bomb",
+        "triple_ace_max_bomb",
+        "win_current_score_only"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "dissolve_after_two_rounds_trustee",
+        "dissolve_on_round_trustee",
+        "switch_player_count"
+      ],
+      "roundCount": [
+        10,
+        16,
+        8
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": "double",
+      "bombSettlementMode": "max_bomb_to_owner",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "fourWithMode": [
+        "four_with_one"
+      ],
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_spade_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "jian2011",
+    "providerKey": "native-pdk-jian2011",
+    "variant": "A2_WITH_FOUR"
+  },
+  {
+    "allowed": {
+      "bombScore": [
+        "double",
+        10
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "firstPlayRule": [
+        "every_round_heart_three_first",
+        "first_round_heart_three_first"
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "bomb_splittable",
+        "last_card_scoring",
+        "manual_pass",
+        "show_hand"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "dissolve_after_two_rounds_trustee",
+        "dissolve_on_round_trustee",
+        "switch_player_count"
+      ],
+      "roundCount": [
+        10,
+        16,
+        8
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": "double",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "firstPlayRule": "first_round_heart_three_first",
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "show_hand"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "gushi2012",
+    "providerKey": "native-pdk-gushi2012",
+    "variant": "A4_WITHOUT_BOMB_SETTLEMENT"
+  },
+  {
+    "allowed": {
+      "bombScore": [
+        "double",
+        10
+      ],
+      "bombSettlementMode": [
+        "count_any_bomb",
+        "max_bomb_per_round",
+        "max_bomb_to_owner",
+        0
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "piaoMode": [
+        "no_piao",
+        "piao_custom",
+        1,
+        2
+      ],
+      "piaoRounds": [
+        "every_round",
+        "first_round_only"
+      ],
+      "playRule": [
+        "anti_cheat",
+        "bomb_splittable",
+        "every_round_spade_three_first",
+        "first_play_spade_three_optional",
+        "first_round_spade_three_first",
+        "heart_ten_bonus",
+        "last_card_scoring",
+        "manual_pass",
+        "manual_ready",
+        "may_pass",
+        "no_bomb",
+        "show_hand",
+        "triple_ace_bomb",
+        "triple_ace_max_bomb"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "dissolve_after_two_rounds_trustee",
+        "dissolve_on_round_trustee",
+        "switch_player_count"
+      ],
+      "roundCount": [
+        10,
+        16,
+        8
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": "double",
+      "bombSettlementMode": "max_bomb_to_owner",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_spade_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "xiaogan2013",
+    "providerKey": "native-pdk-xiaogan2013",
+    "variant": "A3_WITHOUT_FOUR"
+  },
+  {
+    "allowed": {
+      "bombScore": [
+        "double",
+        10
+      ],
+      "bombSettlementMode": [
+        "count_any_bomb",
+        "max_bomb_per_round",
+        "max_bomb_to_owner",
+        0
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "fourWithMode": [
+        "four_with_one",
+        "four_with_three",
+        "four_with_two"
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "anti_cheat",
+        "bomb_splittable",
+        "every_round_spade_three_first",
+        "first_play_spade_three_optional",
+        "first_round_spade_three_first",
+        "heart_ten_bonus",
+        "last_card_scoring",
+        "manual_pass",
+        "manual_ready",
+        "match_score_floor_zero",
+        "may_pass",
+        "no_bomb",
+        "show_hand",
+        "triple_ace_bomb",
+        "triple_ace_max_bomb",
+        "win_current_score_only"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "dissolve_after_two_rounds_trustee",
+        "dissolve_on_round_trustee",
+        "switch_player_count"
+      ],
+      "roundCount": [
+        10,
+        16,
+        8
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": "double",
+      "bombSettlementMode": "max_bomb_to_owner",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "fourWithMode": [
+        "four_with_one"
+      ],
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_spade_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "ningdu2014",
+    "providerKey": "native-pdk-ningdu2014",
+    "variant": "A2_WITH_FOUR"
+  },
+  {
+    "allowed": {
+      "bigRoundScoring": [
+        "double_below_ten",
+        "floor_ten",
+        "normal"
+      ],
+      "bombScore": [
+        "double",
+        10
+      ],
+      "bombSettlementMode": [
+        "count_any_bomb",
+        "max_bomb_per_round",
+        "max_bomb_to_owner",
+        0
+      ],
+      "cutCardScore": [
+        "no_cut",
+        0.1,
+        0.2,
+        0.5,
+        0.8,
+        1.0
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "anti_cheat",
+        "bomb_splittable",
+        "every_round_spade_three_first",
+        "first_play_spade_three_optional",
+        "first_round_spade_three_first",
+        "heart_ten_bonus",
+        "last_card_scoring",
+        "manual_pass",
+        "manual_ready",
+        "match_score_floor_zero",
+        "may_pass",
+        "no_bomb",
+        "random_first_play",
+        "show_hand",
+        "triple_ace_bomb",
+        "triple_ace_max_bomb",
+        "win_carried_only"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "auto_ready",
+        "dissolve_after_three_rounds_trustee",
+        "dissolve_limit_3",
+        "dissolve_limit_5",
+        "dissolve_on_round_trustee",
+        "switch_player_count"
+      ],
+      "roundCount": [
+        10,
+        16,
+        8
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": "double",
+      "bombSettlementMode": "max_bomb_to_owner",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_spade_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "huaihua2015",
+    "providerKey": "native-pdk-huaihua2015",
+    "variant": "A3_WITHOUT_FOUR"
+  },
+  {
+    "allowed": {
+      "bombScore": [
+        "double",
+        10
+      ],
+      "bombSettlementMode": [
+        "count_any_bomb",
+        "max_bomb_per_round",
+        "max_bomb_to_owner",
+        0
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "fourWithMode": [
+        "four_with_one",
+        "four_with_three",
+        "four_with_two"
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "anti_cheat",
+        "anti_spring",
+        "bomb_splittable",
+        "every_round_heart_three_first",
+        "every_round_spade_three_first",
+        "first_play_heart_three_optional",
+        "first_play_spade_three_optional",
+        "first_round_heart_three_first",
+        "first_round_spade_three_first",
+        "heart_ten_bonus",
+        "last_card_scoring",
+        "manual_pass",
+        "manual_ready",
+        "may_pass",
+        "no_bomb",
+        "show_hand",
+        "spring",
+        "triple_ace_bomb",
+        "triple_ace_max_bomb"
+      ],
+      "playerCount": [
+        2,
+        3,
+        4
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "dissolve_after_two_rounds_trustee",
+        "dissolve_on_round_trustee",
+        "switch_player_count"
+      ],
+      "roundCount": [
+        10,
+        16,
+        8
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": "double",
+      "bombSettlementMode": "max_bomb_to_owner",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "fourWithMode": [
+        "four_with_one"
+      ],
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_spade_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "xinxian2016",
+    "providerKey": "native-pdk-xinxian2016",
+    "variant": "A2_WITH_FOUR"
+  },
+  {
+    "allowed": {
+      "bombSettlementMode": [
+        "count_any_bomb",
+        "winner_only",
+        0
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "auto_ready",
+        "bomb_splittable",
+        "every_round_spade_three_first",
+        "first_play_spade_three_optional",
+        "first_round_spade_three_first",
+        "heart_ten_bonus",
+        "manual_pass",
+        "not_required",
+        "show_hand",
+        "triple_ace_max_bomb"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": [
+        12,
+        16,
+        8
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombSettlementMode": "count_any_bomb",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_spade_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "jingdezhen2017",
+    "providerKey": "native-pdk-jingdezhen2017",
+    "variant": "A5_WITHOUT_BOMB_SCORE"
+  },
+  {
+    "allowed": {
+      "bombScore": [
+        "double",
+        10
+      ],
+      "bombSettlementMode": [
+        "count_any_bomb",
+        "max_bomb_per_round",
+        "max_bomb_to_owner",
+        0
+      ],
+      "capMode": [
+        "cap_100",
+        "cap_20",
+        "cap_200",
+        "cap_60",
+        "no_cap"
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "fourWithMode": [
+        "four_with_one",
+        "four_with_three",
+        "four_with_two"
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "anti_cheat",
+        "bomb_splittable",
+        "every_round_spade_three_first",
+        "first_play_spade_three_optional",
+        "first_round_spade_three_first",
+        "heart_ten_bonus",
+        "last_card_scoring",
+        "manual_pass",
+        "manual_ready",
+        "may_pass",
+        "no_bomb",
+        "show_hand",
+        "triple_ace_bomb",
+        "triple_ace_max_bomb"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": [
+        10,
+        16,
+        8
+      ],
+      "threeWithMode": [
+        "triple_with_one",
+        "triple_with_pair",
+        "triple_with_two"
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": "double",
+      "bombSettlementMode": "max_bomb_to_owner",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "fourWithMode": [
+        "four_with_one"
+      ],
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_spade_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "jiangsu2018",
+    "providerKey": "native-pdk-jiangsu2018",
+    "variant": "A6_SPECIAL_STRUCTURE"
+  },
+  {
+    "allowed": {
+      "aceThreeBombMode": [
+        "ace_three_max_bomb",
+        "ace_three_min_bomb",
+        "ace_three_not_bomb"
+      ],
+      "bombScore": [
+        "double",
+        10
+      ],
+      "bombSettlementMode": [
+        "count_any_bomb",
+        "max_bomb_per_round",
+        "max_bomb_to_owner",
+        0
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "firstPlayMode": [
+        "every_round_heart_three_optional",
+        "every_round_heart_three_required",
+        "first_round_heart_three_optional",
+        "first_round_heart_three_required"
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "allow_four_with_one",
+        "allow_four_with_three",
+        "allow_four_with_two",
+        "allow_triple_with_one",
+        "allow_triple_with_pair",
+        "allow_triple_with_two",
+        "anti_cheat",
+        "auto_pass",
+        "auto_ready",
+        "bomb_splittable",
+        "every_round_spade_three_first",
+        "first_play_spade_three_optional",
+        "first_round_spade_three_first",
+        "heart_ten_bonus",
+        "last_card_scoring",
+        "manual_pass",
+        "manual_ready",
+        "may_pass",
+        "must_beat_on_run",
+        "must_beat_with_big",
+        "no_bomb",
+        "show_hand",
+        "triple_ace_bomb",
+        "triple_ace_max_bomb"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "dissolve_after_two_rounds_trustee",
+        "dissolve_on_round_trustee",
+        "switch_player_count"
+      ],
+      "roundCount": [
+        10,
+        16,
+        8
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": "double",
+      "bombSettlementMode": "count_any_bomb",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_spade_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "henan2019",
+    "providerKey": "native-pdk-henan2019",
+    "variant": "A3_WITHOUT_FOUR"
+  },
+  {
+    "allowed": {
+      "bombScore": [
+        10,
+        5
+      ],
+      "bombSettlementMode": [
+        "max_bomb_per_round",
+        0
+      ],
+      "dealCardCount": [
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        15,
+        180,
+        30,
+        300,
+        60,
+        600
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "anti_cheat",
+        "bomb_splittable",
+        "bomb_with_one",
+        "every_round_heart_three_first",
+        "every_round_spade_three_first",
+        "first_play_spade_three_optional",
+        "first_round_spade_three_first",
+        "heart_ten_bonus",
+        "last_card_scoring",
+        "loser_first",
+        "manual_pass",
+        "manual_ready",
+        "match_score_floor_zero",
+        "may_pass",
+        "no_bomb",
+        "show_hand",
+        "small_gate",
+        "triple_ace_bomb",
+        "triple_ace_max_bomb",
+        "win_current_score_only",
+        "winner_first"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "reportScoreMode": [
+        "no_score",
+        "score_reported"
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "dissolve_after_two_rounds_trustee",
+        "dissolve_on_round_trustee",
+        "switch_player_count"
+      ],
+      "roomTimeLimitMinutes": [
+        -1,
+        10,
+        12,
+        15,
+        20,
+        8
+      ],
+      "roundCount": [
+        10,
+        16,
+        8
+      ],
+      "straightLengthMode": [
+        "five_or_more",
+        "six_or_more"
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": 10,
+      "bombSettlementMode": "max_bomb_per_round",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_spade_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "taizhou2020",
+    "providerKey": "native-pdk-taizhou2020",
+    "variant": "A3_WITHOUT_FOUR"
+  },
+  {
+    "allowed": {
+      "bombScore": [
+        "double",
+        10
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "firstPlayRule": [
+        "every_round_heart_three_first",
+        "first_round_heart_three_first"
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "show_hand"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "same_ip_blocked",
+        "same_location_blocked"
+      ],
+      "roundCount": [
+        16,
+        8
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": "double",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "firstPlayRule": "first_round_heart_three_first",
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "show_hand"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "huaibin2021",
+    "providerKey": "native-pdk-huaibin2021",
+    "variant": "A1_MINIMAL"
+  },
+  {
+    "allowed": {
+      "aceThreeBombMode": [
+        "ace_three_max_bomb",
+        "ace_three_min_bomb",
+        "ace_three_not_bomb"
+      ],
+      "bombScore": [
+        10
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "firstPlayRule": [
+        "every_round_heart_three_first",
+        "first_round_heart_three_first"
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "bomb_splittable",
+        "keep_three_door_double",
+        "last_card_scoring",
+        "manual_pass",
+        "not_required_beat",
+        "show_hand"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "dissolve_after_two_rounds_trustee",
+        "dissolve_limit_3",
+        "dissolve_limit_5",
+        "dissolve_on_round_trustee",
+        "switch_player_count"
+      ],
+      "roundCount": [
+        10,
+        16,
+        8
+      ],
+      "threeWithMode": [
+        "triple_with_one",
+        "triple_with_pair"
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": 10,
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "firstPlayRule": "first_round_heart_three_first",
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "show_hand"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "huangchuan2022",
+    "providerKey": "native-pdk-huangchuan2022",
+    "variant": "A6_SPECIAL_STRUCTURE"
+  },
+  {
+    "allowed": {
+      "bombSettlementMode": [
+        "count_any_bomb",
+        "winner_only",
+        0
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "auto_ready",
+        "bomb_splittable",
+        "dissolve_on_round_trustee",
+        "every_round_spade_three_first",
+        "first_play_spade_three_optional",
+        "first_round_spade_three_first",
+        "heart_ten_bonus",
+        "not_required",
+        "show_hand",
+        "triple_ace_max_bomb"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": [
+        16,
+        8
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombSettlementMode": "count_any_bomb",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_spade_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "poyang2023",
+    "providerKey": "native-pdk-poyang2023",
+    "variant": "A5_WITHOUT_BOMB_SCORE"
+  },
+  {
+    "allowed": {
+      "bombScore": [
+        "double",
+        10,
+        5
+      ],
+      "bombSettlementMode": [
+        "count_any_bomb",
+        "max_bomb_per_round",
+        "max_bomb_to_owner",
+        0
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "fourWithMode": [
+        "four_with_one",
+        "four_with_two"
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        15,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "anti_cheat",
+        "bomb_splittable",
+        "every_round_spade_three_first",
+        "first_play_spade_three_optional",
+        "first_round_spade_three_first",
+        "four_with_one_is_bomb",
+        "heart_ten_bonus",
+        "last_card_scoring",
+        "manual_pass",
+        "manual_ready",
+        "match_score_floor_zero",
+        "may_pass",
+        "no_bomb",
+        "show_hand",
+        "triple_ace_bomb",
+        "triple_ace_max_bomb",
+        "win_current_score_only"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "dissolve_after_two_rounds_trustee",
+        "dissolve_on_round_trustee",
+        "switch_player_count"
+      ],
+      "roomTimeLimitMinutes": [
+        -1,
+        10,
+        12,
+        15,
+        20,
+        8
+      ],
+      "roundCount": [
+        10,
+        16,
+        8
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": "double",
+      "bombSettlementMode": "max_bomb_to_owner",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "fourWithMode": [
+        "four_with_one"
+      ],
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_spade_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "jintan2024",
+    "providerKey": "native-pdk-jintan2024",
+    "variant": "A2_WITH_FOUR"
+  },
+  {
+    "allowed": {
+      "bombScore": [
+        "double",
+        10
+      ],
+      "bombSettlementMode": [
+        "count_any_bomb",
+        "max_bomb_per_round",
+        "max_bomb_to_owner",
+        0
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "fourWithMode": [
+        "four_with_one",
+        "four_with_three",
+        "four_with_two"
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        15,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "anti_cheat",
+        "bomb_splittable",
+        "every_round_spade_three_first",
+        "first_play_spade_three_optional",
+        "first_round_spade_three_first",
+        "heart_ten_bonus",
+        "last_card_scoring",
+        "manual_pass",
+        "manual_ready",
+        "match_score_floor_zero",
+        "may_pass",
+        "no_bomb",
+        "show_hand",
+        "triple_ace_bomb",
+        "triple_ace_max_bomb",
+        "win_current_score_only"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "dissolve_after_two_rounds_trustee",
+        "dissolve_on_round_trustee",
+        "switch_player_count",
+        "trustee_three_times_irrevocable"
+      ],
+      "roomTimeLimitMinutes": [
+        -1,
+        10,
+        12,
+        15,
+        20,
+        8
+      ],
+      "roundCount": [
+        10,
+        16,
+        8
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": "double",
+      "bombSettlementMode": "max_bomb_to_owner",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "fourWithMode": [
+        "four_with_one"
+      ],
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_spade_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "gaoan2025",
+    "providerKey": "native-pdk-gaoan2025",
+    "variant": "A2_WITH_FOUR"
+  },
+  {
+    "allowed": {
+      "bombScore": [
+        "double",
+        10
+      ],
+      "bombSettlementMode": [
+        "count_any_bomb",
+        "max_bomb_per_round",
+        "max_bomb_to_owner",
+        0
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "fourWithMode": [
+        "four_with_one",
+        "four_with_three",
+        "four_with_two"
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "piaoMode": [
+        "no_piao",
+        "piao_custom",
+        1,
+        2,
+        5
+      ],
+      "piaoRounds": [
+        "every_round",
+        "first_round_only"
+      ],
+      "playRule": [
+        "anti_cheat",
+        "bomb_splittable",
+        "every_round_spade_three_first",
+        "first_play_spade_three_optional",
+        "first_round_spade_three_first",
+        "heart_ten_bonus",
+        "last_card_scoring",
+        "manual_pass",
+        "manual_ready",
+        "match_score_floor_zero",
+        "may_pass",
+        "no_bomb",
+        "show_hand",
+        "triple_ace_bomb",
+        "triple_ace_max_bomb",
+        "win_current_score_only"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "dissolve_after_two_rounds_trustee",
+        "dissolve_on_round_trustee",
+        "switch_player_count"
+      ],
+      "roundCount": [
+        10,
+        16,
+        8
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": "double",
+      "bombSettlementMode": "max_bomb_to_owner",
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "fourWithMode": [
+        "four_with_one"
+      ],
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_spade_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "yixing2026",
+    "providerKey": "native-pdk-yixing2026",
+    "variant": "A2_WITH_FOUR"
+  },
+  {
+    "allowed": {
+      "bombScore": [
+        0,
+        10,
+        5
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        15,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "anti_cheat",
+        "bomb_splittable",
+        "first_round_heart_three_first",
+        "last_card_scoring",
+        "manual_pass",
+        "manual_ready",
+        "match_score_floor_zero",
+        "may_pass",
+        "show_hand",
+        "triple_ace_bomb",
+        "triple_ace_max_bomb",
+        "win_current_score_only"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "chat_forbidden",
+        "items_forbidden",
+        "kick_unready_30s",
+        "same_ip_blocked",
+        "voice_forbidden",
+        "within_100m_blocked",
+        "within_200m_blocked"
+      ],
+      "roomSettings": [
+        "dissolve_after_two_rounds_trustee",
+        "dissolve_on_round_trustee",
+        "switch_player_count"
+      ],
+      "roomTimeLimitMinutes": [
+        -1,
+        10,
+        12,
+        15,
+        20,
+        8
+      ],
+      "roundCount": [
+        10,
+        16,
+        8
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": 5,
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "first_round_heart_three_first"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "xuancheng2027",
+    "providerKey": "native-pdk-xuancheng2027",
+    "variant": "A4_WITHOUT_BOMB_SETTLEMENT"
+  },
+  {
+    "allowed": {
+      "baseScore": [
+        1,
+        10,
+        2,
+        5
+      ],
+      "bombScore": [
+        0,
+        10,
+        5
+      ],
+      "dealCardCount": [
+        15,
+        16
+      ],
+      "dissolveTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "operationTimeoutSeconds": [
+        -1,
+        180,
+        30,
+        300,
+        60
+      ],
+      "paymentMode": [
+        "owner_pays",
+        "split_pays",
+        "winner_pays"
+      ],
+      "playRule": [
+        "auto_pass",
+        "four_with_three",
+        "last_card_scoring",
+        "must_beat",
+        "must_beat_on_run",
+        "show_hand",
+        "winner_first"
+      ],
+      "playerCount": [
+        2,
+        3
+      ],
+      "roomRestriction": [
+        "items_forbidden",
+        "same_ip_blocked",
+        "same_location_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": [
+        16,
+        24,
+        8
+      ]
+    },
+    "defaultCardsPerPlayer": 15,
+    "defaultDeckMode": "STANDARD_48",
+    "defaultPlayers": 2,
+    "defaults": {
+      "bombScore": 0,
+      "dealCardCount": 15,
+      "dissolveTimeoutSeconds": 30,
+      "operationTimeoutSeconds": -1,
+      "paymentMode": "owner_pays",
+      "playRule": [
+        "must_beat"
+      ],
+      "playerCount": 2,
+      "roomRestriction": [
+        "same_ip_blocked"
+      ],
+      "roomSettings": [
+        "switch_player_count"
+      ],
+      "roundCount": 8
+    },
+    "gameCode": "fuzhou2028",
+    "providerKey": "native-pdk-fuzhou2028",
+    "variant": "A4_WITHOUT_BOMB_SETTLEMENT"
+  }
+]

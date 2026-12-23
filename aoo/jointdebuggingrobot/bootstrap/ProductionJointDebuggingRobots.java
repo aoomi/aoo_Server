@@ -1,7 +1,7 @@
 package com.aoo.bcg.bootstrap;
 
 import ww.jointdebuggingrobot.*;
-import ww.jointdebuggingrobot.mahjong.ChengduMahjongRobot;
+import ww.jointdebuggingrobot.mahjong.MahjongRobot;
 import ww.jointdebuggingrobot.paodekuai.ChengduPaoDeKuaiRobot;
 import com.aoo.bcg.account.UnifiedIdentityService;
 import com.aoo.bcg.gamespi.*;
@@ -34,7 +34,7 @@ final class ProductionJointDebuggingRobots implements AutoCloseable,JointDebuggi
         this.store=new JdbcJointDebuggingRobotStore(source,clock,id->identities.allocate(id,"joint-debugging-robot-"+id));
         int size=Integer.parseInt(System.getenv().getOrDefault("AOO_JOINT_DEBUGGING_ROBOT_POOL_SIZE","64"));
         this.pool=new RobotPool(store,size);
-        this.manager=new JointDebuggingRobotManager(pool,this,clock,Map.of(1001,new ChengduMahjongRobot(),2001,new ChengduPaoDeKuaiRobot()));
+        this.manager=new JointDebuggingRobotManager(pool,this,clock,Map.of(com.aoo.bcg.gamespi.MahjongIdentity.NUMBERED.gameId(),new MahjongRobot(),2001,new ChengduPaoDeKuaiRobot()));
     }
     void start(){worker.scheduleWithFixedDelay(this::tick,500,500,TimeUnit.MILLISECONDS);}
     private void tick(){

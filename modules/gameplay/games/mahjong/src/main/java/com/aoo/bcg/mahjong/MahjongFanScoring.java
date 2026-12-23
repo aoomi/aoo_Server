@@ -17,7 +17,7 @@ public final class MahjongFanScoring {
 
     public static List<MahjongRegionalRules.SettlementLine> settleConfigured(
             MahjongState state, int fengDingValue, int baseUnit, int addBase) {
-        if (state == null || baseUnit < 0) throw new IllegalArgumentException("invalid chengdu1001 settlement request");
+        if (state == null || baseUnit < 0) throw new IllegalArgumentException("invalid mahjong settlement request");
         ArrayList<MahjongRegionalRules.SettlementLine> lines = new ArrayList<>();
         for (int winner : state.winners()) {
             MahjongFanHitDetector.WinContext ctx = MahjongFanHitDetector.WinContext.conservative(state, winner);
@@ -39,7 +39,7 @@ public final class MahjongFanScoring {
                 // 点炮：lastDiscardSeat 独付 amount 给该 winner；多赢家逐个独立应用同一式。
                 int payer = state.lastDiscardSeat();
                 if (!state.hands().containsKey(payer) || payer == winner)
-                    throw new IllegalStateException("invalid chengdu1001 discard payer");
+                    throw new IllegalStateException("invalid mahjong discard payer");
                 lines.add(line(payer, winner, amount));
             }
         }
@@ -55,6 +55,6 @@ public final class MahjongFanScoring {
     }
 
     private static MahjongRegionalRules.SettlementLine line(int payer, int receiver, long amount) {
-        return new MahjongRegionalRules.SettlementLine(payer, receiver, amount, "WIN", "chengdu1001_fan_scoring");
+        return new MahjongRegionalRules.SettlementLine(payer, receiver, amount, "WIN", com.aoo.bcg.gamespi.MahjongIdentity.FAN_SCORING);
     }
 }

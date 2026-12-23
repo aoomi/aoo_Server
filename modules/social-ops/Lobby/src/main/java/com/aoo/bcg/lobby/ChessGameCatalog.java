@@ -34,9 +34,16 @@ final class ChessGameCatalog {
             List<Map<String,Object>> loaded=new ArrayList<>();
             Set<Integer> keys=new HashSet<>(),sids=new HashSet<>();Set<Long> ids=new HashSet<>();
             for(var node=root.getFirstChild();node!=null;node=node.getNextSibling()) {
-                if(!(node instanceof Element row)||!row.getTagName().equals("sample"))continue;
-                int key=Integer.parseInt(required(row,"key")),sid=Integer.parseInt(required(row,"sid"));
-                if(!keys.add(key)||!sids.add(sid))throw new IllegalArgumentException("duplicate allgame key or sid");
+                if(!(node instanceof Element row))continue;
+                boolean legacy=row.getTagName().equals("sample");
+                boolean split=row.getTagName().equals("game") && row.hasAttribute("fixedPlayers");
+                if(!legacy&&!split)continue;
+                int key=Integer.parseInt(required(row,legacy?"key":"legacyKey"));
+                // The extra variants reference the original sample; they do not own its legacy key.
+                if(legacy && !keys.add(key))throw new IllegalArgumentException("duplicate allgame key");
+                if((legacy || row.hasAttribute("sid"))
+                        && !sids.add(Integer.parseInt(required(row,"sid"))))
+                    throw new IllegalArgumentException("duplicate allgame sid");
                 String active=required(row,"isActive");
                 if(!Set.of("0","1").contains(active))throw new IllegalArgumentException("isActive must be 0 or 1");
                 if(active.equals("0"))continue;
@@ -47,6 +54,8 @@ final class ChessGameCatalog {
                     value.put(name,required(row,name));
                 long id=positive(row,"gameId");
                 if(!ids.add(id))throw new IllegalArgumentException("duplicate active gameId");
+                if(split && !XmlGameConfigurationRepository.splitChengdu(row,key))
+                    throw new IllegalArgumentException("invalid split catalog identity");
                 if(key!=Integer.parseInt(required(row,"area"))*10000+Integer.parseInt(required(row,"type")))
                     throw new IllegalArgumentException("allgame area/type identity mismatch");
                 value.put("gameId",id);value.put("releaseId",positive(row,"releaseId"));

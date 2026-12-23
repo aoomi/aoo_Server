@@ -1,0 +1,3 @@
+<objects>
+  <sample sid="10366" key="2002" playId="2002" ruleTable="2032" roomCardTable="7002" masterRuleTable="5200" sort="366" name="内江跑得快" category="扑克" family="跑得快" legacyCode="njpdk" legacyCodes="njpdk" numberStatus="prior_number" isActive="0" areaFile="chessAreaRule_2032_neijiang_paodekuai.xml" feeFile="房卡扣除/扑克/跑得快/chessRoomCardCost_7002_njpdk.xml" ruleOptionFile="规则总表/情怀规则选项/扑克/跑得快/规则选项.xml" optionGroups="14" priceRows="12" awaiting="14项规则待对应；与现有aoo编号核对：内江跑得快" />
+</objects>

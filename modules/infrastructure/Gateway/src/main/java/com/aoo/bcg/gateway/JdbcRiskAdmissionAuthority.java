@@ -12,6 +12,34 @@ public final class JdbcRiskAdmissionAuthority implements RiskAdmissionAuthority 
     private final DataSource source; private final Clock clock;
     public JdbcRiskAdmissionAuthority(DataSource source, Clock clock) { this.source=Objects.requireNonNull(source);this.clock=Objects.requireNonNull(clock); }
 
+    // Checked after session, frame and generation validation. The sender never supplies policy.
+    void requireSocialAction(ConnectionSession session, WebSocketFrame frame) {
+        var action = com.aoo.bcg.gamespi.RoomSocialDispatch.Action.fromDispatch(frame.msgId(), frame.body());
+        if (action == null) return;
+        boolean text = action == com.aoo.bcg.gamespi.RoomSocialDispatch.Action.QUICK_TEXT;
+        String sql = "SELECT rules_json FROM aoo_hall_room WHERE room_id=? AND play_version=?";
+        try (Connection c = source.getConnection(); PreparedStatement q = c.prepareStatement(sql)) {
+            q.setLong(1, Long.parseLong(session.roomId()));
+            q.setString(2, session.playVersion());
+            try (ResultSet r = q.executeQuery()) {
+                if (!r.next()) throw new IllegalStateException("ROOM_SOCIAL_POLICY_UNAVAILABLE");
+                var policy = ROOM_JSON.readTree(r.getString(1)).get("_openingRestrictionV1");
+                if (policy == null) return; // A pre-upgrade room still uses its existing game-specific checks.
+                var ids = policy.path("ids");
+                if (!ids.isArray()) throw new IllegalStateException("ROOM_SOCIAL_POLICY_INVALID");
+                for (var id : ids) {
+                    if (!id.isInt()) throw new IllegalStateException("ROOM_SOCIAL_POLICY_INVALID");
+                    if (id.intValue() == (text ? 50008501 : 50008701))
+                        throw new IllegalArgumentException(text ? "本房间已禁止文字互动" : "本房间已禁止互动");
+                }
+            }
+        } catch (SQLException | java.io.IOException failure) {
+            throw new IllegalStateException("ROOM_SOCIAL_POLICY_UNAVAILABLE");
+        }
+    }
+    private static final com.fasterxml.jackson.databind.ObjectMapper ROOM_JSON =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
     @Override public Decision decide(Action action,long playerId,String deviceId,Long roomId,String requestId) {
         if(playerId<=0||action==null||requestId==null||requestId.isBlank())throw new IllegalArgumentException("invalid admission context");
         if(action!=Action.LOGIN&&(roomId==null||roomId<=0))throw new IllegalArgumentException("roomId required");

@@ -19,8 +19,8 @@ class ClubRoomBaseScoreIntegrationTest {
         var club=new JdbcClubService(source,json,clock);
         club.create("isolate-create-club",91,910,"Base score fixture");
         var dispatch=new ClubDispatchService(source,json,clock,()->9123L);
-        for (int gameId : List.of(1001,2001)) {
-            var code="chengdu"+gameId;
+        for (int gameId : List.of(1000,2001)) {
+            var code=gameId==1000?"mahjong1000":"chengdu"+gameId;
             Map<String,Object> initial=Map.of("clubId",91,"gameCode",code,"roomName",code,"baseScoreDisplay",1,"baseScore",14);
             var response=(Map<?,?>)dispatch.dispatch(910,"save-base-"+code,"club.CClubCreateGameSet",initial);
             var config=(Map<?,?>)response.get("bRoomConfigure");

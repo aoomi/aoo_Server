@@ -36,7 +36,7 @@ class ClubCentDynamicPaginationTest {
             for (String alias : ALIASES) {
                 fixture.reset();
                 var first = fixture.rows(MEMBER, alias, Map.of("pageNum", 1));
-                assertEquals(fixture.ids(0, 20, 0), first.stream().map(row -> row.get("id")).toList());
+                assertEquals(fixture.ids(0, 20, MEMBER), first.stream().map(row -> row.get("id")).toList());
                 assertEquals(1, fixture.clubReads);
                 assertEquals(40, fixture.profileReads);
                 assertEquals(41, fixture.connections);
@@ -47,24 +47,25 @@ class ClubCentDynamicPaginationTest {
                         Map.entry("value", BigDecimal.valueOf(5, 1)), Map.entry("clubCent", BigDecimal.valueOf(5, 1)),
                         Map.entry("winLoseValue", BigDecimal.valueOf(5, 1)), Map.entry("consumeValue", 0),
                         Map.entry("eliminatePoint", 0), Map.entry("pidCurValue", BigDecimal.valueOf(35, 1))), row);
-                assertEquals("玩家22", first.get(1).get("playerName"), "identical fallback for missing public profile");
+                assertEquals("成员样本",first.get(1).get("playerName"));
                 assertEquals(115, first.get(1).get("execType"));
             }
             fixture.reset();
             var second = fixture.rows(MEMBER, ACTION, Map.of("pageNum", 2));
-            assertEquals(fixture.ids(20, 40, 0), second.stream().map(row -> row.get("id")).toList());
+            assertEquals(fixture.ids(20, 40, MEMBER), second.stream().map(row -> row.get("id")).toList());
             assertEquals(40, fixture.profileReads);
         }
     }
 
-    @Test void memberFilteringHappensBeforeSelectionAndDoesNotChangeExistingAuthorization() throws Exception {
+    @Test void memberFilteringHappensBeforeSelectionAndRejectsUnauthorizedTargets() throws Exception {
         try (Fixture fixture = new Fixture(102, true)) {
             for (Map<String, Object> filters : List.of(
                     Map.<String, Object>of("pid", Long.toString(MEMBER), "pageNum", 2),
                     Map.<String, Object>of("opPid", MEMBER, "pageNum", 2),
-                    Map.<String, Object>of("pid", MEMBER, "opPid", OTHER, "pageNum", 2))) {
+                    Map.<String, Object>of("pid", MEMBER, "opPid", MEMBER, "pageNum", 2))) {
                 fixture.reset();
-                var rows = fixture.rows(OTHER, ACTION, filters);
+                assertThrows(SecurityException.class,()->fixture.rows(OTHER,ACTION,filters));
+                var rows = fixture.rows(OWNER, ACTION, filters);
                 assertEquals(fixture.ids(20, 40, MEMBER), rows.stream().map(row -> row.get("id")).toList());
                 assertEquals(28, fixture.profileReads, "14 final results only");
             }
@@ -82,20 +83,23 @@ class ClubCentDynamicPaginationTest {
     @Test void noProfileReadsForEmptyOrPastEndAndNonpositivePageStillUsesTheFirstPage() throws Exception {
         try (Fixture fixture = new Fixture(25, true)) {
             for (Map<String, Object> filter : List.of(Map.<String, Object>of("pageNum", 3),
-                    Map.<String, Object>of("pid", 12345), Map.<String, Object>of("pageNum", 3, "opPid", OTHER))) {
+                    Map.<String, Object>of("pageNum",Integer.MAX_VALUE,"opPid",MEMBER))) {
                 fixture.reset();
                 assertTrue(fixture.rows(MEMBER, ACTION, filter).isEmpty());
                 assertEquals(1, fixture.clubReads);
                 assertEquals(0, fixture.profileReads);
             }
             fixture.reset();
-            var first = fixture.rows(MEMBER, ACTION, Map.of("pageNum", -3, "pid", -1));
-            assertEquals(fixture.ids(0, 20, 0), first.stream().map(row -> row.get("id")).toList());
-            assertEquals(40, fixture.profileReads);
+            for (long target:List.of(-1L,12345L,OTHER))
+                assertThrows(SecurityException.class,()->fixture.rows(MEMBER,ACTION,Map.of("pid",target)));
+            assertThrows(SecurityException.class,()->fixture.rows(OWNER,ACTION,Map.of("pid",MEMBER,"opPid",OTHER)));
+            var first = fixture.rows(MEMBER,ACTION,Map.of("pageNum",-3,"pid",0));
+            assertEquals(fixture.ids(0, 20, MEMBER), first.stream().map(row -> row.get("id")).toList());
+            assertEquals(18, fixture.profileReads);
             fixture.reset();
             var partial = fixture.rows(MEMBER, ACTION, Map.of("pageNum", 2));
-            assertEquals(5, partial.size());
-            assertEquals(10, fixture.profileReads);
+            assertEquals(0, partial.size());
+            assertEquals(0, fixture.profileReads);
         }
         try (Fixture blank = new Fixture(0, true)) {
             assertTrue(blank.rows(OWNER, ACTION, Map.of()).isEmpty());
@@ -106,9 +110,10 @@ class ClubCentDynamicPaginationTest {
     @Test void combinedDynamicKeepsItsPreviousApplicationMergeAndOrdering() throws Exception {
         try (Fixture fixture = new Fixture(30, true)) {
             var combined = fixture.rows(MEMBER, "club.CClubDynamic", Map.of("pageNum", 1));
-            assertEquals(20, combined.size());
+            assertEquals(11, combined.size());
             assertEquals(30, combined.getFirst().get("execType"), "newest application is still before ledger rows");
-            assertEquals(62, fixture.profileReads, "unrelated aggregate route was not restructured");
+            assertEquals(22,fixture.profileReads);
+            assertTrue(combined.stream().allMatch(r->r.get("pid").equals(MEMBER)));
         }
     }
 

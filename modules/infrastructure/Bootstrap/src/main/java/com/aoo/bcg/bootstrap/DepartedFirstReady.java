@@ -14,16 +14,15 @@ final class DepartedFirstReady {
     private DepartedFirstReady() {}
 
     static boolean numbered(GameProvider provider){
-        return ChengduMahjongIdentity.find(provider.descriptor())
-                .filter(ChengduMahjongIdentity.NUMBERED::equals).isPresent();
+        return MahjongIdentity.find(provider.descriptor())
+                .filter(MahjongIdentity.NUMBERED::equals).isPresent();
     }
     static boolean supports(GameProvider provider){
-        return supports(provider.descriptor().code())||numbered(provider);
+        return numbered(provider);
     }
     static boolean permits(GameProvider provider,Evidence proof){
         return proof!=null&&(!numbered(provider)||proof.explicitWaitingExit());
     }
-    static boolean supports(String code){return "chengdu1001".equals(code);}
 
     static Evidence find(Connection db,ObjectMapper json,RoomRuntimeIdentity id,long room,long account,int oldSeat,int newSeat)throws Exception {
         return find(db,json,id,room,account,oldSeat,account,newSeat,false);
@@ -107,8 +106,8 @@ final class DepartedFirstReady {
                 """)){
             q.setLong(1,room);q.setString(2,id.roomInstanceId());q.setLong(3,id.lifecycleEpoch());
             q.setLong(4,id.fencingToken());q.setLong(5,id.stateVersion());
-            q.setInt(6,ChengduMahjongIdentity.NUMBERED.gameId());
-            q.setString(7,ChengduMahjongIdentity.NUMBERED.playVersion());
+            q.setInt(6,MahjongIdentity.NUMBERED.gameId());
+            q.setString(7,MahjongIdentity.NUMBERED.playVersion());
             try(var row=q.executeQuery()){return row.next();}
         }
     }
@@ -168,11 +167,10 @@ final class DepartedFirstReady {
     }
 
     static Optional<AuthoritativeGameSession> draft(GameProvider provider,AuthoritativeGameSession old,int seat,long actor) {
-        String code=provider.descriptor().code();
         if((!(old instanceof WaitingSeatAuthority roster && roster.usesFrozenWaitingRoster()) && !supports(provider)) || !waiting(old,actor))return Optional.empty();
         var full=new LinkedHashMap<>(old.authoritativeState());
         var nativeRoom=full;
-        if("chengdu1001".equals(code)||numbered(provider)){
+        if(supports(provider)){
             if(!(full.get("mahjongAuthority") instanceof Map<?,?> nativeMap))return Optional.empty();
             nativeRoom=new LinkedHashMap<>();
             for(var e:nativeMap.entrySet()){

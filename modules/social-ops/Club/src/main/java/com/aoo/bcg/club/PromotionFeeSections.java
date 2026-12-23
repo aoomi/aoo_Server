@@ -26,8 +26,6 @@ final class PromotionFeeSections {
         }
     }
 
-    record RoomPool(BigDecimal gross, BigDecimal reserve, BigDecimal net) {}
-
     static List<Band> bands() {
         return BANDS;
     }
@@ -40,22 +38,9 @@ final class PromotionFeeSections {
         return List.copyOf(bands);
     }
 
-    /** Use the sum of the actual player charges as gross, not the configured nominal charge. */
-    static RoomPool roomPool(BigDecimal gross, BigDecimal requestedReserve) {
-        BigDecimal collected = points(gross);
-        BigDecimal reserve = points(requestedReserve).min(collected);
-        return new RoomPool(collected, reserve, collected.subtract(reserve));
-    }
-
     static Optional<Band> select(BigDecimal net) {
         Objects.requireNonNull(net, "net fee");
         return BANDS.stream().filter(band -> band.matches(net)).findFirst();
-    }
-
-    /** Selector parity with the reference, but the whole room can never allocate more than its net. */
-    static BigDecimal perSeatBudget(Band band, BigDecimal net, int playerCount) {
-        if (!band.matches(net)) throw new IllegalArgumentException("net fee is outside the selected band");
-        return perSeat(band.allocationCeiling().min(net), playerCount);
     }
 
     static BigDecimal take(BigDecimal configuredRoomValue, int playerCount, BigDecimal remainingSeatBudget) {

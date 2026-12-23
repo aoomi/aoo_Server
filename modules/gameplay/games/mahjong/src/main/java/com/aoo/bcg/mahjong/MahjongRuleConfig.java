@@ -11,7 +11,7 @@ final class MahjongRuleConfig {
     private final Map<Integer,List<Integer>> definitions;
 
     static MahjongRuleConfig from(Map<String,Object> rules, int gameId){
-        if(!(rules.get("chengduReferenceRules") instanceof Map<?,?> reference)
+        if(!(com.aoo.bcg.gamespi.MahjongIdentity.referenceRules(rules) instanceof Map<?,?> reference)
                 ||!SOURCE.equals(reference.get("source")))return null;
         if(!(reference.get("gameId") instanceof Number id) || id.longValue()!=gameId
                 || id.doubleValue()!=gameId)
@@ -53,6 +53,13 @@ final class MahjongRuleConfig {
     int operationSeconds(){return at(52,0);}
     int exchangeCount(){return has(3)?at(3,0):0;}
     boolean exchangeRequired(){return exchangeCount()>0;}
+    boolean allowMixedExchange(){return exchangeRequired() && types.get(3).size()>1 && at(3,1)==1;}
+    boolean huHintsEnabled() {
+        // Pinned releases without this definition keep their original presentation.
+        return !definitions.containsKey(51008101) || valueOr(81, 0) == 1;
+    }
+    boolean passedPongEnabled(){return valueOr(83,0)==1;}
+    boolean unanimousDissolve(){return valueOr(84,0)==1;}
     boolean missingSuitSelectionRequired(){return missingSuitMode()==2;}
     boolean has(int type){return types.containsKey(type);}
     int at(int type,int index){List<Integer> values=types.get(type);if(values==null||index<0||index>=values.size())throw new IllegalArgumentException("missing Mahjong rule parameter type="+type+" index="+index);return values.get(index);}

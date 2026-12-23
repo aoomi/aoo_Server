@@ -140,9 +140,9 @@ public final class GameRegistryFactory {
                         + descriptor.gameId() + " playVersion=" + descriptor.version());
             }
         }
-        if (currentIds.size() != 32) {
+        if (currentIds.size() != GameIdentityPolicy.CURRENT_IDENTITY_COUNT) {
             throw new IllegalStateException("PRODUCTION_PROJECTION_INCOMPLETE currentCount="
-                    + currentIds.size() + " expected=32");
+                    + currentIds.size() + " expected=" + GameIdentityPolicy.CURRENT_IDENTITY_COUNT);
         }
     }
 

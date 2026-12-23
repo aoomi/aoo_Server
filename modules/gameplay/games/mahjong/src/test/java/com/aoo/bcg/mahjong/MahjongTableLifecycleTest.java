@@ -24,29 +24,29 @@ class MahjongTableLifecycleTest {
         data.put("source",MahjongRuleConfig.SOURCE);
         data.put("valuesByType",rows);
         data.put("definitions",Map.of("520045",Map.of("array",java.util.stream.IntStream.range(0,18).boxed().toList())));
-        var rules=Map.<String,Object>of("chengduReferenceRules",data);
+        var rules=Map.<String,Object>of("mahjongReferenceRules",data);
         assertInstanceOf(ConfiguredMahjongRuleSet.class,new ProfiledMahjongRuleFamily(other,rules).ruleSet());
         assertThrows(IllegalArgumentException.class,()->new ProfiledMahjongRuleFamily(source,rules));
     }
 
-    @Test void currentAndHistoricalRoundsRestoreAndReplayForEverySeatCount() throws Exception {
+    @Test void newAndRecoveredRoundsRestoreAndReplayForEverySeatCount() throws Exception {
         for(int seats=2;seats<=4;seats++){
-            var expected=play(ChengduMahjongIdentity.NUMBERED,seats);
-            assertEquals(expected,play(ChengduMahjongIdentity.HISTORICAL,seats));
+            var expected=play(MahjongIdentity.NUMBERED,seats,false);
+            assertEquals(expected,play(MahjongIdentity.NUMBERED,seats,true));
         }
     }
 
     @SuppressWarnings("unchecked")
-    private Map<Long,Long> play(ChengduMahjongIdentity id,int seats) throws Exception {
+    private Map<Long,Long> play(MahjongIdentity id,int seats,boolean recover) throws Exception {
         var desc=new GameDescriptor(id.gameId(),id.gameCode(),"fixture",GameCategory.MAHJONG,
-                ChengduMahjongIdentity.FAMILY,RegionScope.CITY,"SC","CD",id.playVersion());
+                MahjongIdentity.FAMILY,RegionScope.CITY,"SC","CD",id.playVersion());
         var provider=(CatalogMahjongFamilyProvider)MahjongCatalogRuntimeRegistry.providerFor(desc).orElseThrow();
         var profile=provider.profile();
         var rules=RulePayload.copyOf(Map.of("playerNum",seats,"shuffleSeed",31,"setCount",2));
         var context=new RoomCreationContext(ROOM,10,rules);
         CatalogMahjongFamilySession game;
-        if(id.equals(ChengduMahjongIdentity.HISTORICAL)){
-            assertThrows(IllegalArgumentException.class,()->provider.roomFactory().create(context));
+        if(recover){
+            assertNotNull(provider.roomFactory().create(context));
             var saved=new CatalogMahjongFamilySession(ROOM,10,rules,profile,id.playVersion()).authoritativeState();
             game=(CatalogMahjongFamilySession)provider.restoreAuthoritativeSession(saved).orElseThrow();
         }else game=(CatalogMahjongFamilySession)provider.createAuthoritativeSession(context).orElseThrow();
@@ -84,8 +84,8 @@ class MahjongTableLifecycleTest {
         return restored;
     }
     private static GameCommandRequest step(MahjongRegionRuntimeProfile p,long room,long seq,int round,int seat,long player,String action,Map<String,Object>payload){
-        var id=p.gameId()==1000?ChengduMahjongIdentity.NUMBERED:ChengduMahjongIdentity.HISTORICAL;
-        return new GameCommandRequest(ChengduMahjongIdentity.DISPATCH,"request"+seq,seq,room,round,id.playVersion(),String.valueOf(player),seat,Map.of("action",action,"payload",payload));
+        var id=MahjongIdentity.NUMBERED;
+        return new GameCommandRequest(MahjongIdentity.DISPATCH,"request"+seq,seq,room,round,id.playVersion(),String.valueOf(player),seat,Map.of("action",action,"payload",payload));
     }
     static long playRoundToSettlement(AuthoritativeGameSession session, MahjongRegionRuntimeProfile profile,
                                       long room, int round, long sequence) {

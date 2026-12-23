@@ -1,0 +1,4 @@
+<objects>
+  <sample sid="10010" key="70001" area="7" type="1" ruleTable="1009" roomCardTable="6001" smallSettlementLookPokerCost="5" isActive="1" sort="10" />
+  <sample sid="10012" key="60001" area="6" type="1" ruleTable="1010" roomCardTable="6002" smallSettlementLookPokerCost="5" isActive="1" sort="12" />
+</objects>

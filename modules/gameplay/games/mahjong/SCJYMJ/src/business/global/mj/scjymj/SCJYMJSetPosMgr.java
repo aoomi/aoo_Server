@@ -10,7 +10,6 @@ import cenum.mj.OpType;
 import jsproto.c2s.cclass.mj.BaseMJSet_Pos;
 import jsproto.c2s.cclass.mj.NextOpType;
 import jsproto.c2s.cclass.mj.OpTypeInfo;
-import org.apache.commons.collections.CollectionUtils;
 
 import java.util.ArrayList;
 import java.util.List;

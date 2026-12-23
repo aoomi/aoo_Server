@@ -27,7 +27,7 @@ final class RuntimeMetadataProjectionContractTest {
     void projectionCarriesTheSignedEnvelopeAndAllEightFields() {
         RuntimeMetadataProjection projection = projection();
 
-        assertEquals(32, projection.rowCount());
+        assertEquals(33, projection.rowCount());
         assertEquals("r9-v4", projection.edition());
         assertEquals(RuntimeMetadataProjection.REQUIRED_FIELDS.size(), projection.require(1).fields().size());
         assertEquals(RuntimeMetadataProjection.REQUIRED_FIELDS.stream().sorted().toList(),
@@ -35,7 +35,7 @@ final class RuntimeMetadataProjectionContractTest {
         assertEquals("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 projection.require(1).sourceHash());
         assertEquals("common-room-v1", projection.require(1).contractVersion());
-        assertEquals(32, projection.manifestEnvelope().get("rowCount"));
+        assertEquals(33, projection.manifestEnvelope().get("rowCount"));
     }
 
     @Test
@@ -46,7 +46,7 @@ final class RuntimeMetadataProjectionContractTest {
                 () -> new RuntimeMetadataProjection(projection().manifestSha256(), "r9-v4", incomplete));
 
         List<RuntimeMetadataProjection.Entry> duplicate = new ArrayList<>(projection().rows());
-        duplicate.set(31, duplicate.get(0));
+        duplicate.set(32, duplicate.get(0));
         assertThrows(IllegalArgumentException.class,
                 () -> new RuntimeMetadataProjection(projection().manifestSha256(), "r9-v4", duplicate));
     }
@@ -65,7 +65,7 @@ final class RuntimeMetadataProjectionContractTest {
 
     private static RuntimeMetadataProjection projection() {
         List<RuntimeMetadataProjection.Entry> rows = new ArrayList<>();
-        for (int gameId = 1; gameId <= 32; gameId++) {
+        for (int gameId = 1; gameId <= 33; gameId++) {
             String hash = gameId == 1 ? "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                     : String.format("%064x", gameId);
             rows.add(new RuntimeMetadataProjection.Row(gameId, "game" + gameId, "family" + gameId,

@@ -57,14 +57,14 @@ final class MahjongAuthoritativeSessionTest{
      assertEquals(MahjongSuit.WAN,((MahjongState)restored.authoritativeState().get("state")).openingSelections().missingSuits().get(0));
  }
  @Test void aTableRevealsMissingSuitsTogetherOnlyToItsSeatedPlayers() throws Exception {
-     var identity=com.aoo.bcg.gamespi.ChengduMahjongIdentity.NUMBERED;
+     var identity=com.aoo.bcg.gamespi.MahjongIdentity.NUMBERED;
      var profile=MahjongRegionRuntimeProfiles.find(identity.gameCode()).orElseThrow();
      var selected=List.of("WAN","TIAO","TONG");
      for(int seats:List.of(2,3,4)){
          var values=Map.of("10",Map.of("array",List.of(seats,13,51009001,3)),
              "8",Map.of("array",List.of(8)),"7",Map.of("array",List.of(4)),
              "2",Map.of("array",List.of(2)),"1",Map.of("array",List.of(2)),"52",Map.of("array",List.of(15)));
-         var table=Map.<String,Object>of("chengduReferenceRules",Map.of(
+         var table=Map.<String,Object>of("mahjongReferenceRules",Map.of(
              "source",MahjongRuleConfig.SOURCE,"gameId",identity.gameId(),"valuesByType",values,
              "definitions",Map.of("51009001",Map.of("array",java.util.stream.IntStream.range(0,27).boxed().toList()))));
          int room=77, owner=179;

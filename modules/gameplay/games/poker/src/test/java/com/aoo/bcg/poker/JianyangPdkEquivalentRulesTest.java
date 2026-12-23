@@ -73,7 +73,7 @@ final class JianyangPdkEquivalentRulesTest {
         assertEquals(PaoDeKuaiConfig.AttachmentMode.EITHER,
                 PdkStandardRules.defaults().tripleAttachmentMode());
         assertEquals(PaoDeKuaiConfig.AttachmentMode.EITHER,
-                new NeijiangPdkRules().defaults().tripleAttachmentMode());
+                PdkRegionRules.require(PdkBusinessCodes.NEIJIANG).defaults().tripleAttachmentMode());
         assertEquals(PaoDeKuaiConfig.AttachmentMode.SINGLE_OR_PAIR,
                 XmlFixture.config("liangshan2003").tripleAttachmentMode());
     }

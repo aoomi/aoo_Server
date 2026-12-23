@@ -44,14 +44,16 @@ public final class WaitingSwitchHallGate {
             }
         }
         try {
+            Map<String,Object> immutable=new com.aoo.bcg.common.serialization.DomainJsonDecoder(json).decode(rules,
+                new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>() {},
+                com.aoo.bcg.common.serialization.DomainJsonDecoder::requireDocument);
+            // This receipt-only shortcut has no trusted location capture or admission persistence.
+            if (OpeningAdmission.needsFacts(immutable)) throw new Rejected("target requires normal Hall admission");
             var p=AllianceRoomEntryScore.policy(c,room);
             if(p!=null){
                 if(p.clubId()!=club)throw new Rejected("target alliance changed");
                 p.require(c,account);
             }else{
-                Map<String,Object> immutable=new com.aoo.bcg.common.serialization.DomainJsonDecoder(json).decode(rules,
-                  new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>() {},
-                  com.aoo.bcg.common.serialization.DomainJsonDecoder::requireDocument);
                 AllianceRoomEntryScore.requireJoin(c,club,template==null?"default":template,account,immutable);
             }
         }catch(HallError e){throw new Rejected("Hall denied this seat ("+e.code()+")");}

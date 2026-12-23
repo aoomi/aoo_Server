@@ -15,38 +15,39 @@ import java.util.List;
 import java.util.Map;
 
 class ClubDispatchIntegrationTest {
-    @Test void clubDispatchCommitsCreateJoinAuditAndMemberProjection() throws Exception {
+    @Test void clubDispatchCommitsCreateSelfJoinAndMemberProjection() throws Exception {
         JdbcDataSource source = new JdbcDataSource();
         source.setURL("jdbc:h2:mem:club_dispatch;MODE=MySQL;DB_CLOSE_DELAY=-1");
         source.setUser("sa");
         schema(source);
         Clock clock = Clock.fixed(Instant.parse("2026-09-01T00:00:00Z"), ZoneOffset.UTC);
         JdbcHallWebSocketDispatcher dispatcher = new JdbcHallWebSocketDispatcher(
-                source, new ObjectMapper().findAndRegisterModules(), clock);
+                source, new ObjectMapper().findAndRegisterModules(), clock, null, null,
+                new com.aoo.bcg.club.ClubCreatePolicy("ROOM_CARD", true, 500, true, 100, 1, "a".repeat(64)));
 
         ConnectionIdentity owner = new ConnectionIdentity(700, "owner-device", "https://game.example", "owner-page");
         try (Connection c = source.getConnection(); var s = c.createStatement()) {
-            s.execute("INSERT INTO aoo_currency_balance(player_id,currency,currency_scope_id,balance,version,updated_at) VALUES(700,'CRYSTAL',0,10000,0,CURRENT_TIMESTAMP(3))");
+            s.execute("INSERT INTO aoo_currency_balance(player_id,currency,currency_scope_id,balance,version,updated_at) VALUES(700,'ROOM_CARD',0,10000,0,CURRENT_TIMESTAMP(3))");
         }
         Object created = dispatcher.dispatch(owner, frame("create-1", 1, "club.CClubCreate",
                 Map.of("clubName", "Dispatch Circle")));
         assertInstanceOf(Map.class, created);
         long clubId = ((Number) ((Map<?, ?>) created).get("id")).longValue();
-        assertEquals(9900L, ((Number) ((Map<?, ?>) created).get("diamond")).longValue());
+        assertFalse(((Map<?, ?>) created).containsKey("diamond"));
         assertEquals(9900L, ((Number) ((Map<?, ?>) created).get("roomCard")).longValue());
         Object replay = dispatcher.dispatch(owner, frame("create-1", 1, "club.CClubCreate",
                 Map.of("clubName", "Dispatch Circle")));
         assertEquals(clubId, ((Number) ((Map<?, ?>) replay).get("id")).longValue());
-        assertEquals(9900L, ((Number) ((Map<?, ?>) replay).get("diamond")).longValue());
+        assertEquals(9900L, ((Number) ((Map<?, ?>) replay).get("roomCard")).longValue());
         try (Connection c = source.getConnection();
-             var q = c.prepareStatement("SELECT balance FROM aoo_currency_balance WHERE player_id=700 AND currency='CRYSTAL' AND currency_scope_id=0")) {
+             var q = c.prepareStatement("SELECT balance FROM aoo_currency_balance WHERE player_id=700 AND currency='ROOM_CARD' AND currency_scope_id=0")) {
             try (var rows = q.executeQuery()) {
                 assertTrue(rows.next());
                 assertEquals(9900L, rows.getLong(1));
             }
         }
         try (Connection c = source.getConnection();
-             var q = c.prepareStatement("SELECT delta,balance_after,reason_code FROM aoo_ledger WHERE business_id='legacy-wss:club.CClubCreate.billing:create-1'")) {
+             var q = c.prepareStatement("SELECT delta,balance_after,reason_code FROM aoo_ledger WHERE business_id='legacy-wss:club.CClubCreate.700:create-1.billing'")) {
             try (var rows = q.executeQuery()) {
                 assertTrue(rows.next());
                 assertEquals(-100L, rows.getLong(1));
@@ -71,17 +72,20 @@ class ClubDispatchIntegrationTest {
         }
 
         ConnectionIdentity applicant = new ConnectionIdentity(701, "applicant-device", "https://game.example", "applicant-page");
-        Object join = dispatcher.dispatch(applicant, frame("join-1", 1, "club.CClubJoin",
-                Map.of("clubSign", clubId)));
-        assertEquals(16, ((Number) ((Map<?, ?>) join).get("joinStatus")).intValue());
-        Object pending = dispatcher.dispatch(owner, frame("pending-1", 3, "club.CClubGetMemberManage",
-                Map.of("clubId", clubId, "pageType", 1, "pageNum", 1)));
-        assertInstanceOf(List.class, pending);
-        assertEquals(701L, ((Number) ((Map<?, ?>) ((List<?>) pending).get(0)).get("pid")).longValue());
-
-        dispatcher.dispatch(owner, frame("approve-1", 4, "club.CClubChangePlayerStatus",
-                Map.of("clubId", clubId, "pid", 701, "status", 4)));
-        Object applicantList = dispatcher.dispatch(applicant, frame("list-2", 2, "club.CGetClubListMin", Map.of()));
+        var service = new com.aoo.bcg.club.JdbcClubService(source,new ObjectMapper().findAndRegisterModules(),clock);
+        var invite = service.invite("invite-701",clubId,700,701,60);
+        var received = (Map<?,?>) dispatcher.dispatch(applicant,frame("invites",1,"club.CClubInvited",Map.of()));
+        var items = (List<?>) received.get("items");
+        assertEquals(1,items.size());
+        assertEquals(invite.token(),((Map<?,?>)items.getFirst()).get("token"));
+        assertEquals(List.of(),((Map<?,?>)dispatcher.dispatch(owner,frame("other",3,"club.CClubInvited",Map.of("pid",701)))).get("items"));
+        Object join = dispatcher.dispatch(applicant, frame("join-1", 2, "club.CClubJoin",Map.of("clubSign",clubId)));
+        assertEquals(0, ((Number) ((Map<?, ?>) join).get("joinStatus")).intValue());
+        var roster=(List<?>) dispatcher.dispatch(owner,frame("members",4,"club.CClubGetMemberManage",Map.of("clubId",clubId,"pageNum",1)));
+        assertEquals(List.of(700L,701L),roster.stream().map(row -> ((Number)((Map<?,?>) row).get("pid")).longValue()).sorted().toList());
+        assertThrows(IllegalArgumentException.class, () -> dispatcher.dispatch(owner,frame("obsolete",5,
+                "club.CClubChangePlayerStatus",Map.of("clubId",clubId,"pid",701,"status",4))));
+        Object applicantList = dispatcher.dispatch(applicant, frame("list-2", 3, "club.CGetClubListMin", Map.of()));
         assertInstanceOf(List.class, applicantList);
         assertFalse(((List<?>) applicantList).isEmpty());
         try (Connection c = source.getConnection();
@@ -103,14 +107,15 @@ class ClubDispatchIntegrationTest {
         schema(source);
         Clock clock = Clock.fixed(Instant.parse("2026-09-01T01:00:00Z"), ZoneOffset.UTC);
         JdbcHallWebSocketDispatcher dispatcher = new JdbcHallWebSocketDispatcher(
-                source, new ObjectMapper().findAndRegisterModules(), clock);
+                source, new ObjectMapper().findAndRegisterModules(), clock, null, null,
+                new com.aoo.bcg.club.ClubCreatePolicy("ROOM_CARD", true, 500, true, 100, 1, "a".repeat(64)));
 
         ConnectionIdentity owner = new ConnectionIdentity(800, "owner-device", "https://game.example", "union-owner-page");
         ConnectionIdentity applicant = new ConnectionIdentity(801, "applicant-device", "https://game.example", "union-applicant-page");
         try (Connection c = source.getConnection(); var s = c.createStatement()) {
             s.execute("INSERT INTO aoo_currency_balance(player_id,currency,currency_scope_id,balance,version,updated_at) VALUES"
-                    + "(800,'CRYSTAL',0,10000,0,CURRENT_TIMESTAMP(3)),"
-                    + "(801,'CRYSTAL',0,10000,0,CURRENT_TIMESTAMP(3))");
+                    + "(800,'ROOM_CARD',0,10000,0,CURRENT_TIMESTAMP(3)),"
+                    + "(801,'ROOM_CARD',0,10000,0,CURRENT_TIMESTAMP(3))");
         }
 
         Object ownerClub = dispatcher.dispatch(owner, frame("owner-club", 1, "club.CClubCreate",
@@ -160,14 +165,14 @@ class ClubDispatchIntegrationTest {
                 1_787_936_400_000L + seq, Map.of("action", action, "payload", payload));
     }
 
-    private static void schema(JdbcDataSource source) throws Exception {
+    static void schema(JdbcDataSource source) throws Exception {
         try (Connection c = source.getConnection(); var s = c.createStatement()) {
             s.execute("CREATE TABLE aoo_club_state(club_id BIGINT PRIMARY KEY,state_json CLOB NOT NULL,row_version BIGINT NOT NULL,updated_at TIMESTAMP NOT NULL)");
             s.execute("CREATE TABLE aoo_club_write_idempotency(scope_key VARCHAR(160) PRIMARY KEY,response_json CLOB NOT NULL,created_at TIMESTAMP NOT NULL)");
             s.execute("CREATE TABLE aoo_club_member(club_id BIGINT NOT NULL,player_id BIGINT NOT NULL,member_status VARCHAR(16) NOT NULL,member_role VARCHAR(16) NOT NULL,online TINYINT NOT NULL DEFAULT 0,profile_payload CLOB NOT NULL,joined_at TIMESTAMP NOT NULL,updated_at TIMESTAMP NOT NULL,PRIMARY KEY(club_id,player_id))");
             s.execute("CREATE TABLE aoo_club_ledger(club_id BIGINT NOT NULL,business_key VARCHAR(160) NOT NULL,player_id BIGINT NOT NULL,amount DECIMAL(20,4) NOT NULL,reason VARCHAR(160) NOT NULL,created_at TIMESTAMP NOT NULL,PRIMARY KEY(club_id,business_key))");
             s.execute("CREATE TABLE aoo_currency_catalog(currency_code VARCHAR(32) PRIMARY KEY,scope_type VARCHAR(16) NOT NULL,status VARCHAR(16) NOT NULL)");
-            s.execute("INSERT INTO aoo_currency_catalog(currency_code,scope_type,status) VALUES('CRYSTAL','GLOBAL','ACTIVE')");
+            s.execute("INSERT INTO aoo_currency_catalog(currency_code,scope_type,status) VALUES('ROOM_CARD','GLOBAL','ACTIVE')");
             s.execute("CREATE TABLE aoo_currency_balance(player_id BIGINT NOT NULL,currency VARCHAR(32) NOT NULL,currency_scope_id BIGINT NOT NULL DEFAULT 0,balance BIGINT NOT NULL DEFAULT 0,version BIGINT NOT NULL DEFAULT 0,updated_at TIMESTAMP NOT NULL,PRIMARY KEY(player_id,currency,currency_scope_id))");
             s.execute("CREATE TABLE aoo_ledger(ledger_id BIGINT PRIMARY KEY,business_id VARCHAR(128) UNIQUE,player_id BIGINT NOT NULL,currency VARCHAR(32) NOT NULL,currency_scope_id BIGINT NOT NULL DEFAULT 0,delta BIGINT NOT NULL,balance_after BIGINT NOT NULL,reason_code VARCHAR(64) NOT NULL,entry_status VARCHAR(16) NOT NULL,channel_code VARCHAR(32) NOT NULL,created_at TIMESTAMP NOT NULL)");
         }

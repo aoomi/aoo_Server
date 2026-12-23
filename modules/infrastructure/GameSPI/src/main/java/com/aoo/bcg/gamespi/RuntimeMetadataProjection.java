@@ -23,7 +23,7 @@ public final class RuntimeMetadataProjection {
         SIGNED_CANONICAL,
         VERIFIED_LOCAL_MIRROR
     }
-    public static final int REQUIRED_ROW_COUNT = 32;
+    public static final int REQUIRED_ROW_COUNT = GameIdentityPolicy.CURRENT_IDENTITY_COUNT;
     public static final List<String> REQUIRED_FIELDS = List.of(
             "snapshotSchemaVersion", "cardCodecVersion", "eventInterpreterVersion",
             "protocolVersion", "contractVersion", "sourceHash", "releaseId", "indexGeneration");

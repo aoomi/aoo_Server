@@ -39,7 +39,7 @@ public final class GameRegistry {
         GameDescriptor descriptor = provider.descriptor();
         if (mode == RegistrationMode.PRODUCTION) {
             GameIdentityPolicy.requireProduction(descriptor);
-            if (ChengduMahjongIdentity.find(descriptor).filter(ChengduMahjongIdentity.NUMBERED::equals).isPresent()) {
+            if (MahjongIdentity.find(descriptor).isPresent()) {
                 GameIdentityPolicy.requireCurrentPublished(descriptor.gameId(),descriptor.version());
             }
         }

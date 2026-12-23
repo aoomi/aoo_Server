@@ -11,8 +11,6 @@ import cenum.mj.OpType;
 import jsproto.c2s.cclass.mj.NextOpType;
 import org.apache.commons.collections4.CollectionUtils;
 
-import java.util.ArrayList;
-import java.util.List;
 
 
 public class MJTemplateSetPosMgr extends AbsMJSetPosMgr {

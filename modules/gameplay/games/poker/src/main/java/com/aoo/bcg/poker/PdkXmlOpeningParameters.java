@@ -91,7 +91,6 @@ final class PdkXmlOpeningParameters {
         }
         if(has(byType,152))out.put("tripleWithoutAttachmentTiming",timing(byType,152));
         out.put("selectBankerEveryRound",has(byType,119));
-        out.put("mustBeatWhenPossible",has(byType,105));
         out.put("compareTripleAttachments",flag(byType,117));
         Integer four = byType.containsKey("159") ? parameters(byType,159,159,1).getFirst() : null;
         out.put("fourAttachmentMode",PdkPublishedRuleOptions.fourAttachmentFrom5200(four).name());
@@ -105,15 +104,17 @@ final class PdkXmlOpeningParameters {
         out.put("allowAirplaneWithTwo",has(types,182));
         out.put("airplaneWithoutAttachmentTiming",timing(types,157));
         out.put("allowTerminalAttachmentShortage",false);
-        out.put("allowFourWithThree",false);out.put("allowFourBombWithOne",false);
+        if(flag(types,187))out.put("allowTerminalAirplaneFewerWings",true);
+        out.put("allowFourWithThree",flag(types,185));out.put("allowFourBombWithOne",false);
         out.put("allowSpecialTripleBombWithOne",false);out.put("allowConsecutiveBomb",has(types,120));
         out.put("specialTripleBombRanks",has(types,171)?array(types,171).subList(0,array(types,171).size()-1):List.of());
         out.put("forceHighestSingleAgainstReportedSingle",has(types,122));
         out.put("forceHighestPairAgainstReportedPair",has(types,123));
         out.put("playedCardVisibility",first(types,183)==2?"ALL_IN_ORDER":"LAST_ONLY");
         List<Integer> first=has(types,181)?array(types,181):List.of();
-        if(first.isEmpty())out.put("firstLead",PokerRuleProfile.FirstLead.MINIMUM_CARD_HOLDER.name());
-        else out.put("requiredFirstCard",first.get(0));
+        if(flag(types,186))out.put("firstLead",PokerRuleProfile.FirstLead.RANDOM_FIRST_ROUND.name());
+        else if(first.isEmpty())out.put("firstLead",PokerRuleProfile.FirstLead.MINIMUM_CARD_HOLDER.name());
+        if(!first.isEmpty())out.put("requiredFirstCard",first.get(0));
         out.put("requiredFirstCardRounds",first.isEmpty()?0:first.get(1));
         score(out,types,100,"spring");score(out,types,101,"reverseSpring");
         List<Integer> bomb=array(types,160);
@@ -130,7 +131,8 @@ final class PdkXmlOpeningParameters {
         if(has(types,106))initial.add("FOUR_ACES");
         if(has(types,107)){
             initial.add("FOUR_CONFIGURED_RANK");
-            out.put("fourOfKindPatternRanks",List.of(((Number)((List<?>)out.get("deckCards")).getFirst()).intValue()%100));
+            int rank = fourRank(array(types,107), (int)out.get("cardsPerPlayer"), (List<?>)out.get("deckCards"));
+            out.put("fourOfKindPatternRanks",List.of(rank));
         }
         var names=List.of("ALL_SINGLES","FULL_STRAIGHT","FULL_CONSECUTIVE_PAIRS","ALL_PAIRS","ALL_BLACK","ALL_RED","ALL_BIG","ALL_SMALL");
         for(int i=0;i<names.size();i++)if(flag(types,108+i))initial.add(names.get(i));
@@ -148,6 +150,20 @@ final class PdkXmlOpeningParameters {
         out.put("settlementPresentation",first(types,64)==0?"FLOATING":"POPUP");
         out.put("entryMode",first(types,65)==0?"PARTICIPANT":"OBSERVER");
     }
+    static int fourRank(List<Integer> mapping, int cards, List<?> deck) {
+        // A frozen single-value rule denotes the original deck-relative pattern.
+        if (mapping.size() == 1) return ((Number)deck.getFirst()).intValue() % 100;
+        if (mapping.size() != 4) throw new IllegalArgumentException("Invalid four-rank mapping");
+        Map<Integer,Integer> ranks = Map.of(mapping.get(0), mapping.get(1), mapping.get(2), mapping.get(3));
+        if (!ranks.keySet().equals(Set.of(8,10)) || !ranks.containsKey(cards)
+                || ranks.values().stream().anyMatch(rank -> rank < 3 || rank > 15))
+            throw new IllegalArgumentException("Invalid four-rank hand size or rank");
+        int rank = ranks.get(cards);
+        if (deck.stream().filter(card -> ((Number)card).intValue()%100 == rank).count() != 4)
+            throw new IllegalArgumentException("Four-rank pattern outside configured deck");
+        return rank;
+    }
+
     private static void score(Map<String,Object> out,Map<?,?> types,int type,String prefix){
         if(!has(types,type)){out.put(prefix+"Mode","DISABLED");out.put(prefix+"Value",0);return;}
         List<Integer> a=array(types,type);out.put(prefix+"Mode",a.get(0)==1?"FIXED":"HAND_TABLE");out.put(prefix+"Value",a.get(1));
@@ -155,7 +171,7 @@ final class PdkXmlOpeningParameters {
         out.put(prefix+"AppliesToAllLosers",type==100||a.size()>3&&a.get(3)==1);
     }
     private static String attachment(Map<?,?> types,int type){return !has(types,type)?"DISABLED":first(types,type)==2?"EITHER_MATCH_SHAPE":"EITHER";}
-    private static String timing(Map<?,?> types,int type){return !has(types,type)?"DISABLED":first(types,type)==2?"ANYTIME":first(types,type)==1?"FINAL_ONLY":"DEALER_RESPONSE_OR_FINAL";}
+    private static String timing(Map<?,?> types,int type){return !has(types,type)||first(types,type)==3?"DISABLED":first(types,type)==2?"ANYTIME":first(types,type)==1?"FINAL_ONLY":"DEALER_RESPONSE_OR_FINAL";}
     private static boolean has(Map<?,?> types,int key){return types.containsKey(Integer.toString(key));}
     private static int first(Map<?,?> types,int key){return array(types,key).getFirst();}
     private static List<Integer> array(Map<?,?> types,int key){

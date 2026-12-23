@@ -40,7 +40,7 @@ final class LocalMirrorJdbcHallCatalogIntegrationTest {
                 source, new ObjectMapper().findAndRegisterModules(), Clock.systemUTC(), authority, projection);
 
         List<Map<String, Object>> catalog = repository.catalog("ALL", "3.8.8");
-        assertEquals(32, catalog.size());
+        assertEquals(33, catalog.size());
         for (Map<String, Object> game : catalog) {
             long gameId = ((Number) game.get("gameId")).longValue();
             String playVersion = String.valueOf(game.get("playVersion"));

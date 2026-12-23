@@ -1,7 +1,7 @@
 package com.aoo.bcg.bootstrap;
 
 import ww.jointdebuggingrobot.*;
-import ww.jointdebuggingrobot.mahjong.ChengduMahjongRobot;
+import ww.jointdebuggingrobot.mahjong.MahjongRobot;
 import ww.jointdebuggingrobot.paodekuai.ChengduPaoDeKuaiRobot;
 import com.aoo.bcg.gamespi.*;
 import com.aoo.bcg.lobby.XmlGameConfigurationRepository;
@@ -21,10 +21,10 @@ final class JointDebuggingRobotFlowTest {
         final java.time.Instant created=clock.instant();final int capacity;
         AuthoritativeGameSession session;int joins,commands;
         Port(int game,int players)throws Exception{
-            this.game=game;this.version="chengdu"+game+"-v1.0.0";this.room=970000+game;this.capacity=players;
+            this.game=game;this.version=(game==1000?"mahjong":"chengdu")+game+"-v1.0.0";this.room=970000+game;this.capacity=players;
             Path root=Path.of("").toAbsolutePath();while(root!=null&&!Files.exists(root.resolve("config/xml/chessGame_1_allgame.xml")))root=root.getParent();assertNotNull(root);
             var config=Path.of(System.getProperty("aoo.robot.test.xml",root.resolve("config/xml").toString()));var xml=new XmlGameConfigurationRepository(config,config.resolve("chessGame_1_allgame.xml"),json);
-            var selected=new LinkedHashMap<String,Object>();selected.put(game==1001?"playerNum":"playerCount",players);if(game==2001&&players==3)selected.put("cutPoker",false);
+            var selected=new LinkedHashMap<String,Object>();selected.put(game==1000?"playerNum":"playerCount",players);if(game==2001&&players==3)selected.put("cutPoker",false);
             var gameConfig=xml.require(game,null,version,"3.8.8");
             if(gameConfig.configuration().containsKey("xmlGroupData")){
                 selected.clear();var ui=(Map<?,?>)gameConfig.configuration().get("ui");
@@ -32,16 +32,16 @@ final class JointDebuggingRobotFlowTest {
                     var field=(Map<?,?>)raw;for(Object optionRaw:(List<?>)field.get("options")){
                         var option=(Map<?,?>)optionRaw;var parameters=(List<?>)option.get("parameters");
                         if(((Number)option.get("runtimeType")).intValue()==10&&((Number)parameters.get(0)).intValue()==players
-                            &&((Number)parameters.get(1)).intValue()==(game==1001?13:16)){
+                            &&((Number)parameters.get(1)).intValue()==(game==1000?13:16)){
                             selected.put(String.valueOf(field.get("key")),option.get("value"));break;
                         }
                     }
                 }
             }
             var rules=xml.normalize(gameConfig,selected);
-            var descriptor=new GameDescriptor(game,"chengdu"+game,"robot regression",game==1001?GameCategory.MAHJONG:GameCategory.POKER,
-                game==1001?"mahjong:xue-zhan":"poker:pao-de-kuai",RegionScope.CITY,"Sichuan","Chengdu",version);
-            provider=game==1001?com.aoo.bcg.mahjong.MahjongCatalogRuntimeRegistry.providerFor(descriptor).orElseThrow():
+            var descriptor=new GameDescriptor(game,(game==1000?"mahjong":"chengdu")+game,"robot regression",game==1000?GameCategory.MAHJONG:GameCategory.POKER,
+                game==1000?"mahjong:xue-zhan":"poker:pao-de-kuai",RegionScope.CITY,"SC","CD",version);
+            provider=game==1000?com.aoo.bcg.mahjong.MahjongCatalogRuntimeRegistry.providerFor(descriptor).orElseThrow():
                 com.aoo.bcg.poker.PokerFamilyProviderFactories.providerFor(descriptor).orElseThrow();
             session=provider.roomFactory().create(new RoomCreationContext(room,OWNER,rules)).requireAuthoritativeSession();
             if(session instanceof RoomAdmissionAuthority admission)admission.admitParticipant(OWNER,0,new RoomAdmissionAuthority.Admission("198.18.0.250",10.0,104.0));
@@ -73,7 +73,7 @@ final class JointDebuggingRobotFlowTest {
     }
     private void play(int game,int players)throws Exception{
         var port=new Port(game,players);var store=new JointDebuggingRobotManagerTest.Store();var pool=new RobotPool(store,8);
-        RobotGameDriver driver=game==1001?new ChengduMahjongRobot():new ChengduPaoDeKuaiRobot();
+        RobotGameDriver driver=game==1000?new MahjongRobot():new ChengduPaoDeKuaiRobot();
         var manager=new JointDebuggingRobotManager(pool,port,port.clock,Map.of(game,driver));
         manager.tick(port.room);assertEquals(0,port.joins);port.clock.now=port.clock.now.plusSeconds(5);
         boolean recovered=false;
@@ -87,9 +87,9 @@ final class JointDebuggingRobotFlowTest {
             }
             var context=port.context(OWNER,0);
             var view=context.view();
-            if(game==1001&&!room.started()&&room.players().size()==players
+            if(game==1000&&!room.started()&&room.players().size()==players
                 &&RobotGameDriver.integers(view.get("readySeats")).size()==players){
-                port.command(OWNER,0,new RobotGameDriver.Action("mahjong.chengdu1001.dispatch",Map.of("action","start","payload",Map.of())));
+                port.command(OWNER,0,new RobotGameDriver.Action("mahjong.mahjong1000.dispatch",Map.of("action","start","payload",Map.of())));
             }else{
                 var action=driver.next(context);if(action.isPresent())port.command(OWNER,0,action.get());
             }
@@ -100,6 +100,6 @@ final class JointDebuggingRobotFlowTest {
     }
     @Test void twoPlayerPaoDeKuaiCompletesEightRoundsAndReturnsItsRobot()throws Exception{play(2001,2);}
     @Test void threePlayerPaoDeKuaiCompletesEightRoundsAndReturnsItsRobots()throws Exception{play(2001,3);}
-    @Test void twoPlayerMahjongCompletesEightRoundsAndReturnsItsRobot()throws Exception{play(1001,2);}
-    @Test void fourPlayerMahjongCompletesEightRoundsAndReturnsItsRobots()throws Exception{play(1001,4);}
+    @Test void twoPlayerMahjongCompletesEightRoundsAndReturnsItsRobot()throws Exception{play(1000,2);}
+    @Test void fourPlayerMahjongCompletesEightRoundsAndReturnsItsRobots()throws Exception{play(1000,4);}
 }

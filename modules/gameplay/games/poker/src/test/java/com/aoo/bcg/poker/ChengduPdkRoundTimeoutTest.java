@@ -195,7 +195,9 @@ final class ChengduPdkRoundTimeoutTest {
         saved.put("state", new PokerTurnState(hands, seat, null, -1, java.util.Set.of(), false, -1));
         saved.remove(CLOCK); // Simulate a room already in progress when upgraded.
         var room = restored(saved);
-        command(room, "play", OWNER + seat, seat, Map.of("cards", List.of(lastCard)));
+        command(room, "play", OWNER + seat, seat, Map.of("cards", List.of(lastCard),
+                "expectedStateVersion", room.stateVersion(), "trickId", room.authoritativeState().get("trickId"),
+                "operationId", room.operationDeadline().operationId()));
         assertEquals("FINISHED", room.viewFor(OWNER).get("phase"));
         assertEquals(true, room.authoritativeState().get("roundScored"));
         assertFalse(room.authoritativeState().containsKey(CLOCK));

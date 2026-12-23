@@ -62,26 +62,7 @@ public class SCJYMJAnGangCardImpl implements OpCard {
     public boolean doOpCard(AbsMJSetPos mSetPos, int cardID) {
         int type = cardID / 100;
         SCJYMJSetPos jPos = (SCJYMJSetPos) mSetPos;
-        if (jPos.isTing()) {
-            List<MJCard> allCards = mSetPos.allCards();
-            boolean allow = false;
-            List<MJCard> tempCards = new ArrayList<>(allCards);
-            List<MJCard> gangCards = new ArrayList<>();
-            for (MJCard cardTemp : tempCards) {
-                if (cardTemp.getType() == type) {
-                    gangCards.add(cardTemp);
-                }
-            }
-            tempCards.removeAll(gangCards);
-            List<Integer> tingCards = MJFactory.getTingCard(mSetPos.getmActMrg()).checkTingCard(mSetPos, tempCards);
-            if (tingCards.size() > 0) {
-                allow = true;
-            }
-            if (!allow) {
-                return false;
-            }
-
-        }
+        if (!GangListeningCheck.allows(jPos, type)) return false;
         boolean ret = false;
         List<Integer> publicCard = new ArrayList<>();
         int fromPos = mSetPos.getPosID();

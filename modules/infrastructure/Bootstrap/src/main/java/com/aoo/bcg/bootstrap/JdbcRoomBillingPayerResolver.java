@@ -39,10 +39,16 @@ public final class JdbcRoomBillingPayerResolver implements JdbcRoomChargeCoordin
         var source = load(connection, subject.sourceClubId());
         requireMember(source, subject.initiatingActorId());
         long union = currentUnion(source);
+        if (templateEntry && union > 0) {
+            var registry = unionRegistry(connection, source, union);
+            if (createContext(registry, templateCode, true, union) != Context.UNION)
+                throw new SecurityException("active alliance template required");
+            return new CreatePayer(owner(registry), Context.UNION, Payer.UNION);
+        }
         Context context = createContext(source, templateCode, templateEntry, union);
         return context == Context.CLUB
                 ? new CreatePayer(owner(source), Context.CLUB, Payer.CLUB)
-                : new CreatePayer(unionOwner(connection, source, union), Context.UNION, Payer.UNION);
+                : new CreatePayer(owner(unionRegistry(connection, source, union)), Context.UNION, Payer.UNION);
     }
 
     // A verified ordinary template remains a club room even after the club
@@ -56,6 +62,8 @@ public final class JdbcRoomBillingPayerResolver implements JdbcRoomChargeCoordin
             return union == 0 ? Context.CLUB : Context.UNION;
         if (templates.size() != 1) throw new SecurityException("unambiguous server room template required");
         var template = templates.getFirst();
+        if (templateEntry && optionalSetting(source, "templateStatus."+template.index()) != 0)
+            throw new SecurityException("disabled room template");
         Object marker = source.settings().get("templateScope."+template.index());
         if ("CLUB".equals(marker)) return Context.CLUB;
         if (marker != null) {
@@ -108,7 +116,7 @@ public final class JdbcRoomBillingPayerResolver implements JdbcRoomChargeCoordin
         var source=load(c,subject.sourceClubId());
         requireMember(source,subject.initiatingActorId());
         if(operation.context()==Context.CLUB)return owner(source);
-        return unionOwner(c,source,setting(source,"unionId"));
+        return owner(unionRegistry(c,source,setting(source,"unionId")));
     }
     private static void requireTransaction(Connection c)throws SQLException{
         Objects.requireNonNull(c);
@@ -117,13 +125,13 @@ public final class JdbcRoomBillingPayerResolver implements JdbcRoomChargeCoordin
     private static void requireMember(JdbcClubService.State source,long actor){
         if(!source.members().containsKey(actor))throw new SecurityException("active organization member required");
     }
-    private long unionOwner(Connection c,JdbcClubService.State source,long union)throws SQLException{
+    private JdbcClubService.State unionRegistry(Connection c,JdbcClubService.State source,long union)throws SQLException{
         long ownerClubId=setting(source,"unionOwnerClubId"),unionOwner=setting(source,"unionOwnerId");
         var ownerClub=ownerClubId==source.id()?source:load(c,ownerClubId);
         long actualOwner=owner(ownerClub);
         if(setting(ownerClub,"unionId")!=union||setting(ownerClub,"unionOwnerClubId")!=ownerClub.id()
                 ||setting(ownerClub,"unionOwnerId")!=actualOwner||unionOwner!=actualOwner)throw new SecurityException("union ownership mismatch");
-        return actualOwner;
+        return ownerClub;
     }
     private JdbcClubService.State load(Connection c,long id)throws SQLException{
         try(var query=c.prepareStatement("SELECT state_json FROM aoo_club_state WHERE club_id=? FOR UPDATE")){

@@ -6,7 +6,8 @@ import com.aoo.bcg.hall.http.HallError;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.w3c.dom.Element;
-import com.aoo.bcg.gamespi.ChengduMahjongIdentity;
+import com.aoo.bcg.gamespi.MahjongIdentity;
+import com.aoo.bcg.gamespi.ChengduPdkIdentity;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.nio.file.Files;
@@ -43,7 +44,7 @@ public final class XmlGameConfigurationRepository {
     }
     /** Kept for room-authority binaries that route XML-backed room snapshots. */
     public static boolean migratedGame(long gameId) {
-        return gameId == 1000 || gameId == 1001 || gameId == 2001 || gameId == 2003;
+        return gameId == 1000 || gameId == 2001 || gameId == 2003 || gameId == 3000;
     }
     public static XmlGameConfigurationRepository configured(ObjectMapper json) {
         String mode=System.getProperty(RuntimeConfigKey.HALL_CONFIGURATION_SOURCE.canonicalName(),System.getenv().getOrDefault("HALL_CONFIGURATION_SOURCE","database"));
@@ -110,12 +111,15 @@ public final class XmlGameConfigurationRepository {
             Map<Long,Game> loaded=new LinkedHashMap<>();
             Set<Integer> mappedLegacy=new HashSet<>();
             Element mappingRoot=read(mapping);
-            List<Element> entries=new ArrayList<>(children(mappingRoot,"game"));
-            entries.addAll(children(mappingRoot,"sample").stream().filter(e->e.hasAttribute("gameId")).toList());
+            List<Element> entries=new ArrayList<>();
+            for(var node=mappingRoot.getFirstChild();node!=null;node=node.getNextSibling())
+                if(node instanceof Element entry && (entry.getTagName().equals("game")
+                        || entry.getTagName().equals("sample") && entry.hasAttribute("gameId"))) entries.add(entry);
             for(Element entry:entries) {
                 if(entry.hasAttribute("isActive")?!"1".equals(entry.getAttribute("isActive")):!bool(entry,"enabled"))continue;
                 int oldKey=integer(entry,entry.hasAttribute("legacyKey")?"legacyKey":"key");
-                if(!mappedLegacy.add(oldKey))throw invalid("duplicate legacy mapping "+oldKey);
+                boolean split = splitChengdu(entry,oldKey);
+                if((!split || entry.getTagName().equals("sample")) && !mappedLegacy.add(oldKey))throw invalid("duplicate legacy mapping "+oldKey);
                 Element old=legacy.get(oldKey);
                 if(old==null)throw invalid("unknown legacy game "+oldKey);
                 if(oldKey!=integer(old,"area")*10000+integer(old,"type"))throw invalid("legacy identity mismatch "+oldKey);
@@ -126,6 +130,31 @@ public final class XmlGameConfigurationRepository {
             games=Collections.unmodifiableMap(loaded);
         } catch(HallError error) { throw error; }
         catch(Exception error) { throw new IllegalStateException("cannot load NewServer XML configuration",error); }
+    }
+
+    static boolean splitChengdu(Element entry,int legacyKey) {
+        if (!entry.hasAttribute("fixedPlayers")) return false;
+        long id=Long.parseLong(required(entry,"gameId"));
+        var pdk=ChengduPdkIdentity.find(id,entry.getAttribute("gameCode"),entry.getAttribute("playVersion"));
+        if(pdk.isPresent()) {
+            var identity=pdk.get();
+            if(legacyKey!=10005 || integer(entry,"ruleTable")!=identity.table() || integer(entry,"fixedPlayers")!=identity.players()
+                    || integer(entry,"roomCardTable")!=7000 || !ChengduPdkIdentity.FAMILY.equals(entry.getAttribute("familyCode"))
+                    || !ChengduPdkIdentity.REGION.equals(entry.getAttribute("classificationRegionCode"))
+                    || !"CITY".equals(entry.getAttribute("regionScope"))
+                    || !ChessGroupConfiguration.FORMAT.equals(entry.getAttribute("format")))
+                throw invalid("invalid Chengdu PDK split configuration");
+            return true;
+        }
+        var identity=MahjongIdentity.find(id,entry.getAttribute("gameCode"),entry.getAttribute("playVersion"))
+                .filter(value->value.fixedPlayers()>0).orElseThrow(()->invalid("unrecognized Chengdu split identity"));
+        if (legacyKey!=10001 || integer(entry,"ruleTable")!=id || integer(entry,"fixedPlayers")!=identity.fixedPlayers()
+                || integer(entry,"roomCardTable")!=6000 || !MahjongIdentity.FAMILY.equals(entry.getAttribute("familyCode"))
+                || !MahjongIdentity.REGION.equals(entry.getAttribute("classificationRegionCode"))
+                || !"CITY".equals(entry.getAttribute("regionScope"))
+                || !ChessGroupConfiguration.FORMAT.equals(entry.getAttribute("format")))
+            throw invalid("invalid Chengdu split configuration");
+        return true;
     }
 
     public List<Map<String,Object>> catalog(String region,String clientVersion) {
@@ -140,10 +169,15 @@ public final class XmlGameConfigurationRepository {
         return game != null && game.playVersion().equals(playVersion);
     }
 
+    static boolean isJintangKaoKao(long id, Object code, Object version) {
+        return id == 3000 && "jintang3000".equals(code) && "jintang3000-v1.0.0".equals(version);
+    }
+
     public static boolean isPinnedXmlIdentity(long gameId, Object code, Object playVersion) {
-        return gameId == 2001 && "chengdu2001".equals(code) && "chengdu2001-v1.0.0".equals(playVersion)
+        return ChengduPdkIdentity.legacy(gameId,code,playVersion) || ChengduPdkIdentity.find(gameId,code,playVersion).isPresent()
                 || gameId == 2003 && "liangshan2003".equals(code) && "liangshan2003-v1.0.0".equals(playVersion)
-                || ChengduMahjongIdentity.find(gameId, code, playVersion).isPresent();
+                || isJintangKaoKao(gameId, code, playVersion)
+                || MahjongIdentity.find(gameId, code, playVersion).isPresent();
     }
 
     public Game require(long id,String region,String play,String clientVersion) {
@@ -165,7 +199,14 @@ public final class XmlGameConfigurationRepository {
         return List.copyOf(regions.values());
     }
 
+    @SuppressWarnings("unchecked")
     public Map<String,Object> normalize(Game game,Map<String,Object> submitted) {
+        var common=sharedOpeningRules.restrictions().select(game.id(),game.catalog().get("gameCode"),game.playVersion(),
+                (Map<String,Object>)game.configuration().get("ui"),true,submitted);
+        return common.lock(normalizeRegional(game,common.regional()));
+    }
+
+    private Map<String,Object> normalizeRegional(Game game,Map<String,Object> submitted) {
         if(game.configuration().containsKey("xmlGroupData"))return ChessGroupConfiguration.normalize(game,submitted);
         Map<String,Object> selected=LobbyRoomRuleSchemaValidator.validate(game.configuration().get("rules"),submitted,game.id(),game.playVersion());
         if(game.assignments().isEmpty()){
@@ -202,7 +243,9 @@ public final class XmlGameConfigurationRepository {
         long id=Long.parseLong(required(mapping,"gameId"));
         if(id<=0)throw invalid("gameId must be positive");
         String code=required(mapping,mapping.hasAttribute("gameCode")?"gameCode":"code"), play=required(mapping,"playVersion");
-        int table=old.hasAttribute("ruleTable")?integer(old,"ruleTable"):integer(old,"area")*100+integer(old,"type")*10;
+        int oldKey=integer(old,"key");
+        int table=splitChengdu(mapping,oldKey)?integer(mapping,"ruleTable")
+                :old.hasAttribute("ruleTable")?integer(old,"ruleTable"):integer(old,"area")*100+integer(old,"type")*10;
         Path groupFile=tableFile(root,"chessAreaRule",table);
         Map<Integer,Element> groups=index(read(groupFile),"group key");
         if(ChessGroupConfiguration.FORMAT.equals(mapping.getAttribute("format")))return ChessGroupConfiguration.load(root,mapping,groups,rules,json,sharedOpening);

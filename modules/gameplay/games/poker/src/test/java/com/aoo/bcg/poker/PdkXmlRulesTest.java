@@ -14,6 +14,49 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 final class PdkXmlRulesTest {
+    @Test void explicitBareTripleOffOverridesAttachmentFallbackAndKeepsOldSelection() {
+        var context = XmlFixture.load("liangshan2003", 700312, 100);
+        var opening = (Map<?,?>) context.immutableRules().asMap().get(PdkFrozenOpening.KEY);
+        var types = new LinkedHashMap<>((Map<?,?>)opening.get("valuesByType"));
+        var definitions = (Map<?,?>)opening.get("definitions");
+        var cards = List.of(108,208,308);
+        var finalHand = new PaoDeKuaiContext(false, 8, cards);
+        var enabled = PdkPublishedRuleOptions.apply(PdkXmlOpeningParameters.read(types,definitions),PdkStandardRules.defaults());
+        assertEquals("TRIPLE",new PaoDeKuaiRuleSet(enabled).recognize(cards,finalHand).type());
+        var off = new LinkedHashMap<Object,Object>();
+        off.putAll(types);
+        off.put("152",Map.of("ruleId",52003204,"type",152,"array",List.of(3)));
+        off.put("157",Map.of("ruleId",52003704,"type",157,"array",List.of(3)));
+        var disabled = PdkPublishedRuleOptions.apply(PdkXmlOpeningParameters.read(off,definitions),PdkStandardRules.defaults());
+        assertEquals(PaoDeKuaiConfig.PlayTiming.DISABLED,disabled.tripleWithoutAttachmentTiming());
+        assertThrows(IllegalArgumentException.class,()->new PaoDeKuaiRuleSet(disabled).recognize(cards,finalHand));
+        assertEquals(enabled.tripleAttachmentMode(),disabled.tripleAttachmentMode());
+        var airplane=List.of(108,208,308,109,209,309);
+        var planeContext=new PaoDeKuaiContext(false,8,airplane);
+        assertEquals("AIRPLANE",new PaoDeKuaiRuleSet(enabled).recognize(airplane,planeContext).type());
+        assertEquals(PaoDeKuaiConfig.PlayTiming.DISABLED,disabled.airplaneWithoutAttachmentTiming());
+        assertThrows(IllegalArgumentException.class,()->new PaoDeKuaiRuleSet(disabled).recognize(airplane,planeContext));
+        assertEquals(enabled.airplaneAttachmentMode(),disabled.airplaneAttachmentMode());
+    }
+
+    @Test void broaderFourWithTwoAllowsTwoCardsOrTwoPairsOnly() {
+        var context=XmlFixture.load("liangshan2003",700313,100);
+        var opening=(Map<?,?>)context.immutableRules().asMap().get(PdkFrozenOpening.KEY);
+        var types=new LinkedHashMap<Object,Object>((Map<?,?>)opening.get("valuesByType"));
+        var definitions=(Map<?,?>)opening.get("definitions");
+        var twoCards=List.of(108,208,308,408,109,110);
+        var twoPairs=List.of(108,208,308,408,109,209,110,210);
+        var oldConfig=PdkPublishedRuleOptions.apply(PdkXmlOpeningParameters.read(types,definitions),PdkStandardRules.defaults());
+        assertThrows(IllegalArgumentException.class,()->new PaoDeKuaiRuleSet(oldConfig).recognize(twoPairs,new PaoDeKuaiContext(false,8,twoPairs)));
+        types.put("159",Map.of("ruleId",52004001,"type",159,"array",List.of(0)));
+        var config=PdkPublishedRuleOptions.apply(PdkXmlOpeningParameters.read(types,definitions),PdkStandardRules.defaults());
+        var rules=new PaoDeKuaiRuleSet(config);
+        assertEquals("FOUR_WITH_TWO",rules.recognize(twoCards,new PaoDeKuaiContext(false,8,twoCards)).type());
+        assertEquals("FOUR_WITH_TWO_PAIRS",rules.recognize(twoPairs,new PaoDeKuaiContext(false,8,twoPairs)).type());
+        var notPairs=List.of(108,208,308,408,109,209,110,111);
+        assertThrows(IllegalArgumentException.class,()->rules.recognize(notPairs,new PaoDeKuaiContext(false,8,notPairs)));
+    }
+
     @Test void productionShuffleSeedIsServerOwnedAndRoomRulesCannotFixIt() {
         PdkGameProvider provider = XmlFixture.provider("chengdu2001");
         RoomCreationContext context = XmlFixture.load("chengdu2001",445566,10);

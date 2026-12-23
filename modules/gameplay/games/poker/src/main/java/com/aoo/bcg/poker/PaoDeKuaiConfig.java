@@ -18,7 +18,27 @@ public record PaoDeKuaiConfig(int minimumStraightLength, boolean allowTripleWith
         boolean forceHighestPairAgainstReportedPair, boolean allowSingle, boolean allowPair,
         int cardsPerPlayer, boolean allowConsecutiveBomb,
         Set<Integer> specialTripleBombRanks, PlayedCardVisibility playedCardVisibility,
+        PdkAdvancedRules advancedRules, boolean allowTerminalAirplaneFewerWings) {
+
+    public PaoDeKuaiConfig(int minimumStraightLength, boolean allowTripleWithPair,
+        boolean allowFourWithTwo, boolean allowFourWithThree,
+        Integer requiredFirstCard, boolean forceHighestSingleAgainstReportedSingle,
+        Integer specialTripleBombRank, boolean allowSpecialTripleBombWithOne,
+        boolean allowFourBombWithOne, int standardBombTier, int specialBombTier,
+        int fourBombWithOneTier, boolean allowTerminalAttachmentShortage,
+        int minimumPairRunLength, AttachmentMode tripleAttachmentMode,
+        AttachmentMode airplaneAttachmentMode, AttachmentMode fourAttachmentMode,
+        PlayTiming tripleWithoutAttachmentTiming, PlayTiming airplaneWithoutAttachmentTiming,
+        boolean allowAirplaneWithTwo, boolean compareTripleAttachments,
+        boolean forceHighestPairAgainstReportedPair, boolean allowSingle, boolean allowPair,
+        int cardsPerPlayer, boolean allowConsecutiveBomb,
+        Set<Integer> specialTripleBombRanks, PlayedCardVisibility playedCardVisibility,
         PdkAdvancedRules advancedRules) {
+        this(minimumStraightLength, allowTripleWithPair, allowFourWithTwo, allowFourWithThree, requiredFirstCard, forceHighestSingleAgainstReportedSingle,
+                specialTripleBombRank, allowSpecialTripleBombWithOne, allowFourBombWithOne, standardBombTier, specialBombTier, fourBombWithOneTier, allowTerminalAttachmentShortage,
+                minimumPairRunLength, tripleAttachmentMode, airplaneAttachmentMode, fourAttachmentMode, tripleWithoutAttachmentTiming, airplaneWithoutAttachmentTiming, allowAirplaneWithTwo,
+                compareTripleAttachments, forceHighestPairAgainstReportedPair, allowSingle, allowPair, cardsPerPlayer, allowConsecutiveBomb, specialTripleBombRanks, playedCardVisibility, advancedRules, false);
+    }
 
     public enum AttachmentMode {
         DISABLED(false, false, false, false),
@@ -130,6 +150,6 @@ public record PaoDeKuaiConfig(int minimumStraightLength, boolean allowTripleWith
                 airplaneWithoutAttachmentTiming, allowAirplaneWithTwo,
                 compareTripleAttachments, forceHighestPairAgainstReportedPair,
                 allowSingle, allowPair, value, allowConsecutiveBomb,
-                specialTripleBombRanks, playedCardVisibility, advancedRules);
+                specialTripleBombRanks, playedCardVisibility, advancedRules, allowTerminalAirplaneFewerWings);
     }
 }

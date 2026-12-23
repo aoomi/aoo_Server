@@ -23,7 +23,7 @@ public class CUnionFindPidInfo extends PlayerHandler {
     public void handle(Player player, WebSocketRequest request, String message) throws WSException, IOException {
         CUnion_BanGamePlayer req = new Gson().fromJson(message, CUnion_BanGamePlayer.class);
         SData_Result permission = UnionMgr.getInstance().getUnionMemberMgr()
-                .checkBanGamePermission(req, player.getPid());
+                .checkUnionPlayerLookupPermission(req, player.getPid());
         if (!ErrorCode.Success.equals(permission.getCode())) {
             request.error(permission.getCode(), permission.getMsg());
             return;

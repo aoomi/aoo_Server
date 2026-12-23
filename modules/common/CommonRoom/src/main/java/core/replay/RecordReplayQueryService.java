@@ -1,6 +1,6 @@
 package core.replay;
 
-import com.aoo.bcg.gamespi.ChengduMahjongIdentity;
+import com.aoo.bcg.gamespi.MahjongIdentity;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -173,8 +173,8 @@ public final class RecordReplayQueryService {
                 var ledger=new TerminalMatchScore(rounds.size(),Map.copyOf(points));
                 var match=ledger;
                 var proof=dissolved && participantSet(c,viewer,room,rounds.size())
-                        ?DissolvedChengduReplayHands.prove(c,json,viewer,room,rounds.size()):null;
-                var terminal=DissolvedChengduReplayHands.terminalScore(c,json,proof,viewer,hundredths?100:1);
+                        ?DissolvedMahjongReplayHands.prove(c,json,viewer,room,rounds.size()):null;
+                var terminal=DissolvedMahjongReplayHands.terminalScore(c,json,proof,viewer,hundredths?100:1);
                 // A contradictory terminal must not be reported as reconciled.
                 if(terminal!=null){
                     if(!terminal.points().keySet().equals(ledger.points().keySet()) ||
@@ -344,7 +344,7 @@ public final class RecordReplayQueryService {
             authorize(c,playerId,roomId,null);
             var originals=new LinkedHashSet<Integer>();
             Map<Integer,CompletedMahjongDetail.Terminal> frames=null;
-            ChengduMahjongIdentity matchIdentity=null;
+            MahjongIdentity matchIdentity=null;
             boolean closedMahjong=false;
             String sql="SELECT s.round_no,s.settlement_version,s.result_payload,s.created_at,c.short_code,h.state FROM aoo_settlement s JOIN aoo_hall_room h ON h.room_id=s.room_id LEFT JOIN replay_short_code c ON c.room_id=s.room_id AND c.set_id=s.round_no-1 AND c.status='ACTIVE' AND (c.expires_at IS NULL OR c.expires_at>CURRENT_TIMESTAMP(3)) WHERE s.room_id=? AND s.round_no>0 ORDER BY s.round_no";
             try(var q=c.prepareStatement(sql)){q.setLong(1,roomId);List<RoundResult> rounds=new ArrayList<>();try(var r=q.executeQuery()){
@@ -399,7 +399,7 @@ public final class RecordReplayQueryService {
                 System.out.println("[RecordSettlementDetail] roomId="+roomId+" playerId="+playerId
                         +" gameCode="+ruleContext.gameCode()+" playFamily="+ruleContext.playFamily()
                         +" smallSettleTemplate="+ruleContext.smallSettleTemplate()+" roundCount="+rounds.size());
-                return new HistoryDetail(roomId,ruleContext.gameCode(),ruleContext.playFamily(),
+                return new HistoryDetail(roomId,ruleContext.gameId(),ruleContext.gameCode(),ruleContext.playFamily(),
                         ruleContext.smallSettleTemplate(),List.copyOf(rounds),ruleContext.snapshot(),ruleContext.fields(),matchFinal(c,playerId,roomId,ruleContext,rounds));}}
         }catch(Exception e){if(e instanceof SecurityException security)throw security;throw failure("read history detail",e);}
     }
@@ -431,11 +431,11 @@ public final class RecordReplayQueryService {
                 long next=events.isEmpty()?afterSequence:events.getLast().sequence();
                 System.out.println("[ReplayRead] roomId="+roomId+" playerId="+playerId+" perspectivePlayerId="+perspectivePlayerId+" setId="+setId+" eventCount="+events.size()+" afterSequence="+afterSequence);
                 Map<Long,Map<Integer,List<Integer>>> completedHands = perspectivePlayerId == playerId && !events.isEmpty()
-                        ? completedChengduHands(c,roomId,setId,afterSequence,next,events) : Map.of();
+                        ? completedMahjongHands(c,roomId,setId,afterSequence,next,events) : Map.of();
                 if (completedHands.isEmpty() && perspectivePlayerId == playerId && !events.isEmpty()
                         && events.stream().allMatch(e -> replayIdentity(e.playVersion()) != null)) {
-                    var dissolved = DissolvedChengduReplayHands.prove(c,json,playerId,roomId,setId);
-                    completedHands = DissolvedChengduReplayHands.page(c,json,dissolved,playerId,afterSequence,next,events);
+                    var dissolved = DissolvedMahjongReplayHands.prove(c,json,playerId,roomId,setId);
+                    completedHands = DissolvedMahjongReplayHands.page(c,json,dissolved,playerId,afterSequence,next,events);
                 }
                 return new ReplayChunk(roomId,setId,List.copyOf(events),next,more,chunkHash(events),perspectivePlayerId,completedHands);}
         }catch(Exception e){if(e instanceof SecurityException security)throw security;throw failure("read replay chunk",e);}
@@ -447,7 +447,7 @@ public final class RecordReplayQueryService {
      * Extra fields are derived from archived seat-owner views, not from live
      * game state; the original replay payload and its content hash stay intact.
      */
-    private Map<Long,Map<Integer,List<Integer>>> completedChengduHands(Connection c,long roomId,int setId,
+    private Map<Long,Map<Integer,List<Integer>>> completedMahjongHands(Connection c,long roomId,int setId,
             long after,long through,List<ReplayEvent> events)throws Exception {
         if (setId == Integer.MAX_VALUE) return Map.of();
         var identities = events.stream().map(e -> replayIdentity(e.playVersion()))
@@ -474,7 +474,7 @@ public final class RecordReplayQueryService {
             try(var r=q.executeQuery()){
                 while(r.next()){
                     var frame = json.readTree(r.getBytes(1));
-                    if(isChengduReplayFrame(frame,roomId,roundNo,identity)
+                    if(isMahjongReplayFrame(frame,roomId,roundNo,identity)
                             && frame.path("started").isBoolean() && frame.path("started").booleanValue()
                             && frame.path("finished").isBoolean() && frame.path("finished").booleanValue()
                             && frame.path("roundScored").isBoolean() && frame.path("roundScored").booleanValue()
@@ -501,7 +501,7 @@ public final class RecordReplayQueryService {
         Map<Long,Long> versions=new HashMap<>();
         for(var event:events) if(playVersion.equals(event.playVersion())&&event.payload().length>0){
             var frame=json.readTree(event.payload());
-            if(isChengduReplayFrame(frame,roomId,roundNo,identity))versions.put(event.sequence(),frame.path("stateVersion").asLong());
+            if(isMahjongReplayFrame(frame,roomId,roundNo,identity))versions.put(event.sequence(),frame.path("stateVersion").asLong());
         }
         if(versions.isEmpty())return Map.of();
         String projection="SELECT event_sequence,owner_player_id,payload";
@@ -519,7 +519,7 @@ public final class RecordReplayQueryService {
                     Integer seat=roster.get(owner);Long version=versions.get(seq);
                     if(seat==null||version==null)continue;
                     var frame=json.readTree(r.getBytes(3));
-                    if(!isChengduReplayFrame(frame,roomId,roundNo,identity)||frame.path("stateVersion").asLong()!=version)continue;
+                    if(!isMahjongReplayFrame(frame,roomId,roundNo,identity)||frame.path("stateVersion").asLong()!=version)continue;
                     var data=frame.path("seats").path(Integer.toString(seat));
                     if(data.path("playerId").asLong(-1)!=owner)continue;
                     var cards=data.path("cards");
@@ -538,13 +538,16 @@ public final class RecordReplayQueryService {
         return Map.copyOf(hands);
     }
 
-    private static ChengduMahjongIdentity replayIdentity(String playVersion) {
-        if (ChengduMahjongIdentity.HISTORICAL.playVersion().equals(playVersion)) return ChengduMahjongIdentity.HISTORICAL;
-        if (ChengduMahjongIdentity.NUMBERED.playVersion().equals(playVersion)) return ChengduMahjongIdentity.NUMBERED;
-        return null;
+    // Historical replay only. This identity must not participate in room or command admission.
+    private static final MahjongIdentity ARCHIVED_CHENGDU =
+            new MahjongIdentity(1001, "chengdu1001", "chengdu1001-v1.0.0");
+
+    private static MahjongIdentity replayIdentity(String playVersion) {
+        if (ARCHIVED_CHENGDU.playVersion().equals(playVersion)) return ARCHIVED_CHENGDU;
+        return MahjongIdentity.numberedIdentities().stream().filter(id->id.playVersion().equals(playVersion)).findFirst().orElse(null);
     }
 
-    static boolean isChengduReplayFrame(JsonNode frame,long roomId,int roundNo,ChengduMahjongIdentity identity){
+    static boolean isMahjongReplayFrame(JsonNode frame,long roomId,int roundNo,MahjongIdentity identity){
         if(frame==null) return false;
         var game=frame.path("gameId");var room=frame.path("roomId");var round=frame.path("roundNo");
         var state=frame.path("stateVersion");var payloadVersion=frame.path("playVersion");
@@ -584,7 +587,7 @@ public final class RecordReplayQueryService {
         throw new SecurityException("record access denied");
     }
     private RuleContext ruleContext(Connection c,long roomId)throws Exception{
-        String sql="SELECT h.rules_json,i.ui_schema,g.game_code,g.family_code FROM aoo_hall_room h "
+        String sql="SELECT h.rules_json,i.ui_schema,g.game_code,g.family_code,h.game_id FROM aoo_hall_room h "
                 +"JOIN aoo_game_catalog g ON g.game_id=h.game_id "
                 +"LEFT JOIN aoo_compiled_room_create_index i ON i.game_id=h.game_id AND i.region_code=h.classification_region_code "
                 +"AND i.play_version=h.play_version AND i.release_id=h.release_id AND i.index_generation=h.index_generation "
@@ -592,7 +595,7 @@ public final class RecordReplayQueryService {
         try(var q=c.prepareStatement(sql)){q.setLong(1,roomId);try(var r=q.executeQuery()){
             if(!r.next())throw new IllegalStateException("history room catalog context missing: "+roomId);
             JsonNode snapshot=readJson(r.getString(1));JsonNode ui=readJson(r.getString(2));
-            return new RuleContext(snapshot,ui==null?null:ui.path("fields"),r.getString(3),r.getString(4),
+            return new RuleContext(r.getLong(5),snapshot,ui==null?null:ui.path("fields"),r.getString(3),r.getString(4),
                     ui==null?"":ui.path("smallSettleTemplate").asText(""));}}
     }
     private JsonNode enrichSettlement(Connection c,long roomId,int roundNo,long viewer,JsonNode raw)throws Exception{
@@ -659,14 +662,14 @@ public final class RecordReplayQueryService {
         }
     }
     public record MatchFinal(int completedRounds,String viewerScore,boolean viewerBigWinner,String scoreSource){}
-    public record HistoryDetail(long roomId,String gameCode,String playFamily,String smallSettleTemplate,
+    public record HistoryDetail(long roomId,long gameId,String gameCode,String playFamily,String smallSettleTemplate,
                                 List<RoundResult> rounds,JsonNode ruleSnapshot,JsonNode ruleFields,MatchFinal matchFinal){
         public HistoryDetail(long roomId,String gameCode,String playFamily,String smallSettleTemplate,
                              List<RoundResult> rounds,JsonNode ruleSnapshot,JsonNode ruleFields){
-            this(roomId,gameCode,playFamily,smallSettleTemplate,rounds,ruleSnapshot,ruleFields,null);
+            this(roomId,0L,gameCode,playFamily,smallSettleTemplate,rounds,ruleSnapshot,ruleFields,null);
         }
     }
-    private record RuleContext(JsonNode snapshot,JsonNode fields,String gameCode,String playFamily,String smallSettleTemplate){}
+    private record RuleContext(long gameId,JsonNode snapshot,JsonNode fields,String gameCode,String playFamily,String smallSettleTemplate){}
     public record ReplayEvent(long sequence,String messageId,int schemaVersion,String playVersion,byte[] payload,String contentHash,long recordedAtEpochMillis){public ReplayEvent{payload=payload.clone();}public byte[] payload(){return payload.clone();}}
     public record ReplayChunk(long roomId,int setId,List<ReplayEvent> events,long nextSequence,boolean hasMore,
                               String contentHash,long perspectivePlayerId,Map<Long,Map<Integer,List<Integer>>> completedRoundHands){}

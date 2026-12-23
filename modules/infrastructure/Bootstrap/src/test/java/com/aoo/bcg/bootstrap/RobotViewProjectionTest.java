@@ -1,7 +1,7 @@
 package com.aoo.bcg.bootstrap;
 
 import ww.jointdebuggingrobot.*;
-import ww.jointdebuggingrobot.mahjong.ChengduMahjongRobot;
+import ww.jointdebuggingrobot.mahjong.MahjongRobot;
 import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +26,7 @@ class RobotViewProjectionTest {
         assertFalse(flags.toString().contains("wall"));
         assertFalse(flags.toString().contains("hands"));
         assertFalse(flags.toString().contains("WAN"));
-        var action=new ChengduMahjongRobot().next(new RobotGameDriver.Context(101,0,15,player,flags,Map.of()))
+        var action=new MahjongRobot().next(new RobotGameDriver.Context(101,0,15,player,flags,Map.of()))
                 .orElseThrow();
         assertEquals("discard",action.body().get("action"));
         assertEquals(28,RobotGameDriver.map(action.body().get("payload")).get("tile"));

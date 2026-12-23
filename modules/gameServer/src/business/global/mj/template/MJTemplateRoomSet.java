@@ -10,9 +10,7 @@ import business.global.mj.template.wanfa.MJTemplateGenZhuang;
 import business.global.mj.template.xueZhan.MJTemplate_XueZhanSetPos;
 import cenum.mj.FlowerEnum;
 import cenum.mj.HuType;
-import cenum.room.RoomDissolutionState;
 import cenum.room.SetState;
-import com.ddm.server.common.CommLogD;
 import com.ddm.server.common.utils.CommTime;
 import jsproto.c2s.cclass.BaseSendMsg;
 import jsproto.c2s.cclass.mj.template.*;
@@ -124,35 +122,9 @@ public abstract class MJTemplateRoomSet extends AbsMJSetRoom {
         return super.update(sec);
     }
 
-    // 一局结束，是否流局
     @Override
-    public void endSet() {
-        CommLogD.info("endSet id:{}", getSetID());
-        if (this.state == SetState.End) {
-            if (RoomDissolutionState.Dissolution.equals(getRoom().getRoomDissolutionState())
-                    && business.global.billing.LegacySettlementGuard.beginDissolutionAdjustment(
-                    this.room.getRoomID(), this.getSetID(), "mahjong-common-v1")) {
-                this.calcDaJuFenShuRoomPoint();
-            }
-            return;
-        }
-        if (!business.global.billing.LegacySettlementGuard.beginRound(
-                this.room.getRoomID(), this.getSetID(), "mahjong-common-v1")) {
-            return;
-        }
-        this.state = SetState.End;
-        setEnd(true);
-        //计算买码列表
-        this.calcMaiMa();
-        // 结算算分
-        this.calcPoint();
-        // 广播
-        this.getRoomPlayBack().playBack2All(this.setEnd(room.getRoomID(), this.getNotify_setEnd()));
-        // 小局托管自动解散
-        this.setTrusteeshipAutoDissolution();
-        // 记录回放码
-        this.roomPlayBack();
-
+    protected void beforeRoundScoring() {
+        calcMaiMa();
     }
 
     /**
@@ -510,22 +482,6 @@ public abstract class MJTemplateRoomSet extends AbsMJSetRoom {
     public void calcCurSetQuan() {
     }
 
-
-    /**
-     * 清空数据
-     */
-    @Override
-    public void clear() {
-        super.clear();
-    }
-
-    /**
-     * 清空BO数据
-     */
-    @Override
-    public void clearBo() {
-        super.clearBo();
-    }
 
     /**
      * 创建新的当局麻将信息

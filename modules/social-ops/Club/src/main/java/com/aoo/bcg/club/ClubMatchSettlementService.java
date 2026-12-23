@@ -240,7 +240,7 @@ public final class ClubMatchSettlementService {
         for (long player : scores.keySet()) {
             BigDecimal fee = fees.getOrDefault(player, BigDecimal.ZERO);
             if (fee.signum() > 0) {
-                adjust(extras, player, fee.negate());
+                adjust(state, extras, player, fee.negate());
                 append(ledger, businessKey + ":fee:" + player, player, fee.negate(), "ENTRY_FEE");
             }
         }
@@ -324,7 +324,7 @@ public final class ClubMatchSettlementService {
         if (kind == SharePool.ROOM && remainder.signum() > 0) {
             long owner = state.members().entrySet().stream().filter(e -> "OWNER".equals(e.getValue()))
                     .map(Map.Entry::getKey).findFirst().orElseThrow();
-            adjust(extras, owner, remainder);
+            adjust(state, extras, owner, remainder);
             append(ledger, businessKey + ":share:remainder:" + owner, owner, remainder, "ENTRY_FEE_OWNER_REMAINDER");
         }
         return remainder;
@@ -337,7 +337,7 @@ public final class ClubMatchSettlementService {
         if (amount.signum() <= 0) return;
         long owner = state.members().entrySet().stream().filter(e -> "OWNER".equals(e.getValue()))
                 .map(Map.Entry::getKey).findFirst().orElseThrow();
-        adjust(extras, owner, amount);
+        adjust(state, extras, owner, amount);
         append(ledger, businessKey + ":guarantee:" + owner, owner, amount, reason);
     }
 
@@ -367,7 +367,7 @@ public final class ClubMatchSettlementService {
                     .setScale(2, RoundingMode.DOWN);
             entitlement = entitlement.max(target);
             if (increment.signum() > 0) {
-                adjust(extras, parent, increment, BalanceBucket.SAFE);
+                adjust(state, extras, parent, increment, BalanceBucket.SAFE);
                 String suffix=kind==SharePool.GUARANTEE ? ":guarantee:share:" : ":share:";
                 String reason=kind==SharePool.GUARANTEE ? PromotionBaseShare.REASON : "PROMOTION_SHARE";
                 append(ledger,businessKey+suffix+player+':'+parent,parent,increment,reason);
@@ -377,7 +377,7 @@ public final class ClubMatchSettlementService {
         }
         BigDecimal remainder = fee.subtract(allocated);
         if (kind == SharePool.ROOM && remainder.signum() > 0) {
-            adjust(extras, owner, remainder);
+            adjust(state, extras, owner, remainder);
             append(ledger, businessKey + ":share:" + player + ':' + owner, owner, remainder, "ENTRY_FEE_OWNER_REMAINDER");
         }
         return remainder;
@@ -393,12 +393,13 @@ public final class ClubMatchSettlementService {
 
     private enum BalanceBucket { CARRIED, SAFE }
 
-    private static void adjust(Map<Long, JdbcClubService.MemberExtraState> extras, long player, BigDecimal delta) {
-        adjust(extras, player, delta, BalanceBucket.CARRIED);
+    private static void adjust(JdbcClubService.State state, Map<Long, JdbcClubService.MemberExtraState> extras, long player, BigDecimal delta) {
+        adjust(state, extras, player, delta, BalanceBucket.CARRIED);
     }
 
-    private static void adjust(Map<Long, JdbcClubService.MemberExtraState> extras, long player,
-                               BigDecimal delta, BalanceBucket bucket) {
+    private static void adjust(JdbcClubService.State state, Map<Long, JdbcClubService.MemberExtraState> extras,
+                               long player, BigDecimal delta, BalanceBucket bucket) {
+        if (bucket == BalanceBucket.CARRIED && ClubDispatchService.derivedAllianceOwner(state, player)) return;
         JdbcClubService.MemberExtraState old = extras.getOrDefault(player,
                 new JdbcClubService.MemberExtraState("", false, 0, BigDecimal.ZERO,
                         BigDecimal.ZERO, BigDecimal.ZERO, 0));

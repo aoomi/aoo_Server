@@ -15,9 +15,9 @@ public class LobbyRoomCreateSaga {
     public Map<String,Object> create(long account,String requestId,Map<String,Object> request){rejectContinuationKey(requestId);return create(Command.parse(account,requestId,request,CreationOrigin.PUBLIC));}
     /** Trusted Bootstrap entry after ClubDispatchService resolved an existing template for this member. */
     public Map<String,Object> createClubTemplate(long account,String requestId,Map<String,Object> request){rejectContinuationKey(requestId);return create(Command.parse(account,requestId,request,CreationOrigin.CLUB_TEMPLATE_ENTRY));}
-    static void rejectContinuationKey(String key){if(key!=null&&key.startsWith("chengdu-rematch:"))throw HallError.bad("HALL_REQUEST_ID_CONFLICT","reserved continuation key");}
+    static void rejectContinuationKey(String key){if(key!=null&&key.startsWith("mahjong-rematch:"))throw HallError.bad("HALL_REQUEST_ID_CONFLICT","reserved continuation key");}
     /** Internal continuation of a verified terminal source, never the public normalize-and-create route. */
-    Map<String,Object> createVerifiedChengduContinuation(ChengduRematchPolicy.Plan plan,long targetRoom,
+    Map<String,Object> createVerifiedMahjongContinuation(MahjongRematchPolicy.Plan plan,long targetRoom,
             Map<String,Object> admission,String traceId) {
         var published=GameIdentityPolicy.currentByCode("mahjong1000").orElseThrow();
         if(targetRoom<=0||targetRoom==plan.sourceRoomId()||plan.lockedRules().isEmpty())
@@ -34,7 +34,7 @@ public class LobbyRoomCreateSaga {
         request.put("_traceId",traceId);
         Command command=Command.parse(plan.actorAccountId(),plan.operationKey(),request,plan.creationOrigin())
                 .withValidatedRules(plan.lockedRules());
-        return execute(command,command,false);
+        return execute(command,OpeningAdmission.requireOwner(command),false);
     }
 
     private Map<String,Object> create(Command command){
@@ -95,8 +95,8 @@ public class LobbyRoomCreateSaga {
     }
 
     public RecoveryReport recoverPending(int limit){int completed=0,pending=0;List<String> failures=new ArrayList<>();for(Pending item:store.pending(Math.max(1,Math.min(limit,256))))try{
-        var finalCommand=item.requestId().startsWith("chengdu-rematch:")
-                ? store.recoverVerifiedChengduContinuation(item)
+        var finalCommand=item.requestId().startsWith("mahjong-rematch:")
+                ? store.recoverVerifiedMahjongContinuation(item)
                 : store.recoverValidatedOpenRoom(item);
         if(finalCommand.isPresent()){
             // This command already passed normalization on the original request.
@@ -196,7 +196,7 @@ public class LobbyRoomCreateSaga {
     @FunctionalInterface public interface RuleNormalizer{Command normalize(Command command);}
     public interface Store{State begin(Command command);State find(String requestId);State advance(String requestId,long expectedVersion,Step step,Map<String,Object>response);void fail(String requestId,long expectedVersion,Step step,Step compensationOrigin,String reason);default boolean acquire(String requestId,String token,Duration lease){return true;}default void release(String requestId,String token){}default List<Pending>pending(int limit){return List.of();}
         default Optional<Command> recoverValidatedOpenRoom(Pending pending){return Optional.empty();}
-        default Optional<Command> recoverVerifiedChengduContinuation(Pending pending){
+        default Optional<Command> recoverVerifiedMahjongContinuation(Pending pending){
             throw HallError.conflict("HALL_REMATCH_RECOVERY_PENDING","续开需要原请求和权限确认");
         }
     }

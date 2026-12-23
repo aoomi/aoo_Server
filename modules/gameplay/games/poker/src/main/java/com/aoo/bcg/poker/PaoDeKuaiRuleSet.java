@@ -128,6 +128,10 @@ public final class PaoDeKuaiRuleSet implements PokerRuleSet<PaoDeKuaiContext> {
             } else if (size == 7 && config.allowFourWithThree()) type = "FOUR_WITH_THREE";
             if (type != null) primary = rankWithCount(counts, 4);
         }
+        if (type == null && config.allowTerminalAirplaneFewerWings() && wholeHand(cards, context)) {
+            List<Integer> body = terminalAirplaneBody(counts, size);
+            if (!body.isEmpty()) return new CardCombination("AIRPLANE_TERMINAL", body.getLast(), cards);
+        }
         if (type == null) throw new IllegalArgumentException("unsupported paodekuai combination");
         return new CardCombination(type, primary, cards);
     }
@@ -151,6 +155,13 @@ public final class PaoDeKuaiRuleSet implements PokerRuleSet<PaoDeKuaiContext> {
                         && candidate.primaryRank() > previous.primaryRank();
             }
         }
+        if (config.allowTerminalAirplaneFewerWings() && wholeHand(candidate.cards(), context)
+                && candidate.cards().size() < previous.cards().size()
+                && previous.type().startsWith("AIRPLANE_WITH")
+                && (candidate.type().startsWith("AIRPLANE_WITH") || "AIRPLANE_TERMINAL".equals(candidate.type()))) {
+            return tripleGroups(candidate) == tripleGroups(previous)
+                    && candidate.primaryRank() > previous.primaryRank();
+        }
         if (candidate.cards().size() != previous.cards().size()
                 || candidate.primaryRank() <= previous.primaryRank()) return false;
         if (!sameComparisonShape(candidate, previous)) return false;
@@ -167,7 +178,9 @@ public final class PaoDeKuaiRuleSet implements PokerRuleSet<PaoDeKuaiContext> {
                 || count == 5 && config.allowFourBombWithOne()
                 || count >= 8 && count % 4 == 0 && config.allowConsecutiveBomb())) return true;
         return !isBomb(previous) && (count == previous.cards().size()
-                || count == handSize && config.allowTerminalAttachmentShortage());
+                || count == handSize && (config.allowTerminalAttachmentShortage()
+                    || config.allowTerminalAirplaneFewerWings()
+                        && count < previous.cards().size() && previous.type().startsWith("AIRPLANE_WITH")));
     }
 
     public boolean isBomb(CardCombination combination) {
@@ -183,13 +196,15 @@ public final class PaoDeKuaiRuleSet implements PokerRuleSet<PaoDeKuaiContext> {
         };
     }
 
-    private static long tripleGroups(CardCombination combination) {
+    private long tripleGroups(CardCombination combination) {
         if ("AIRPLANE".equals(combination.type())) return combination.cards().size() / 3;
         if ("AIRPLANE_WITH_SINGLES".equals(combination.type())) return combination.cards().size() / 4;
         if ("AIRPLANE_WITH_PAIRS".equals(combination.type())
                 || "AIRPLANE_WITH_TWO".equals(combination.type())) return combination.cards().size() / 5;
         Map<Integer, Long> counts = new HashMap<>();
         combination.cards().forEach(card -> counts.merge(StandardPokerRuleSet.rank(card), 1L, Long::sum));
+        if ("AIRPLANE_TERMINAL".equals(combination.type()))
+            return terminalAirplaneBody(counts, combination.cards().size()).size();
         return counts.values().stream().filter(value -> value >= 3).count();
     }
 
@@ -236,6 +251,27 @@ public final class PaoDeKuaiRuleSet implements PokerRuleSet<PaoDeKuaiContext> {
                 && previous.type().startsWith("AIRPLANE_WITH")
                 && tripleGroups(candidate) == tripleGroups(previous)
                 && !config.airplaneAttachmentMode().requiresMatchingResponseShape();
+    }
+
+    private static boolean wholeHand(List<Integer> cards, PaoDeKuaiContext context) {
+        return context != null && context.handBeforePlay().size() == cards.size()
+                && new java.util.HashSet<>(cards).size() == cards.size()
+                && context.handBeforePlay().containsAll(cards);
+    }
+
+    private List<Integer> terminalAirplaneBody(Map<Integer, Long> counts, int size) {
+        var mode = config.airplaneAttachmentMode();
+        int wingsPerBody = allowsPairs(mode) || config.allowAirplaneWithTwo() ? 2 : allowsSingles(mode) ? 1 : 0;
+        if (wingsPerBody == 0) return List.of();
+        var exactTriples = new TreeMap<>(counts);
+        exactTriples.entrySet().removeIf(entry -> entry.getValue() != 3);
+        for (int length = (size - 1) / 3; length >= profile.minimumPlaneLength(); length--) {
+            int wings = size - 3 * length;
+            if (wings >= wingsPerBody * length) continue;
+            var body = consecutiveTripleBody(exactTriples, length);
+            if (!body.isEmpty()) return body;
+        }
+        return List.of();
     }
 
     private List<Integer> consecutiveTripleBody(Map<Integer, Long> counts, int length) {

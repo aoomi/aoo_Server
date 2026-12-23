@@ -41,7 +41,7 @@ public final class CxGameProvider implements GameProvider {
     public Map<String,Object>defaultConfiguration(){var config=new java.util.LinkedHashMap<String,Object>();config.put("enabled",true);config.put("gameCode",CxRules.GAME_CODE);config.put("family",CxRules.FAMILY);config.put("playVersion",descriptor.version());config.put("provider","cx-native");config.putAll(CxRules.from(Map.of()).toMap());return Map.copyOf(config);}
     private CxSession create(RoomCreationContext c){
         var locked=c.immutableRules().asMap();
-        return new CxSession(c.roomId(),c.ownerId(),c.roomId(),CxRules.from(locked),Boolean.TRUE.equals(locked.get("mute")));
+        return new CxSession(c.roomId(),c.ownerId(),c.roomId(),CxRules.from(locked),Boolean.TRUE.equals(locked.get("mute"))).withTimeoutTrustee(locked.get("_timeoutTrusteeV1"));
     }
     private static GameCommandRequest unwrap(GameCommandRequest request){if(!DISPATCH.equals(request.msgId()))return request;Map<String,Object>body=request.body().asMap();String action=String.valueOf(body.get("action"));if(!COMMANDS.contains(action))throw new IllegalArgumentException("CX_COMMAND_NOT_ALLOWED: [CX] action="+action);Object rawPayload=body.get("payload");if(!(rawPayload instanceof Map<?,?>raw))throw new IllegalArgumentException("[CX] dispatch payload must be an object");Map<String,Object>payload=new java.util.LinkedHashMap<>();raw.forEach((key,value)->payload.put(String.valueOf(key),value));return new GameCommandRequest(action,request.requestId(),request.sequence(),request.roomId(),request.roundNo(),request.playVersion(),request.authenticatedUserId(),request.seatId(),payload);}
 }

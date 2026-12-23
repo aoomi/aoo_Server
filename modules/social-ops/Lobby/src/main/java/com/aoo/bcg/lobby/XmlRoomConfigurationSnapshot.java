@@ -1,6 +1,6 @@
 package com.aoo.bcg.lobby;
 
-import com.aoo.bcg.gamespi.ChengduMahjongIdentity;
+import com.aoo.bcg.gamespi.MahjongIdentity;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -31,9 +31,12 @@ public final class XmlRoomConfigurationSnapshot {
      */
     public static String roomVersionSql(String alias) {
         if (!java.util.Set.of("a", "h", "r").contains(alias)) throw new IllegalArgumentException("unexpected room SQL alias");
-        return "(" + at(alias, ChengduMahjongIdentity.HISTORICAL.gameId(), ChengduMahjongIdentity.HISTORICAL.playVersion())
-                + " OR " + at(alias, ChengduMahjongIdentity.NUMBERED.gameId(), ChengduMahjongIdentity.NUMBERED.playVersion())
-                + " OR " + at(alias, 2001, "chengdu2001-v1.0.0") + " OR " + at(alias, 2003, "liangshan2003-v1.0.0") + ")";
+        return "(" + MahjongIdentity.numberedIdentities().stream().map(id->at(alias,id.gameId(),id.playVersion()))
+                .collect(java.util.stream.Collectors.joining(" OR "))
+                + " OR " + com.aoo.bcg.gamespi.ChengduPdkIdentity.VARIANTS.stream()
+                    .map(id->at(alias,id.gameId(),id.version())).collect(java.util.stream.Collectors.joining(" OR "))
+                + " OR " + at(alias, 2001, "chengdu2001-v1.0.0") + " OR " + at(alias, 2003, "liangshan2003-v1.0.0")
+                + " OR " + at(alias, 3000, "jintang3000-v1.0.0") + ")";
     }
     private static String at(String alias, int id, String version) {
         return "(" + alias + ".game_id=" + id + " AND " + alias + ".play_version='" + version + "')";

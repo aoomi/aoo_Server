@@ -18,6 +18,33 @@ final class ClubUnionActivityShareIntegrationTest {
     private static final long LEADER_CLUB = 401, MEMBER_CLUB = 402, OTHER_CLUB = 403;
     private static final long LEADER = 750, CLUB_OWNER = 751, CLUB_ADMIN = 752, MEMBER = 753;
 
+    @Test void ordinaryChildMemberMayManageOnlyAfterAppointmentAndCannotDelegateOrDissolve() throws Exception {
+        var f=new Fixture();
+        try(var db=f.source.getConnection();var q=db.createStatement()){
+            q.execute("INSERT INTO aoo_account_identity VALUES(753,'DISPLAY_ID','900753','ACTIVE')");
+        }
+        var command="union.CUnionPostTypeUpdate";
+        Map<String,Object> grant=new LinkedHashMap<>(Map.of("clubId",LEADER_CLUB,"opClubId",MEMBER_CLUB,
+                "opDisplayId",900753,"unionId",f.unionId,"value",1));
+        Map<String,Object> child=Map.of("clubId",MEMBER_CLUB,"unionId",f.unionId);
+        assertThrows(SecurityException.class,()->f.dispatch.dispatch(MEMBER,"before",LIST,child));
+        assertEquals(0,f.dispatch.dispatch(LEADER,"appoint",command,grant));
+        assertEquals(0,f.dispatch.dispatch(LEADER,"appoint",command,grant));
+        assertEquals(2,((List<?>)f.dispatch.dispatch(MEMBER,"after",LIST,child)).size());
+        assertThrows(SecurityException.class,()->f.dispatch.dispatch(MEMBER,"cannot-delegate",command,grant));
+        assertThrows(SecurityException.class,()->f.dispatch.dispatch(MEMBER,"cannot-close","union.CUnionDissolve",child));
+        assertThrows(SecurityException.class,()->f.dispatch.dispatch(MEMBER,"foreign","union.CUnionData",
+                Map.of("clubId",MEMBER_CLUB,"unionId",f.unionId,"opClubId",OTHER_CLUB)));
+        var save=new LinkedHashMap<>(child);
+        save.put("state",1); save.put("unionTotalScore",2000);
+        f.dispatch.dispatch(MEMBER,"disable","union.CUnionSetConfig",save);
+        assertEquals(1,numeric(f.clubs.get(LEADER_CLUB).settings().get("unionState")));
+        grant.put("value",0);
+        assertEquals(0,f.dispatch.dispatch(LEADER,"remove",command,grant));
+        assertThrows(SecurityException.class,()->f.dispatch.dispatch(MEMBER,"denied",LIST,child));
+        assertThrows(SecurityException.class,()->f.dispatch.dispatch(MEMBER,"disable","union.CUnionSetConfig",save));
+    }
+
     @Test void persistsPercentAndIndependentlyReadsItWithoutTouchingFeeOrLedger() throws Exception {
         var fixture = new Fixture();
         var beforeFees = fixture.clubs.get(MEMBER_CLUB);

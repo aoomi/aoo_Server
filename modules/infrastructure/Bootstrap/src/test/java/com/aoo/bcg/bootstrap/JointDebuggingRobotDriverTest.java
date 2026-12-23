@@ -1,7 +1,7 @@
 package com.aoo.bcg.bootstrap;
 
 import ww.jointdebuggingrobot.*;
-import ww.jointdebuggingrobot.mahjong.ChengduMahjongRobot;
+import ww.jointdebuggingrobot.mahjong.MahjongRobot;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -12,7 +12,7 @@ final class JointDebuggingRobotDriverTest {
         assertTrue(new GenericRobotDriver().next(context(Map.of("phase","FINISHED","finished",true,"settlementPresentation","FLOATING"))).isEmpty());
     }
     @Test void mahjongUsesItsCatalogContinueProtocol(){
-        var action=new ChengduMahjongRobot().next(context(Map.of("phase","SETTLED","roundScored",true))).orElseThrow();
-        assertEquals("mahjong.chengdu1001.dispatch",action.messageId());assertEquals("continue",action.body().get("action"));
+        var action=new MahjongRobot().next(context(Map.of("phase","SETTLED","roundScored",true))).orElseThrow();
+        assertEquals("mahjong.mahjong1000.dispatch",action.messageId());assertEquals("continue",action.body().get("action"));
     }
 }

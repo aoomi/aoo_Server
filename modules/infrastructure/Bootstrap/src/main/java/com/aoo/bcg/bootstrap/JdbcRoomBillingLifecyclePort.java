@@ -18,7 +18,7 @@ import java.util.function.LongSupplier;
 import static com.aoo.bcg.billing.RoomBillingBusinessOutcome.EventType.*;
 
 /** Authenticated durable create source; no caller-supplied payer or independent ledger path. */
-final class JdbcRoomBillingLifecyclePort implements LobbyRoomCreateSaga.BillingPort {
+final class JdbcRoomBillingLifecyclePort implements LobbyRoomCreateSaga.BillingPort, JdbcLobbyRepository.DissolutionBilling {
     private final DataSource source;
     private final Clock clock;
     private final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
@@ -207,6 +207,120 @@ final class JdbcRoomBillingLifecyclePort implements LobbyRoomCreateSaga.BillingP
         if(outcomes.find(c,bound.key(),CREATE_ABORTED_BEFORE_COMMIT).isEmpty())throw new IllegalStateException("owned cleanup outcome unknown");
         identities.destroy(c,roomId,id,audit);
     }
+    @Override public boolean deferWaitingClosure(Connection c,long room,Map<String,Object> receipt) throws Exception {
+        if(!(receipt.get("_authorityDeparture") instanceof Map<?,?> stamp))return false;
+        // The leave acknowledgement alone cannot authorize a refund. A native waiting
+        // roster will consume it after commit and close only if the room remains vacant.
+        if(!VacatedWaitingRoom.unreserved(c,room))return true;
+        try(var q=c.prepareStatement("""
+                SELECT s.state_payload,a.node_id,h.game_id FROM aoo_hall_room h
+                JOIN aoo_room_authority_route a ON a.room_id=h.room_id AND a.game_id=h.game_id
+                    AND a.play_version=h.play_version AND a.lifecycle_state='ACTIVE'
+                    AND a.first_round_started_at IS NULL AND a.lease_expires_at>CURRENT_TIMESTAMP(3)
+                JOIN aoo_room_runtime_identity_authority i ON i.room_id=h.room_id
+                    AND i.lifecycle_state='ACTIVE' AND i.fencing_token=a.fencing_token
+                JOIN aoo_room_snapshot s ON s.room_id=h.room_id AND s.game_id=h.game_id
+                    AND s.play_version=h.play_version AND s.release_id=h.release_id
+                    AND s.fencing_token=i.fencing_token AND s.state_version=i.state_version
+                    AND s.last_event_sequence=s.state_version
+                WHERE h.room_id=? AND h.state='OPEN' AND h.scope_type='CLUB' AND h.club_id>0
+                    AND i.room_instance_id=? AND i.lifecycle_epoch=? AND i.fencing_token=? AND i.state_version=?
+                FOR UPDATE
+                """)){
+            var id=new RoomRuntimeIdentity(String.valueOf(stamp.get("instance")),
+                    Long.parseLong(String.valueOf(stamp.get("epoch"))),Long.parseLong(String.valueOf(stamp.get("fence"))),
+                    Long.parseLong(String.valueOf(stamp.get("version"))));
+            q.setLong(1,room);q.setString(2,id.roomInstanceId());q.setLong(3,id.lifecycleEpoch());
+            q.setLong(4,id.fencingToken());q.setLong(5,id.stateVersion());
+            try(var r=q.executeQuery()){
+                if(!r.next())throw new IllegalStateException("waiting exit generation changed");
+                var state=json.readTree(r.getString(1));
+                if(state.path("roomId").asLong(-1)!=room || state.path("stateVersion").asLong(-1)!=id.stateVersion()
+                        || !String.valueOf(receipt.get("accountId")).equals(state.path("players").path(String.valueOf(stamp.get("seat"))).asText()))
+                    throw new SecurityException("waiting exit seat mismatch");
+                if(state.has("mahjongAuthority") || state.has("pdkRuleOptions"))return true;
+                // Providers without a mutable waiting roster still need an irreversible
+                // route fence. Hall closes the projection in this transaction. Gateway
+                // owns completion and billing even if the process stops before its callback.
+                if(!FirstSettlementEvidence.unscored(state))return false;
+                VacatedWaitingRoom.claimClosedClub(c,r.getString(2),room,id);
+                return false;
+            }
+        }
+    }
+
+    @Override public void onDissolution(Connection c,long room) throws Exception {
+        refundBeforeSettlement(c,room,null);
+    }
+
+    // Only the offline reconciliation caller supplies a pinned historical opening fingerprint.
+    JdbcRoomChargeCoordinator.Refund refundBeforeSettlement(Connection c,long room,String expectedBinding) throws Exception {
+        if(c.getAutoCommit())throw new IllegalStateException("dissolution transaction required");
+        var bound=requireRoom(c,room);
+        if(expectedBinding!=null&&!expectedBinding.equals(bound.bindingHash()))
+            throw new SecurityException("historical opening binding mismatch");
+        var op=bound.intent().operation();
+        if(op.roomId()!=room || expectedBinding!=null && op.context()!=RoomChargeOperation.Context.HALL)
+            throw new SecurityException("opening billing context mismatch");
+        var created=outcomes.find(c,bound.key(),CREATE_COMMITTED).orElseThrow();
+        if(outcomes.find(c,bound.key(),CREATE_DESTROYED).isPresent())
+            throw new SecurityException("destroy compensation owns this request");
+        try(var q=c.prepareStatement("""
+                SELECT i.room_instance_id,i.lifecycle_epoch,i.fencing_token,i.state_version,
+                       i.recovery_commit_proof,s.state_payload,a.last_request_id,a.first_round_started_at
+                FROM aoo_hall_room h JOIN aoo_room_create_saga g ON g.room_id=h.room_id
+                    AND g.request_id=? AND g.step='CONFIRMED'
+                JOIN aoo_room_authority_route a ON a.room_id=h.room_id AND a.game_id=h.game_id
+                    AND a.play_version=h.play_version AND a.lifecycle_state=?
+                JOIN aoo_room_runtime_identity_authority i ON i.room_id=h.room_id
+                    AND i.lifecycle_state='ACTIVE' AND i.fencing_token=a.fencing_token
+                JOIN aoo_room_snapshot s ON s.room_id=h.room_id AND s.game_id=h.game_id
+                    AND s.play_version=h.play_version AND s.release_id=h.release_id
+                    AND s.fencing_token=i.fencing_token AND s.state_version=i.state_version
+                    AND s.last_event_sequence=i.state_version
+                JOIN aoo_room_rule_lock l ON l.room_id=h.room_id AND l.game_id=h.game_id
+                    AND l.play_version=h.play_version AND l.release_id=h.release_id
+                    AND l.index_generation=h.index_generation AND l.region_code=h.classification_region_code
+                    AND l.source_hash=? AND l.rule_hash=s.rule_content_hash
+                    AND l.component_hash=s.component_content_hash
+                WHERE h.room_id=? AND h.state='DISSOLVED'
+                    AND h.owner_account_id=? AND h.game_id=? AND h.play_version=?
+                    AND h.release_id=? AND h.index_generation=? AND h.classification_region_code=?
+                    AND ((?=0 AND h.scope_type='PERSONAL' AND h.club_id IS NULL AND h.club_template_code IS NULL)
+                      OR (?>0 AND h.scope_type='CLUB' AND h.club_id=?))
+                FOR UPDATE
+                """)){
+            q.setString(1,bound.key().requestId());q.setString(2,expectedBinding==null?"REMOVING":"REMOVED");
+            q.setString(3,bound.authority().runtimeSourceHash());q.setLong(4,room);
+            q.setLong(5,created.creatorId());q.setLong(6,op.gameId());q.setString(7,op.playVersion());
+            q.setLong(8,bound.authority().releaseId());q.setLong(9,bound.authority().indexGeneration());
+            q.setString(10,bound.authority().classificationRegionCode());
+            long sourceClub=bound.subject().sourceClubId();
+            q.setLong(11,sourceClub);q.setLong(12,sourceClub);q.setLong(13,sourceClub);
+            try(var r=q.executeQuery()){
+                if(!r.next())throw new SecurityException("unproven room closure");
+                var id=new RoomRuntimeIdentity(r.getString(1),r.getLong(2),r.getLong(3),r.getLong(4));
+                sameIdentity(created,creationIdentity(created,id));
+                String proof=id.fencingToken()==created.fencingToken()?null:recoveryProof(created,bound,id.fencingToken());
+                if(id.fencingToken()<created.fencingToken() || !Objects.equals(proof,r.getString(5)))
+                    throw new SecurityException("unproven closing generation");
+                var state=json.readTree(r.getString(6));
+                if(state.path("roomId").asLong(-1)!=room || state.path("ownerId").asLong(-1)!=created.creatorId()
+                        || state.path("stateVersion").asLong(-1)!=id.stateVersion()
+                        || state.has("gameId") && state.path("gameId").asLong()!=op.gameId()
+                        || state.has("playVersion") && !op.playVersion().equals(state.path("playVersion").asText()))
+                    throw new SecurityException("closing snapshot mismatch");
+                if(expectedBinding!=null && (!VacatedWaitingRoom.request(room,id.stateVersion()).equals(r.getString(7))
+                        || r.getTimestamp(8)!=null || !VacatedWaitingRoom.empty(json.readValue(r.getString(6),
+                        new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){}))))
+                    throw new SecurityException("historical waiting exit not proven");
+                if(!FirstSettlementEvidence.beforeFirst(c,room,op.playVersion(),state))return null;
+                if(sourceClub>0 && !FirstSettlementEvidence.noClubRound(c,room,sourceClub))return null;
+            }
+        }
+        return charges.refundOpening(c,bound,created);
+    }
+
     @Override public void confirm(LobbyRoomCreateSaga.Command command){var proof=transaction(c->{var b=bindings.find(c,key(command),true).orElseThrow();var receipt=outcomes.find(c,b.key(),CREATE_COMMITTED).orElseThrow(()->new IllegalStateException("create outcome unknown"));return Map.entry(b,receipt);});
         charges.confirm(proof.getKey().intent().operation().requestId(),"create:"+attempt(command.roomId(),command.requestId()),new JdbcRoomChargeCoordinator.OutcomeEvidence("create:"+attempt(command.roomId(),command.requestId()),proof.getValue().hash()));
     }

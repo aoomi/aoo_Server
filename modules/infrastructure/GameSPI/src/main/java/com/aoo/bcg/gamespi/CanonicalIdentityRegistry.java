@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
  * being replaced by a default, a gameId formula, or a compatibility snapshot.
  */
 public final class CanonicalIdentityRegistry {
-    public static final int REQUIRED_ROW_COUNT = 32;
+    public static final int REQUIRED_ROW_COUNT = GameIdentityPolicy.CURRENT_IDENTITY_COUNT;
     private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
 
     private final String registrySha256;

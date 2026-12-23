@@ -54,7 +54,7 @@ final class CommonRoomPortraitAuthority implements RoomPortraitLease.Authority {
 
     /** Applied only to the immutable, already verified rule lock, never client input. */
     static boolean allowsObservation(Map<String,Object> locked) {
-        if(locked.get("chengduReferenceRules") instanceof Map<?,?> ref
+        if(com.aoo.bcg.gamespi.MahjongIdentity.referenceRules(locked) instanceof Map<?,?> ref
                 && "NEWSERVER_CHENGDU_V1".equals(ref.get("source"))
                 && ref.get("valuesByType") instanceof Map<?,?> values) {
             Object value=values.get("65");

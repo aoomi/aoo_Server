@@ -12,7 +12,7 @@ public final class ProtocolMessageNames {
         if (plain.matches(".*(login|token|account|auth).*$")) return "account." + plain;
         if (plain.matches(".*(club|union).*$")) return "club." + plain;
         if (plain.contains("pdk")) return "poker.pdk." + plain.replaceFirst("^pdk_?", "");
-        if (plain.contains("chengdu1001") || plain.contains("xuezhan")) {
+        if (plain.contains("xuezhan")) {
             return "mahjong.xuezhan." + plain.replaceFirst("^cdxzmj_?", "");
         }
         if (plain.matches(".*(room|ready|dissolve|trusteeship|chat|voice|gift).*$")) {

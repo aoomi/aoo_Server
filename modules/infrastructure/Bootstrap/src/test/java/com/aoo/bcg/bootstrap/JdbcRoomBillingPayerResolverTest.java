@@ -51,6 +51,30 @@ final class JdbcRoomBillingPayerResolverTest {
                     new JdbcRoomBillingPayerResolver.Subject(10,10,101),"unknown",true));
         }
     }
+    @Test void childMembershipUsesRootTemplateAndPaysOnlyFromAllianceOwner() throws Exception {
+        var subject = new JdbcRoomBillingPayerResolver.Subject(10,10,101);
+        var union = Map.<String,Object>of("unionId",500,"unionOwnerClubId",200,"unionOwnerId",30);
+        state(101,"ACTIVE",Map.of(10L,"MEMBER",20L,"OWNER"),union);
+        try(var c=tx();var q=c.prepareStatement("INSERT INTO aoo_club_state VALUES(200,?)")){
+            for (int status : new int[]{0,1}) {
+                var settings = new java.util.HashMap<>(union);
+                settings.put("templateScope.1","UNION:500");
+                settings.put("templateStatus.1",status);
+                q.setString(1,json.writeValueAsString(Map.of("id",200,"name","main","status","ACTIVE",
+                        "members",Map.of(30L,"OWNER"),"settings",settings,
+                        "templates",List.of(Map.of("id","shared","index",1)))));
+                q.executeUpdate();
+                if(status==0){
+                    var result=resolver.resolveCreate(c,subject,"shared",true);
+                    assertEquals(30,result.accountId());
+                    assertEquals(RoomChargeOperation.Context.UNION,result.context());
+                    assertThrows(SecurityException.class,()->resolver.resolveCreate(c,
+                            new JdbcRoomBillingPayerResolver.Subject(30,30,101),"shared",true));
+                } else assertThrows(SecurityException.class,()->resolver.resolveCreate(c,subject,"shared",true));
+                c.rollback();
+            }
+        }
+    }
     @Test void hallCreatorAndAaAreChargingSubjects()throws Exception{
         try(var c=tx()){
             resolver.verify(c,operation(RoomChargeOperation.Context.HALL,40,40,false),subject(0));

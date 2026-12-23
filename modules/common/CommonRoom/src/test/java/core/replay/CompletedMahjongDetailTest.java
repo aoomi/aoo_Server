@@ -1,5 +1,5 @@
 package core.replay;
-import com.aoo.bcg.gamespi.ChengduMahjongIdentity;
+import com.aoo.bcg.gamespi.MahjongIdentity;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
@@ -7,12 +7,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class CompletedMahjongDetailTest {
     static final ObjectMapper JSON=new ObjectMapper();
-    static final ChengduMahjongIdentity GAME=ChengduMahjongIdentity.HISTORICAL;
+    static final MahjongIdentity GAME=MahjongIdentity.NUMBERED;
     // Redacted early-dissolved room fixture: genuine-verified shape 1/8,
     // three seats [7,4,10], nested PENG/GANG, and raw hundredths score.
     // Tile values here are declared synthetic; no archive from another viewer is copied.
     static final String FRAME="""
-        {"gameId":1001,"gameCode":"chengdu1001","playVersion":"chengdu1001-v1.0.0",
+        {"gameId":1000,"gameCode":"mahjong1000","playVersion":"mahjong1000-v1.0.0",
          "roomId":917594,"roundNo":1,"totalRounds":8,"stateVersion":163,
          "started":true,"finished":true,"roundScored":true,"phase":"SETTLED","scoreScale":100,
          "seats":{"0":{"playerId":101,"cardCount":7,"cards":[11,12,13,14,15,16,17],"privateVoice":"omit-me"},

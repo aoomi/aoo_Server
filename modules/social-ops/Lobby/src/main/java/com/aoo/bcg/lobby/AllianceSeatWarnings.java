@@ -24,7 +24,7 @@ final class AllianceSeatWarnings {
             }
         }
         if(!members.path(Long.toString(actor)).isTextual())throw forbidden();
-        BigDecimal carry=carry(extras,actor);
+        BigDecimal carry=AllianceRoomEntryScore.carried(club,actor);
         if(minimum!=null&&carry.compareTo(minimum)<0)
             throw new HallError(403,"HALL_ALLIANCE_ENTRY_SCORE_INSUFFICIENT","联盟入场携带积分不足，需至少 "+minimum.stripTrailingZeros().toPlainString()+" 分");
 
@@ -74,8 +74,7 @@ final class AllianceSeatWarnings {
     }
 
     private static BigDecimal carry(JsonNode extras,long member){
-        // Same balance as club.CGetClubRankCent, including for a club owner.
-        // memberClubCent() on legacy rosters is a different role-dependent pool projection.
+        // A team groups allocated member carry, not an owner’s entire unallocated pool.
         return AllianceRoomEntryScore.decimal(extras.path(Long.toString(member)).path("clubCent"));
     }
     private static BigDecimal safe(JsonNode extras,long member){

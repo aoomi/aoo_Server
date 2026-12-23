@@ -23,6 +23,19 @@ class ClubRoomTitleProjectionTest {
         try(var c=db.getConnection()){
             try(var s=c.createStatement()){s.execute("CREATE TABLE aoo_club_state (club_id BIGINT PRIMARY KEY,state_json CLOB)");}
             try(var put=c.prepareStatement("INSERT INTO aoo_club_state VALUES(?,?)")){
+                put.setLong(1,21);
+                put.setString(2,JSON.writeValueAsString(Map.of("id",21,"status","ACTIVE",
+                        "settings",Map.of("unionId",9,"unionOwnerClubId",21,"templateScope.1","UNION:9"),
+                        "templates",List.of(Map.of("id","shared","index",1,"name","主圈模板")))));
+                put.executeUpdate();
+                put.setLong(1,22);
+                put.setString(2,JSON.writeValueAsString(Map.of("id",22,"status","ACTIVE",
+                        "settings",Map.of("unionId",9,"unionOwnerClubId",21),
+                        "templates",List.of(Map.of("id","old","index",1,"name","子圈旧模板")))));
+                put.executeUpdate();
+                var shared=new LinkedHashMap<String,Object>();
+                hall.addClubRoomName(c,shared,"CLUB",22,"shared");
+                assertEquals("主圈模板",shared.get("roomName"));
                 put.setLong(1,11);
                 put.setString(2,json(11,Map.of("id","a","name","梅雨茶桌"),Map.of("id","b","name","山中茶桌")));
                 put.executeUpdate();

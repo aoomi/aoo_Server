@@ -13,7 +13,7 @@ import java.util.Set;
 
 /** Fail-closed validation for the production registry projection. */
 public final class RuntimeIdentityValidator {
-    private static final int CURRENT_IDENTITY_COUNT = 32;
+    private static final int CURRENT_IDENTITY_COUNT = GameIdentityPolicy.CURRENT_IDENTITY_COUNT;
 
     private RuntimeIdentityValidator() {}
 

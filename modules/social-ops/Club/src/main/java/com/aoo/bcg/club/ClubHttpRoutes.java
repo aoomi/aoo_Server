@@ -40,7 +40,7 @@ public final class ClubHttpRoutes {
         JdbcClubService.State visible = ClubMemberLifecycle.withoutPrivateHistory(state);
         Map<String, Object> settings = new LinkedHashMap<>(visible.settings());
         boolean changed = settings.keySet().removeIf(key -> key.startsWith(PromotionFeeSectionConfig.PREFIX)
-                || key.startsWith(ClubDispatchService.UNION_ACTIVITY_SHARE_OVERRIDE_PREFIX));
+                || key.startsWith("unionAdmin.") || key.startsWith("unionGrantEpoch.") || key.equals("unionAllocationReceipt") || key.startsWith("unionInvitation.") || key.startsWith(ClubDispatchService.UNION_ACTIVITY_SHARE_OVERRIDE_PREFIX));
         if (!changed) return visible;
         return JdbcClubService.copy(visible, visible.name(), visible.status(), visible.members(), visible.templates(),
                 visible.tables(), visible.invites(), visible.records(), visible.ledger(), Map.copyOf(settings),

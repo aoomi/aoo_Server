@@ -90,7 +90,8 @@ public final class PaoDeKuaiFamily implements PokerRuleFamily {
      * migrated. Set order is exhaustively considered within a bounded candidate budget.
      */
     public boolean matchesLegacyRuleSnapshotKey(String persistedKey) {
-        if (publishedHundredthsBase || persistedKey == null || persistedKey.isBlank()
+        if (publishedHundredthsBase || rules.config().allowTerminalAirplaneFewerWings()
+                || persistedKey == null || persistedKey.isBlank()
                 || hasPublishedHundredthsKey(persistedKey)) return false;
         if (persistedKey.equals(beforeDealerSpringCanonicalSnapshotKey())) return true;
         if (allowPassByRoomRule) return false;
@@ -98,7 +99,8 @@ public final class PaoDeKuaiFamily implements PokerRuleFamily {
         // DealerRule gained mustSpringToWin after persisted states already existed.  Rebuild
         // precisely the former record rendering only for the centralized legacy fingerprint
         // check; the restored state is then upgraded to the current immutable snapshot key.
-        String baseline = beforeDealerSpringRule(rules.config().toString());
+        String baseline = beforeDealerSpringRule(rules.config().toString()
+                .replace(", allowTerminalAirplaneFewerWings=false]", "]"));
         List<List<String>> choices = List.of(
                 setRenderings(rules.config().specialTripleBombRanks()),
                 setRenderings(rules.config().advancedRules().initialPatterns()),
@@ -273,6 +275,7 @@ public final class PaoDeKuaiFamily implements PokerRuleFamily {
         identity.put("specialBombTier", value.specialBombTier());
         identity.put("fourBombWithOneTier", value.fourBombWithOneTier());
         identity.put("allowTerminalAttachmentShortage", value.allowTerminalAttachmentShortage());
+        if (value.allowTerminalAirplaneFewerWings()) identity.put("allowTerminalAirplaneFewerWings", true);
         identity.put("minimumPairRunLength", value.minimumPairRunLength());
         identity.put("tripleAttachmentMode", value.tripleAttachmentMode().name());
         identity.put("airplaneAttachmentMode", value.airplaneAttachmentMode().name());

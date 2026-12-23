@@ -115,11 +115,11 @@ final class SharedOpeningRulePresentationTest {
             assertEquals(expected.subList(1,3),rows(mode,"options").stream().map(o->o.get("ruleId")).toList());
             for (int idx=0; idx<=1; idx++) {
                 var locked=repo.normalize(game,Map.of("xmlGroup_"+group,idx));
-                var reference=map(locked.get(gameId==2001?"_pdkOpeningV1":"chengduReferenceRules"));
+                var reference=map(locked.get(gameId==2001?"_pdkOpeningV1":"mahjongReferenceRules"));
                 assertEquals(List.of(idx),map(map(reference.get("valuesByType")).get("64")).get("array"));
             }
             var defaults=repo.normalize(game,Map.of());
-            var reference=map(defaults.get(gameId==2001?"_pdkOpeningV1":"chengduReferenceRules"));
+            var reference=map(defaults.get(gameId==2001?"_pdkOpeningV1":"mahjongReferenceRules"));
             assertEquals(List.of(expected.get(3)),map(map(reference.get("valuesByType")).get("64")).get("array"));
             String baseline=System.getProperty("aoo.previous.opening.rules");
             if (gameId!=2001 && baseline!=null) {

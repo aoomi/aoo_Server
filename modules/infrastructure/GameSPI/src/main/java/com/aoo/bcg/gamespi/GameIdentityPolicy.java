@@ -11,6 +11,7 @@ package com.aoo.bcg.gamespi;
  * new-room registry.</p>
  */
 public final class GameIdentityPolicy {
+    public static final int CURRENT_IDENTITY_COUNT = 36;
     private static final java.util.Map<Integer, CompatibilityIdentity> COMPATIBILITY_IDENTITIES =
             java.util.Map.ofEntries(
                     java.util.Map.entry(136, new CompatibilityIdentity(136, "byzp", "1.0.0")),
@@ -62,7 +63,7 @@ public final class GameIdentityPolicy {
     /**
      * Admission gate for a new Hall room.  Registry discovery may still load
      * historical catalog rows for migration, but a new room may only use one
-     * of the published 32 identity tuples.  Keeping this check here prevents
+     * of the published 33 identity tuples.  Keeping this check here prevents
      * an old seed or a stale client from turning a historical row into a new
      * room even when a database route was accidentally left active.
      */
@@ -122,7 +123,8 @@ public final class GameIdentityPolicy {
         } catch (java.io.IOException | RuntimeException error) {
             throw new IllegalStateException("CURRENT_IDENTITY_MANIFEST_INVALID", error);
         }
-        if (result.size() != 32) throw new IllegalStateException("CURRENT_IDENTITY_MANIFEST_COUNT_INVALID");
+        if (result.size() != CURRENT_IDENTITY_COUNT) throw new IllegalStateException("CURRENT_IDENTITY_MANIFEST_COUNT_INVALID");
+        if (!"jintang3000-v1.0.0".equals(result.get(3000))) throw new IllegalStateException("JINTANG_IDENTITY_REQUIRED");
         return java.util.Map.copyOf(result);
     }
 
@@ -154,7 +156,7 @@ public final class GameIdentityPolicy {
         } catch (java.io.IOException | RuntimeException error) {
             throw new IllegalStateException("CURRENT_IDENTITY_MANIFEST_INVALID", error);
         }
-        if (result.size() != 32) throw new IllegalStateException("CURRENT_IDENTITY_MANIFEST_COUNT_INVALID");
+        if (result.size() != CURRENT_IDENTITY_COUNT) throw new IllegalStateException("CURRENT_IDENTITY_MANIFEST_COUNT_INVALID");
         return java.util.Map.copyOf(result);
     }
 

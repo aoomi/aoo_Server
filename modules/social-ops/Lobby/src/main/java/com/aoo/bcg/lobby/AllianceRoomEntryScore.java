@@ -1,5 +1,7 @@
 package com.aoo.bcg.lobby;
 
+import com.aoo.bcg.common.club.AllianceScorePool;
+
 import com.aoo.bcg.hall.http.HallError;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -30,8 +32,10 @@ public final class AllianceRoomEntryScore {
         JsonNode state = clubState(tx, clubId);
         JsonNode settings = state.path("settings");
         long unionId = integer(settings.path("unionId"));
-        JsonNode template = allianceTemplate(state, settings, command.scope().templateCode(), unionId);
+        JsonNode template = allianceTemplate(tx, state, command.scope().templateCode(), unionId,
+                command.creationOrigin() == LobbyRoomCreateSaga.CreationOrigin.CLUB_TEMPLATE_ENTRY);
         if (template == null) return null;
+        requireEnabled(tx,state,unionId);
         JsonNode floor = entry(validatedRules == null
                 || command.creationOrigin() != LobbyRoomCreateSaga.CreationOrigin.CLUB_TEMPLATE_ENTRY
                 ? null : JSON.valueToTree(validatedRules));
@@ -71,6 +75,7 @@ public final class AllianceRoomEntryScore {
         void require(Connection tx,long account) throws SQLException {
             JsonNode state=clubState(tx,clubId);
             if (integer(state.path("settings").path("unionId"))!=unionId) throw unavailable();
+            requireEnabled(tx,state,unionId);
             AllianceSeatWarnings.require(state,account,minimum);
         }
     }
@@ -135,9 +140,10 @@ public final class AllianceRoomEntryScore {
         JsonNode state=clubState(tx,clubId);
         JsonNode settings = state.path("settings");
         long unionId = integer(settings.path("unionId"));
-        JsonNode template = allianceTemplate(state, settings, templateCode, unionId);
+        JsonNode template = allianceTemplate(tx, state, templateCode, unionId, false);
         if (template == null) return; // A verified ordinary Club template is not an alliance room.
 
+        requireEnabled(tx,state,unionId);
         JsonNode entry = entry(lockedRules == null ? null : JSON.valueToTree(lockedRules));
         if (entry == null && !template.isMissingNode()) entry = entry(object(template.path("rules").asText()));
         if (entry == null) return; // No entry threshold is configured.
@@ -145,28 +151,41 @@ public final class AllianceRoomEntryScore {
         if (minimum.signum() < 0) throw unavailable();
         if (minimum.signum() == 0) return;
 
-        String accountKey = Long.toString(account);
-        JsonNode members = state.path("members");
-        JsonNode role = members.path(accountKey);
-        if (!role.isTextual() || role.asText().isBlank())
-            throw new HallError(403, "HALL_CLUB_MEMBERSHIP_REQUIRED", "active club membership required");
-        JsonNode extras = state.path("memberExtras");
-        BigDecimal balance;
-        if ("OWNER".equals(role.asText())) {
-            // Same authority as ClubDispatchService.memberClubCent: the owner holds
-            // the unallocated remainder of this club's score pool.
-            balance = BigDecimal.valueOf(integer(settings.path("unionTotalScore")));
-            var accounts = members.fieldNames();
-            while (accounts.hasNext()) {
-                String member = accounts.next();
-                balance = balance.subtract(decimal(extras.path(member).path("caseClubCent")));
-                if (!member.equals(accountKey))
-                    balance = balance.subtract(decimal(extras.path(member).path("clubCent")));
-            }
-        } else balance = decimal(extras.path(accountKey).path("clubCent"));
+        BigDecimal balance = carried(state, account);
         if (balance.compareTo(minimum) < 0)
             throw new HallError(403, "HALL_ALLIANCE_ENTRY_SCORE_INSUFFICIENT",
                     "联盟入场积分不足，需至少 " + minimum.stripTrailingZeros().toPlainString() + " 分");
+    }
+
+    /** Authoritative wallet for both legacy admission and the final native seat check. */
+    static BigDecimal carried(JsonNode state, long account) {
+        String key = Long.toString(account);
+        JsonNode members = state.path("members");
+        JsonNode role = members.path(key);
+        if (!role.isTextual() || role.asText().isBlank())
+            throw new HallError(403, "HALL_CLUB_MEMBERSHIP_REQUIRED", "无法核实入座者所属俱乐部");
+        JsonNode extras = state.path("memberExtras");
+        JsonNode settings = state.path("settings");
+        if (!AllianceScorePool.isDerivedOwner(integer(settings.path("unionId")), role.asText()))
+            return decimal(extras.path(key).path("clubCent"));
+        var keys = new java.util.ArrayList<String>();
+        members.fieldNames().forEachRemaining(keys::add);
+        return AllianceScorePool.available(BigDecimal.valueOf(integer(settings.path("unionTotalScore"))),
+                decimal(settings.path("unionBalanceOffset")),
+                AllianceScorePool.reserved(keys, key,
+                        member -> decimal(extras.path(member).path("clubCent")),
+                        member -> decimal(extras.path(member).path("caseClubCent"))));
+    }
+
+    // Called for new tables and newly claimed seats only. Existing seats may resume.
+    private static void requireEnabled(Connection tx, JsonNode member, long union) throws SQLException {
+        if (union<=0) return;
+        long home=integer(member.path("settings").path("unionOwnerClubId"));
+        JsonNode root=home>0 && home!=integer(member.path("id")) ? clubState(tx,home) : member;
+        JsonNode settings=root.path("settings");
+        if (integer(settings.path("unionId"))!=union) throw unavailable();
+        if (integer(settings.path("unionState"))!=0)
+            throw new HallError(403,"HALL_ALLIANCE_DISABLED","联盟已停用");
     }
 
     private static JsonNode clubState(Connection tx,long clubId) throws SQLException {
@@ -183,8 +202,44 @@ public final class AllianceRoomEntryScore {
         return state;
     }
 
-    private static JsonNode allianceTemplate(JsonNode state, JsonNode settings, String code, long unionId) {
-        JsonNode templates = state.path("templates");
+    // Only the registry is shared. Membership, seat warnings and the carry remain in the qualifying circle.
+    private static JsonNode allianceTemplate(Connection tx, JsonNode member, String code, long unionId, boolean creating) throws SQLException {
+        long root = integer(member.path("settings").path("unionOwnerClubId"));
+        boolean child = unionId > 0 && root > 0 && root != integer(member.path("id"));
+        // A recorded local template from before union membership retains its original scope.
+        if (child && !creating) {
+            for (var item : member.path("templates")) {
+                if (Objects.equals(code, item.path("id").asText())
+                        || Objects.equals(code, "template-" + integer(item.path("index"))))
+                    return scopedTemplate(member, code, unionId, false, false);
+            }
+        }
+        JsonNode registry = child ? clubState(tx, root) : member;
+        JsonNode settings = registry.path("settings");
+        if (child && (integer(settings.path("unionId")) != unionId
+                || integer(settings.path("unionOwnerClubId")) != root)) throw unavailable();
+        return scopedTemplate(registry, code, unionId, child, creating);
+    }
+
+    static String sharedTitle(Connection tx, long root, long union, String code) throws SQLException {
+        try (var query = tx.prepareStatement("SELECT state_json FROM aoo_club_state WHERE club_id=?")) {
+            query.setLong(1, root);
+            try (var row = query.executeQuery()) {
+                if (!row.next()) return "";
+                var registry = object(row.getString(1));
+                var settings = registry.path("settings");
+                if (!"ACTIVE".equals(registry.path("status").asText()) || integer(registry.path("id")) != root
+                        || integer(settings.path("unionId")) != union || integer(settings.path("unionOwnerClubId")) != root)
+                    return "";
+                var template = scopedTemplate(registry, code, union, true, false);
+                return template != null && code.equals(template.path("id").asText()) ? template.path("name").asText("").strip() : "";
+            }
+        }
+    }
+
+    private static JsonNode scopedTemplate(JsonNode registry, String code, long unionId, boolean child, boolean creating) {
+        JsonNode settings = registry.path("settings");
+        JsonNode templates = registry.path("templates");
         JsonNode found = null;
         for (JsonNode item : templates) {
             if (Objects.equals(code, item.path("id").asText()) ||
@@ -199,8 +254,12 @@ public final class AllianceRoomEntryScore {
             throw unavailable(); // Do not guess the mode from an unmatched table.
         }
         long index = integer(found.path("index"));
+        if (creating && integer(settings.path("templateStatus." + index)) != 0) throw unavailable();
         JsonNode marker = settings.path("templateScope." + index);
-        if ("CLUB".equals(marker.asText())) return null;
+        if ("CLUB".equals(marker.asText())) {
+            if (child) throw unavailable();
+            return null;
+        }
         if (unionId > 0 && ("UNION:" + unionId).equals(marker.asText())) return found;
         if (!marker.isMissingNode() && !marker.isNull()) throw unavailable();
         JsonNode boundary = settings.path("unionTemplateStartIndex");
@@ -208,7 +267,10 @@ public final class AllianceRoomEntryScore {
             if (unionId == 0) return null;
             throw unavailable();
         }
-        if (index <= integer(boundary)) return null;
+        if (index <= integer(boundary)) {
+            if (child) throw unavailable();
+            return null;
+        }
         if (unionId == 0) throw unavailable();
         return found;
     }

@@ -193,6 +193,66 @@ public final class JdbcRoomChargeCoordinator {
         RoomChargeOperation.requireToken(refundId,128);Objects.requireNonNull(evidence);
         return transaction(connection -> refundAt(connection,requestId,refundId,evidence));
     }
+    /** The caller owns the same transaction as the authoritative room closure. */
+    public Refund refundOpening(Connection c, RoomBillingSourceBinding.BoundIntent bound,
+                                        RoomBillingBusinessOutcome committed) throws SQLException {
+        requireCallerTransaction(c);
+        var op=bound.intent().operation();
+        // Never re-resolve an organization owner on close. The immutable binding and
+        // the posted debit identify the actual payer even after a transfer of ownership.
+        boolean sourceMatches=switch(op.context()){
+            case HALL -> bound.subject().sourceClubId()==0 && op.payerMode()==RoomChargeOperation.Payer.OWNER
+                    && op.payerId()==committed.creatorId();
+            case CLUB -> bound.subject().sourceClubId()>0 && op.payerMode()==RoomChargeOperation.Payer.CLUB;
+            case UNION -> bound.subject().sourceClubId()>0 && op.payerMode()==RoomChargeOperation.Payer.UNION;
+        };
+        if(!sourceMatches || op.kind()!=RoomChargeOperation.Kind.FIXED || !"CREATE".equals(op.unitId())
+                || op.actorId()!=bound.subject().initiatingActorId() || bound.subject().creatorId()!=committed.creatorId()
+                || committed.eventType()!=RoomBillingBusinessOutcome.EventType.CREATE_COMMITTED
+                || op.roomId()!=committed.roomId() || op.gameId()!=committed.gameId()
+                || !op.playVersion().equals(committed.playVersion()))
+            throw new SecurityException("invalid opening refund source");
+        var original=requireOriginal(c,op.requestId());
+        requireSame(original,op,bound.subject());
+        String confirmation="create:"+op.roomAttempt();
+        if(!confirmation.equals(original.confirmationId())
+                || !new OutcomeEvidence(confirmation,committed.hash()).hash().equals(original.confirmationHash())
+                || !"ROOM_CARD".equals(original.currency()))
+            throw new SecurityException("opening confirmation mismatch");
+        if(original.amount()==0)return null;
+        String event="pre-settlement:"+op.operationKey();
+        var evidence=new RefundEvidence(RefundCause.POLICY_ALLOWED,event,committed.hash());
+        boolean retry="RELEASED".equals(original.state()) && original.refundedMinor()==original.amount();
+        if(!retry && (!"CONFIRMED".equals(original.state()) || original.refundedMinor()!=0))
+            throw new IllegalStateException("inconsistent original charge");
+        try(var q=c.prepareStatement("""
+                SELECT 1 FROM aoo_room_billing_reservation b
+                JOIN aoo_ledger l ON l.business_id=b.debit_business_id AND l.player_id=b.account_id
+                  AND l.currency=b.currency_code AND l.currency_scope_id=0 AND l.entry_status='POSTED'
+                  AND l.reason_code='ROOM_CARD_RESERVE' AND l.delta=-CAST(b.amount AS SIGNED)
+                WHERE b.request_id=? AND b.billing_operation_key=? AND b.debit_business_id=?
+                FOR UPDATE
+                """)){
+            q.setString(1,op.requestId());q.setString(2,op.operationKey());q.setString(3,"rcd:"+op.operationKey());
+            try(var r=q.executeQuery()){if(!r.next())throw new SecurityException("opening debit not proven");}
+        }
+        var refund=refundAt(c,op.requestId(),event,evidence);
+        if(refund.amount()!=original.amount() || !("rcr:"+refund.refundKey()).equals(refund.creditBusinessId()))
+            throw new IllegalStateException("conflicting prior refund");
+        try(var q=c.prepareStatement("""
+                SELECT 1 FROM aoo_room_billing_reservation b
+                JOIN aoo_ledger l ON l.business_id=? AND l.player_id=b.account_id
+                  AND l.currency=b.currency_code AND l.currency_scope_id=0 AND l.entry_status='POSTED'
+                  AND l.reason_code='ROOM_CARD_REFUND' AND l.delta=b.amount
+                WHERE b.request_id=? AND b.state='RELEASED' AND b.refunded_minor=b.amount
+                FOR UPDATE
+                """)){
+            q.setString(1,refund.creditBusinessId());q.setString(2,op.requestId());
+            try(var r=q.executeQuery()){if(!r.next())throw new SecurityException("opening credit not proven");}
+        }
+        return refund;
+    }
+
     Refund refundCarry(Connection connection,String requestId,String refundId,RefundEvidence evidence)throws SQLException {
         requireCallerTransaction(connection);RoomChargeOperation.requireToken(refundId,128);Objects.requireNonNull(evidence);
         return refundAt(connection,requestId,refundId,evidence);

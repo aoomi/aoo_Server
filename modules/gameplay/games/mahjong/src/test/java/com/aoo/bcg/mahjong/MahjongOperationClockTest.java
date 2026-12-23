@@ -100,7 +100,7 @@ final class MahjongOperationClockTest {
                 "8",Map.of("array",List.of(8,3)),"7",Map.of("array",List.of(4)),
                 "2",Map.of("array",List.of(2)),"1",Map.of("array",List.of(1)),
                 "52",Map.of("array",List.of(seconds)));
-        var immutable=Map.of("playerNum",2,"setCount",8,"chengduReferenceRules",Map.of(
+        var immutable=Map.of("playerNum",2,"setCount",8,"mahjongReferenceRules",Map.of(
                 "source",MahjongRuleConfig.SOURCE,"gameId",1000,"valuesByType",rows,
                 "definitions",Map.of("520045",Map.of("array",IntStream.range(0,27).boxed().toList()))));
         return (CatalogMahjongFamilySession)provider.createAuthoritativeSession(new RoomCreationContext(
@@ -114,7 +114,7 @@ final class MahjongOperationClockTest {
     }
 
     private static GameCommandRequest request(int sequence,int round,int seat,String action,Map<String,Object> args) {
-        return new GameCommandRequest("mahjong.chengdu1001.dispatch","local-clock-fixture-"+sequence,
+        return new GameCommandRequest("mahjong.mahjong1000.dispatch","local-clock-fixture-"+sequence,
                 sequence,ROOM,round,VERSION,Integer.toString(30+seat),seat,Map.of("action",action,"payload",args));
     }
 

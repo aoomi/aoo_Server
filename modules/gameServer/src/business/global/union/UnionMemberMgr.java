@@ -3761,94 +3761,13 @@ public class UnionMemberMgr {
     }
 
     /**
-     * 获取联赛禁止游戏的成员列表
-     *
-     * @param req
-     * @return
-     */
-    public SData_Result getUnionBanGamePlayerList(CUnion_BanGamePlayer req, long exePid) {
-        SData_Result dataResult = checkBanGamePermission(req, exePid);
-        if (!ErrorCode.Success.equals(dataResult.getCode())) {
-            return dataResult;
-        }
-        List<UnionBanGamePlayerItem> unionBanGamePlayerItemList = ContainerMgr.get().getComponent(UnionBanGamePlayerBOService.class)
-                .findAllE(Restrictions.eq("unionId", req.getUnionId()), UnionBanGamePlayerItem.class, UnionBanGamePlayerItem.getItemsName());
-        //为空直接返回
-        if (CollectionUtils.isEmpty(unionBanGamePlayerItemList)) {
-            return SData_Result.make(ErrorCode.Success, new ArrayList<>());
-        }
-        // 考虑数据量大小 放到这边处理 不在查询语句处理
-        // 被查询的是不是pid
-        final long qPid = TypeUtils.StringTypeLong(req.getQuery());
-        if (qPid <= 0L && req.getQuery().isEmpty()) {
-            return SData_Result.make(ErrorCode.Success, unionBanGamePlayerItemList.stream().sorted(Comparator.comparing(UnionBanGamePlayerItem::getCreateTime).reversed()).skip(Page.getPageNum(req.getPageNum(), Page.PAGE_SIZE_10)).limit(Page.PAGE_SIZE_10).collect(Collectors.toList()));
-        }
-        //查询过滤
-        unionBanGamePlayerItemList = unionBanGamePlayerItemList.stream().filter(k -> k.getPid() == qPid || k.getName().contains(req.getQuery())).collect(Collectors.toList());
-        return SData_Result.make(ErrorCode.Success, unionBanGamePlayerItemList.stream().sorted(Comparator.comparing(UnionBanGamePlayerItem::getCreateTime).reversed()).skip(Page.getPageNum(req.getPageNum(), Page.PAGE_SIZE_10)).limit(Page.PAGE_SIZE_10).collect(Collectors.toList()));
-    }
-
-    /**
-     * 添加禁止游戏
-     *
-     * @param req
-     * @param exePid
-     * @return
-     */
-    public SData_Result getUnionBanGamePlayerAdd(CUnion_BanGamePlayer req, long exePid) {
-        SData_Result dataResult = checkBanGamePermission(req, exePid);
-        if (!ErrorCode.Success.equals(dataResult.getCode())) {
-            return dataResult;
-        }
-        Player player = PlayerMgr.getInstance().getPlayer(req.getPid());
-        if (Objects.isNull(player)) {
-            return SData_Result.make(ErrorCode.NotFind_Player, " getUnionBanGamePlayerAdd player is null");
-        }
-        UnionBanGamePlayerBO unionBanGamePlayerBO = new UnionBanGamePlayerBO();
-        unionBanGamePlayerBO.setHeadImageUrl(player.getHeadImageUrl());
-        unionBanGamePlayerBO.setName(player.getName());
-        unionBanGamePlayerBO.setPid(player.getPid());
-        unionBanGamePlayerBO.setUnionId(req.getUnionId());
-        unionBanGamePlayerBO.setCreateTime(CommTime.nowSecond());
-        unionBanGamePlayerBO.insert();
-        UnionDynamicBO.insertSportsPointLogClub(player.getPid(), 0, exePid, CommTime.nowSecond(), UnionDefine.UNION_EXEC_TYPE.UNION_CLUB_BAN_GAME_PLAYER_ADD.value(),
-                req.getUnionId(), "", "");
-        return SData_Result.make(ErrorCode.Success);
-    }
-
-    /**
-     * 删除禁止游戏
-     *
-     * @param req
-     * @param exePid
-     * @return
-     */
-    public SData_Result getUnionBanGamePlayerDelete(CUnion_BanGamePlayer req, long exePid) {
-        SData_Result dataResult = checkBanGamePermission(req, exePid);
-        if (!ErrorCode.Success.equals(dataResult.getCode())) {
-            return dataResult;
-        }
-        Player player = PlayerMgr.getInstance().getPlayer(req.getPid());
-        if (Objects.isNull(player)) {
-            return SData_Result.make(ErrorCode.NotFind_Player, " getUnionBanGamePlayerAdd player is null");
-        }
-        int deleteFlag = ContainerMgr.get().getComponent(UnionBanGamePlayerBOService.class).delete(Restrictions.and(Restrictions.eq("unionId", req.getUnionId()), Restrictions.eq("pid", req.getPid())));
-        if (deleteFlag > 0) {
-            UnionDynamicBO.insertSportsPointLogClub(player.getPid(), 0, exePid, CommTime.nowSecond(), UnionDefine.UNION_EXEC_TYPE.UNION_CLUB_BAN_GAME_PLAYER_DELETE.value(),
-                    req.getUnionId(), "", "");
-            return SData_Result.make(ErrorCode.Success);
-        }
-        return SData_Result.make(ErrorCode.NotFind_Player, "delete is false");
-    }
-
-    /**
      * 检查权限
      *
      * @param req
      * @param exePid
      * @return
      */
-    public SData_Result checkBanGamePermission(CUnion_BanGamePlayer req, long exePid) {
+    public SData_Result checkUnionPlayerLookupPermission(CUnion_BanGamePlayer req, long exePid) {
         // 获取当前操作者的联盟成员信息。
         UnionMember execUnionMember = UnionMgr.getInstance().getUnionMemberMgr().find(exePid, req.getClubId(), req.getUnionId(), UnionDefine.UNION_PLAYER_STATUS.PLAYER_JIARU);
         if (null == execUnionMember) {

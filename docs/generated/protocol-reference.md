@@ -13012,6 +13012,78 @@
 }
 ```
 
+## `mahjong.mahjong1000.dispatch`
+
+| 版本 | 方向 | 传输 | 类型 | 阶段 | 鉴权 | 写操作 | 幂等 | 错误码 |
+|---|---|---|---|---|---|---|---|---|
+| 2.0 | client_to_server | WSS | req | M6 | room_session | 是 | required | 1001, 3001, 4001, 4002 |
+
+### 请求字段
+
+| 字段 | 类型 | 必填 |
+|---|---|---|
+| action | string | 是 |
+| payload | object | 是 |
+
+### 响应字段
+
+| 字段 | 类型 | 必填 |
+|---|---|---|
+| payload | object | 是 |
+| stateVersion | integer | 是 |
+
+### 示例
+
+```json
+{
+  "protocolVersion": "2.0",
+  "msgId": "mahjong.mahjong1000.dispatch",
+  "kind": "req",
+  "requestId": "request-id",
+  "seq": 1,
+  "timestamp": 0,
+  "traceId": "trace-id",
+  "body": {
+    "action": "string",
+    "payload": {}
+  }
+}
+```
+
+## `mahjong.mahjong1000.state_push`
+
+| 版本 | 方向 | 传输 | 类型 | 阶段 | 鉴权 | 写操作 | 幂等 | 错误码 |
+|---|---|---|---|---|---|---|---|---|
+| 2.0 | server_to_client | WSS | push | M6 | room_session | 否 | none |  |
+
+### 请求字段
+
+| 字段 | 类型 | 必填 |
+|---|---|---|
+| - | - | - |
+
+### 响应字段
+
+| 字段 | 类型 | 必填 |
+|---|---|---|
+| action | string | 是 |
+| payload | object | 是 |
+
+### 示例
+
+```json
+{
+  "protocolVersion": "2.0",
+  "msgId": "mahjong.mahjong1000.state_push",
+  "kind": "push",
+  "requestId": "request-id",
+  "seq": 1,
+  "timestamp": 0,
+  "traceId": "trace-id",
+  "body": {}
+}
+```
+
 ## `mahjong.masmj.dispatch`
 
 | 版本 | 方向 | 传输 | 类型 | 阶段 | 鉴权 | 写操作 | 幂等 | 错误码 |

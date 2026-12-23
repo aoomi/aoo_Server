@@ -142,7 +142,7 @@ public class JdbcLobbyRepository {
         return configuration(gameId,null,playVersion,clientVersion);
     }
     public Map<String,Object> configuration(long gameId,String classificationRegionCode,String playVersion,String clientVersion){
-        ChengduCreateAdmission.requireCurrent(gameId,playVersion);
+        MahjongCreateAdmission.requireCurrent(gameId,playVersion);
         if(xmlConfiguration!=null&&xmlConfiguration.selects(gameId,playVersion)){var game=xmlConfiguration.require(gameId,classificationRegionCode,playVersion,clientVersion);Map<String,Object> value=new LinkedHashMap<>(game.configuration());value.putAll(xmlMetadata(game));value.put("ui",sharedOpeningRules.openingUi(gameId,game.catalog().get("gameCode"),playVersion,settingMap(value.get("ui")),true));return Map.copyOf(value);}
         require(playVersion,"playVersion");require(clientVersion,"clientVersion");RuntimeMetadataProjection projection=requireCanonicalLobbyProjection();RuntimeMetadataProjection.Entry expected=requireCanonicalProjectionIdentity(projection,gameId);if(!expected.playVersion().equals(playVersion))throw new HallError(503,"HALL_RUNTIME_METADATA_PROJECTION_CONFLICT","requested play version is not canonical");if(classificationRegionCode!=null&&!classificationRegionCode.isBlank()&&!expected.regionCode().equals(classificationRegionCode))throw new HallError(503,"HALL_RUNTIME_METADATA_PROJECTION_CONFLICT","requested region is not canonical");String region=activeRegion(gameId,playVersion,expected.regionCode());
         String sql="SELECT i.release_id,i.index_generation,i.component_chain,i.rule_validator,i.ui_schema,i.bundle_hash,a.cache_epoch,a.region_code classification_region_code,g.game_code,g.family_code,p.compatibility_floor,rel.snapshot_schema_version,rel.card_codec_version,rel.event_interpreter_version,rel.protocol_version,rel.source_hash FROM aoo_compiled_index_active a JOIN aoo_compiled_room_create_index i ON i.game_id=a.game_id AND i.region_code=a.region_code AND i.play_version=a.play_version AND i.index_generation=a.index_generation JOIN aoo_play_version p ON p.game_id=i.game_id AND p.play_version=i.play_version JOIN aoo_game_catalog g ON g.game_id=i.game_id JOIN aoo_game_release rel ON rel.release_id=i.release_id AND rel.game_id=i.game_id AND rel.play_version=i.play_version AND rel.status='ACTIVE' WHERE a.game_id=? AND a.region_code=? AND a.play_version=? AND i.lifecycle_state='ACTIVE'";
@@ -249,10 +249,11 @@ public void registerRoom(LobbyRoomCreateSaga.Command command){
         try(PreparedStatement s=c.prepareStatement("INSERT INTO aoo_hall_room_member(room_id,account_id,seat_no,status,joined_at) VALUES(?,?,0,'JOINED',CURRENT_TIMESTAMP(3))")){
             s.setLong(1,room);s.setLong(2,command.accountId());s.executeUpdate();
         }
+        OpeningAdmission.seatOwner(c,command);
         insertRoomRuleLock(c,room,game,command.playVersion(),index,validatedRules);
         if(entryPolicy!=null)entryPolicy.insert(c,room,index.gameCode());
-        if(game==1000 && ChengduRematchFeature.enabled()){
-            new ChengduRematchLeaseStore().captureOrigin(c,room,chengduRematchOrigin(c,command.scope()));
+        if(game==1000 && MahjongRematchFeature.enabled()){
+            new MahjongRematchLeaseStore().captureOrigin(c,room,mahjongRematchOrigin(c,command.scope()));
         }
         if(xmlConfiguration!=null&&xmlConfiguration.selects(game,command.playVersion()))saveXmlRoomConfiguration(c,room,xmlConfiguration.require(game,index.regionCode(),command.playVersion(),command.clientVersion()));
         return Boolean.TRUE;
@@ -264,8 +265,10 @@ public void registerRoom(LobbyRoomCreateSaga.Command command){
  * consume; no billing-side defaults or UI aliases are introduced here.
  */
 public LobbyRoomCreateSaga.Command normalizeCreateCommand(LobbyRoomCreateSaga.Command command){
-        ChengduCreateAdmission.requireCurrent(command.gameId(),command.playVersion());
+        MahjongCreateAdmission.requireCurrent(command.gameId(),command.playVersion());
     Objects.requireNonNull(command,"command");
+    var restored = SharedOpeningRestrictions.restorePending(dataSource,json,command);
+    if (restored != null) return OpeningAdmission.requireOwner(restored);
     RoomBaseScoreCreateInput.requireNewOrOriginalRequest(dataSource,command);
     LobbyRoomCreateSaga.RuleRevision revision=command.ruleRevision();
     if(revision==null)throw HallError.bad("HALL_RULE_REVISION_REQUIRED","ruleRevision is required");
@@ -277,14 +280,14 @@ public LobbyRoomCreateSaga.Command normalizeCreateCommand(LobbyRoomCreateSaga.Co
                 ||!game.sourceHash().equals(revision.sourceHash()))throw HallError.conflict("HALL_RULE_REVISION_STALE","XML rule configuration changed; refresh and retry");
         Map<String,Object> normalized=xmlConfiguration.normalize(game,gameplayRules(command));
         if(command.creationOrigin()==LobbyRoomCreateSaga.CreationOrigin.CLUB_TEMPLATE_ENTRY)normalized=mergeClubTemplatePolicy(normalized,command.rules());
-        return command.withValidatedRules(normalized);
+        return OpeningAdmission.requireOwner(SharedOpeningRestrictions.validated(dataSource,command,normalized));
     }
     Map<String,Object> gameplay=gameplayRules(command);
     if(LobbyPublishedPdkBaseScore.usesDisplayInput(gameplay,runtimeMetadataProjection,command.gameId(),command.playVersion())){
         Map<String,Object> normalized=normalizePublishedPdkBaseScore(command,revision,gameplay);
         if(command.creationOrigin()==LobbyRoomCreateSaga.CreationOrigin.CLUB_TEMPLATE_ENTRY)
             normalized=mergeClubTemplatePolicy(normalized,command.rules());
-        return command.withValidatedRules(normalized);
+        return OpeningAdmission.requireOwner(SharedOpeningRestrictions.validated(dataSource,command,normalized));
     }
     String sql="SELECT rule_validator FROM aoo_compiled_room_create_index i JOIN aoo_compiled_index_active a ON a.game_id=i.game_id AND a.region_code=i.region_code AND a.play_version=i.play_version AND a.index_generation=i.index_generation WHERE i.game_id=? AND i.region_code=? AND i.play_version=? AND i.lifecycle_state='ACTIVE'";
     try(Connection c=dataSource.getConnection();PreparedStatement s=c.prepareStatement(sql)){
@@ -294,7 +297,7 @@ public LobbyRoomCreateSaga.Command normalizeCreateCommand(LobbyRoomCreateSaga.Co
             Map<String,Object> normalized=LobbyRoomRuleSchemaValidator.validate(document(r.getString(1)),gameplay,command.gameId(),command.playVersion());
             if(command.creationOrigin()==LobbyRoomCreateSaga.CreationOrigin.CLUB_TEMPLATE_ENTRY)
                 normalized=mergeClubTemplatePolicy(normalized,command.rules());
-            return command.withValidatedRules(normalized);
+            return OpeningAdmission.requireOwner(SharedOpeningRestrictions.validated(dataSource,command,normalized));
         }
     }catch(HallError error){throw error;}catch(SQLException error){throw storage(error);}catch(RuntimeException error){throw error;}
 }
@@ -370,8 +373,8 @@ public LobbyRoomCreateSaga.RoomConfirmation confirmRoomCompletion(LobbyRoomCreat
         }
         Room value=lockRoom(c,command.roomId());boolean replay="OPEN".equals(value.state());
         if(!replay&&!"CREATING".equals(value.state()))throw new IllegalStateException("room is not awaiting or replaying confirmation");
-        if(command.gameId()==1000 && ChengduRematchFeature.enabled())
-            new ChengduRematchLeaseStore().lockTargetBeforeOpen(c,command.requestId(),command.accountId(),command.roomId());
+        if(command.gameId()==1000 && MahjongRematchFeature.enabled())
+            new MahjongRematchLeaseStore().lockTargetBeforeOpen(c,command.requestId(),command.accountId(),command.roomId());
         if(!replay){try(PreparedStatement q=c.prepareStatement("UPDATE aoo_hall_room SET state='OPEN',updated_at=CURRENT_TIMESTAMP(3) WHERE room_id=? AND state='CREATING'")){q.setLong(1,command.roomId());if(q.executeUpdate()!=1)throw new IllegalStateException("room confirmation transition lost");}if(value.clubId()>0)projectClubRoom(c,value,command.roomId(),"OPEN");}
         Map<String,Object> out=new LinkedHashMap<>(Map.of("roomId",command.roomId(),"gameId",value.gameId(),"gameCode",value.gameCode(),"playVersion",value.playVersion(),"classificationRegionCode",value.region(),"route",value.route(),"state","OPEN","scopeType",value.scopeType()));
         out.put("rules",roomRules(c,command.roomId()));out.put("configuration",roomConfiguration(c,command.roomId()));out.put("runtimeIdentity",runtimeIdentity(c,command.roomId()));out.put("roomLockMetadata",roomLockMetadata(c,command.roomId()));out.putAll(resourceRoute(c,command.roomId()));if(value.clubId()>0)out.put("clubId",value.clubId());
@@ -385,9 +388,9 @@ public long allocateRoomId(long account,String requestId){
     return allocateRoomIdInternal(account,requestId);
 }
 long allocateRematchRoomId(long account,long sourceRoom,String requestId){
-    if(!ChengduRematchFeature.enabled())throw HallError.conflict("HALL_REMATCH_UNAVAILABLE","续开房间未启用");
+    if(!MahjongRematchFeature.enabled())throw HallError.conflict("HALL_REMATCH_UNAVAILABLE","续开房间未启用");
     transaction(c->{
-        var intent=ChengduRematchIntentStore.find(c,sourceRoom);
+        var intent=MahjongRematchIntentStore.find(c,sourceRoom);
         if(intent==null||account!=intent.creatorAccountId()||!requestId.equals(intent.operationKey()))
             throw HallError.conflict("HALL_REMATCH_TARGET_MISMATCH","后继房间创建确认不匹配");
         return Boolean.TRUE;
@@ -421,15 +424,37 @@ private long allocateRoomIdInternal(long account,String requestId){
     });
 }
 public void compensateCreate(long account,String key,long room){transaction(c->{Room value=room(c,room,false);try(PreparedStatement q=c.prepareStatement("SELECT owner_account_id FROM aoo_hall_room WHERE room_id=? FOR UPDATE")){q.setLong(1,room);try(ResultSet r=q.executeQuery()){if(!r.next())return Boolean.TRUE;if(r.getLong(1)!=account)throw new HallError(403,"HALL_FORBIDDEN","only the room owner can compensate creation");}}try(PreparedStatement t=c.prepareStatement("DELETE FROM aoo_hall_game_ticket WHERE room_id=?")){t.setLong(1,room);t.executeUpdate();}try(PreparedStatement m=c.prepareStatement("UPDATE aoo_hall_room_member SET status='LEFT',left_at=COALESCE(left_at,CURRENT_TIMESTAMP(3)) WHERE room_id=? AND status='JOINED'")){m.setLong(1,room);m.executeUpdate();}try(PreparedStatement r=c.prepareStatement("UPDATE aoo_hall_room SET state='DISSOLVED',updated_at=CURRENT_TIMESTAMP(3) WHERE room_id=? AND state<>'DISSOLVED'")){r.setLong(1,room);r.executeUpdate();}if(value.clubId()>0)projectClubRoom(c,value,room,"DISSOLVED");return Boolean.TRUE;});}
+    public interface DissolutionBilling {
+        void onDissolution(Connection connection,long room) throws Exception;
+        boolean deferWaitingClosure(Connection c,long room,Map<String,Object> receipt) throws Exception;
+    }
+    private volatile DissolutionBilling dissolutionBilling;
+    public synchronized void installDissolutionBilling(DissolutionBilling billing){
+        if(dissolutionBilling!=null)throw new IllegalStateException("duplicate dissolution billing");
+        dissolutionBilling=Objects.requireNonNull(billing);
+    }
 public Map<String,Object> closeRoom(long room,String key,String reason,String traceId){
     requireKey(key);
+    // Simultaneous first refunds can contend on an empty ledger index gap. Only
+    // replay a transaction that MySQL explicitly rolled back, never a lost ACK.
+    for(int retry=0;;retry++){
+        try{return closeRoomOnce(room,key,reason,traceId);}
+        catch(RuntimeException failure){
+            Throwable cause=failure;
+            while(cause.getCause()!=null)cause=cause.getCause();
+            if(retry>=2 || !(cause instanceof SQLException sql) || !"40001".equals(sql.getSQLState()))
+                throw failure;
+        }
+    }
+}
+private Map<String,Object> closeRoomOnce(long room,String key,String reason,String traceId){
     return transaction(c->{
         Room value=lockRoom(c,room);
         String state=value.state();
         if(!Set.of("DISSOLVED","FINISHED").contains(state)){
             state="FINAL_SETTLEMENT_EXPIRED".equals(reason)?"FINISHED":"DISSOLVED";
-            if("DISSOLVED".equals(state)&&value.clubId()>0&&value.gameId()==1000&&ChengduRematchFeature.enabled())
-                ChengduClubTerminalSeat.retain(c,room,json);
+            if("DISSOLVED".equals(state)&&value.clubId()>0&&value.gameId()==1000&&MahjongRematchFeature.enabled())
+                MahjongClubTerminalSeat.retain(c,room,json);
             try(var t=c.prepareStatement("DELETE FROM aoo_hall_game_ticket WHERE room_id=?")){
                 t.setLong(1,room);t.executeUpdate();
             }
@@ -441,10 +466,23 @@ public Map<String,Object> closeRoom(long room,String key,String reason,String tr
             }
             if(value.clubId()>0)projectClubRoom(c,value,room,state);
         }
+        // A club projection can have closed first. Only the fenced Gateway callback
+        // may complete its billing, never a member leave or a replay of an old room.
+        if("DISSOLVED".equals(state) && (!"DISSOLVED".equals(value.state()) || pendingAuthorityClose(c,room))) {
+            var billing=dissolutionBilling;
+            if(billing==null)throw new IllegalStateException("dissolution billing unavailable");
+            billing.onDissolution(c,room);
+        }
         return Map.of("roomId",room,"state",state,"requestId",key,
                 "reason",reason==null?"AUTHORITY_REMOVED":reason,"traceId",traceId);
     });
 }
+    private static boolean pendingAuthorityClose(Connection c,long room)throws SQLException{
+        try(var q=c.prepareStatement("SELECT lifecycle_state FROM aoo_room_authority_route WHERE room_id=? FOR UPDATE")){
+            q.setLong(1,room);
+            try(var r=q.executeQuery()){return r.next() && "REMOVING".equals(r.getString(1));}
+        }
+    }
     Map<String,Object> roomOnboarding(long account, long room, RoomOnboardingStore.Operation operation,
             Map<String,Object> fields) {
         return new RoomOnboardingStore(dataSource,json,clock).handle(account,room,operation,fields);
@@ -461,16 +499,16 @@ public Map<String,Object> closeRoom(long room,String key,String reason,String tr
     }
     public Map<String,Object> join(long account,String key,long room,String traceId){return join(account,key,room,traceId,Map.of());}
     public Map<String,Object> join(long account,String key,long room,String traceId,Map<String,Object>admission){
-        if(key!=null&&key.startsWith("chengdu-rematch-join:"))
+        if(key!=null&&key.startsWith("mahjong-rematch-join:"))
             throw HallError.bad("HALL_REQUEST_ID_CONFLICT","reserved continuation key");
         return join(account,key,room,traceId,admission,false);
     }
-    Map<String,Object> rematchReceipt(long source,long target,ChengduRematchPolicy.Viewer actor,String key){
-        if(!ChengduRematchFeature.enabled())throw HallError.conflict("HALL_REMATCH_UNAVAILABLE","续开房间未启用");
-        return transaction(c->ChengduRematchAdmission.committedJoin(c,json,source,target,actor,key));
+    Map<String,Object> rematchReceipt(long source,long target,MahjongRematchPolicy.Viewer actor,String key){
+        if(!MahjongRematchFeature.enabled())throw HallError.conflict("HALL_REMATCH_UNAVAILABLE","续开房间未启用");
+        return transaction(c->MahjongRematchAdmission.committedJoin(c,json,source,target,actor,key));
     }
     Map<String,Object> joinRematch(long account,String key,long room,String traceId,Map<String,Object>admission){
-        if(!ChengduRematchFeature.enabled())throw HallError.conflict("HALL_REMATCH_UNAVAILABLE","续开房间未启用");
+        if(!MahjongRematchFeature.enabled())throw HallError.conflict("HALL_REMATCH_UNAVAILABLE","续开房间未启用");
         return join(account,key,room,traceId,admission,true);
     }
     private Map<String,Object> join(long account,String key,long room,String traceId,Map<String,Object>admission,
@@ -484,11 +522,12 @@ public Map<String,Object> closeRoom(long room,String key,String reason,String tr
         admission=Map.copyOf(Objects.requireNonNull(admission));
         requireKey(key);require(traceId,"traceId");
         Map<String,Object> prior=transaction(c->idempotent(c,account,key,"JOIN"));
-        if(prior!=null)return ChengduRematchAdmission.matchingJoinReceipt(prior,account,room);
+        if(prior!=null)return MahjongRematchAdmission.matchingJoinReceipt(prior,account,room);
+        final var entryFacts=admission;
         JoinReservation reservation=transaction(c->{
             Room value=lockRoom(c,room);
             if("DISSOLVED".equals(value.state()) && value.clubId()>0 && value.gameId()==1000
-                    && ChengduRematchFeature.enabled() && !ChengduClubTerminalSeat.holders(c,room).isEmpty())
+                    && MahjongRematchFeature.enabled() && !MahjongClubTerminalSeat.holders(c,room).isEmpty())
                 throw HallError.conflict("HALL_ROOM_FULL","房间已满");
             if(!"OPEN".equals(value.state())){
                 logJoinRejected("HALL_ROOM_ENDED",room,account,key,traceId,
@@ -496,20 +535,22 @@ public Map<String,Object> closeRoom(long room,String key,String reason,String tr
                 throw HallError.conflict("HALL_ROOM_ENDED","room is no longer joinable");
             }
             authorizeJoinScope(c,value,account);
-            if(value.gameId()==1000 && ChengduRematchFeature.enabled()
-                    && new ChengduRematchLeaseStore().sourceForTarget(c,room)!=null){
+            if(value.gameId()==1000 && MahjongRematchFeature.enabled()
+                    && new MahjongRematchLeaseStore().sourceForTarget(c,room)!=null){
                 Object players=roomRules(c,room).get("playerNum");
-                ChengduRematchAdmission.guard(c,room,account,key,reservedContinuation,
+                MahjongRematchAdmission.guard(c,room,account,key,reservedContinuation,
                         value.clubId()>0,players instanceof Integer num?num:0,clock.instant());
             }
             enforceUniqueRoomMembership(c,account,room,key,traceId);
             int seat;
             boolean alreadyJoined=false;
+            boolean freshAdmission=false;
             try(PreparedStatement existing=c.prepareStatement("SELECT seat_no FROM aoo_hall_room_member WHERE room_id=? AND account_id=? AND status IN('JOINING','JOINED') FOR UPDATE")){
                 existing.setLong(1,room);existing.setLong(2,account);
                 try(ResultSet found=existing.executeQuery()){
                     if(found.next()){seat=found.getInt(1);alreadyJoined=membershipStatus(c,room,account).equals("JOINED");}
                     else{
+                        freshAdmission=true;
                         try(PreparedStatement q=c.prepareStatement("SELECT seat_no FROM aoo_hall_room_member WHERE room_id=? AND status IN('JOINING','JOINED') ORDER BY seat_no FOR UPDATE")){
                             q.setLong(1,room);
                             try(ResultSet r=q.executeQuery()){
@@ -536,17 +577,20 @@ public Map<String,Object> closeRoom(long room,String key,String reason,String tr
             try(PreparedStatement s=c.prepareStatement("INSERT INTO aoo_hall_room_member(room_id,account_id,seat_no,status,joined_at) VALUES(?,?,?,'JOINING',CURRENT_TIMESTAMP(3)) ON DUPLICATE KEY UPDATE seat_no=VALUES(seat_no),status=CASE WHEN status='JOINED' THEN 'JOINED' ELSE 'JOINING' END,joined_at=CURRENT_TIMESTAMP(3),left_at=NULL")){
                 s.setLong(1,room);s.setLong(2,account);s.setInt(3,seat);s.executeUpdate();
             }
-            return new JoinReservation(seat,value.gameId(),value.gameCode(),value.playVersion(),value.state(),value.route(),alreadyJoined);
+            var admissionPolicy=roomRules(c,room);
+            boolean warning=freshAdmission && OpeningAdmission.record(c,room,account,admissionPolicy,entryFacts);
+            var gatewayFacts=OpeningAdmission.forGateway(c,room,account,admissionPolicy,entryFacts);
+            return new JoinReservation(seat,value.gameId(),value.gameCode(),value.playVersion(),value.state(),value.route(),alreadyJoined,warning,gatewayFacts);
         });
         Map<String,Object> authority;
-        try{authority=membershipAuthority.join(room,account,reservation.seat(),reservation.playVersion(),key,traceId,admission);}
+        try{authority=membershipAuthority.join(room,account,reservation.seat(),reservation.playVersion(),key,traceId,reservation.gatewayFacts());}
         catch(LobbyRoomAuthorityRejected rejected){logJoinRejected(rejected.code(),room,account,key,traceId,
                 "seatNo="+reservation.seat()+" alreadyJoined="+reservation.alreadyJoined()+" constraint=AUTHORITY");releaseFailedJoin(account,room,reservation.alreadyJoined());if("ROOM_ENDED".equals(rejected.code())){closeStaleRoom(room);throw HallError.conflict("HALL_ROOM_ENDED","room is no longer joinable");}if("ROOM_FULL".equals(rejected.code()))throw HallError.conflict("HALL_ROOM_FULL","房间人数已满");if("ROOM_JOIN_REJECTED".equals(rejected.code()))throw HallError.conflict("HALL_ROOM_JOIN_REJECTED","不满足该房间的加入条件");throw new HallError(rejected.status(),"HALL_AUTHORITY_REJECTED","room authority rejected membership");}
         catch(RuntimeException failure){releaseFailedJoin(account,room,reservation.alreadyJoined());throw failure;}
         if(((Number)authority.getOrDefault("roomId",0)).longValue()!=room||((Number)authority.getOrDefault("accountId",0)).longValue()!=account||((Number)authority.getOrDefault("seatNo",-1)).intValue()!=reservation.seat())throw new IllegalStateException("room authority returned mismatched membership");
         return transaction(c->{
             Map<String,Object> replay=idempotent(c,account,key,"JOIN");
-            if(replay!=null)return ChengduRematchAdmission.matchingJoinReceipt(replay,account,room);
+            if(replay!=null)return MahjongRematchAdmission.matchingJoinReceipt(replay,account,room);
             lockRoom(c,room);
             try(PreparedStatement s=c.prepareStatement("UPDATE aoo_hall_room_member SET status='JOINED',joined_at=CURRENT_TIMESTAMP(3),left_at=NULL WHERE room_id=? AND account_id=? AND seat_no=? AND status IN('JOINING','JOINED')")){
                 s.setLong(1,room);s.setLong(2,account);s.setInt(3,reservation.seat());
@@ -555,25 +599,39 @@ public Map<String,Object> closeRoom(long room,String key,String reason,String tr
             Map<String,Object> result=Map.of("roomId",room,"accountId",account,"seatNo",reservation.seat(),
                     "gameId",reservation.gameId(),"gameCode",reservation.gameCode(),"playVersion",reservation.playVersion(),
                     "state",reservation.state(),"route",reservation.route());
-            if(ChengduRematchFeature.enabled()){
+            if(MahjongRematchFeature.enabled()){
                 if(!reservedContinuation){
-                    ChengduClubTerminalSeat.confirmOrdinaryReturn(c,room,account);
-                    new ChengduRematchLeaseStore().waiveUnusedClubReservations(c,account);
+                    MahjongClubTerminalSeat.confirmOrdinaryReturn(c,room,account);
+                    new MahjongRematchLeaseStore().waiveUnusedClubReservations(c,account);
                 }
-                ChengduClubTerminalSeat.joined(c,room,account);
+                MahjongClubTerminalSeat.joined(c,room,account);
             }
             if ("SEATED".equals(authority.get("participantRole")))
                 RoomOnboardingStore.recordSeat(c,json,account,room,clock.instant());
+            if(reservation.warning()){
+                result=new LinkedHashMap<>(result);
+                result.put("distanceWarning",true);
+            }
             saveIdempotent(c,account,key,"JOIN",result);
             return result;
         });
     }
-    private void enforceUniqueRoomMembership(Connection c,long account,long requestedRoom,String operationId,String traceId)throws Exception{if(ChengduRematchFeature.enabled())ChengduClubTerminalSeat.guardDifferentTable(c,requestedRoom,account,operationId);try(PreparedStatement s=c.prepareStatement("SELECT m.room_id,m.status,r.state,a.lifecycle_state,s.state_payload FROM aoo_hall_room_member m JOIN aoo_hall_room r ON r.room_id=m.room_id LEFT JOIN aoo_room_authority_route a ON a.room_id=r.room_id LEFT JOIN aoo_room_snapshot s ON s.room_id=r.room_id WHERE m.account_id=? AND m.room_id<>? AND m.status IN('JOINING','JOINED') FOR UPDATE")){s.setLong(1,account);s.setLong(2,requestedRoom);try(ResultSet r=s.executeQuery()){while(r.next()){long priorRoom=r.getLong(1);String memberState=r.getString(2),roomState=r.getString(3),authorityState=r.getString(4);Map<String,Object> snapshot=r.getString(5)==null?Map.of():json.readValue(r.getString(5),new TypeReference<>(){});if("JOINING".equals(memberState)||!LobbyActiveRoomRecoveryPolicy.isRecoverable(roomState,authorityState,snapshot))markMemberLeft(c,priorRoom,account);else{logJoinRejected("HALL_ALREADY_IN_ANOTHER_ROOM",requestedRoom,account,operationId,traceId,"priorRoomId="+priorRoom+" memberState="+memberState+" roomState="+roomState+" authorityState="+authorityState+" constraint=RECOVERABLE_PRIOR_ROOM");throw HallError.conflict("HALL_ALREADY_IN_ANOTHER_ROOM","account is already in room "+priorRoom);}}}}}
+    private void enforceUniqueRoomMembership(Connection c,long account,long requestedRoom,String operationId,String traceId)throws Exception{if(MahjongRematchFeature.enabled())MahjongClubTerminalSeat.guardDifferentTable(c,requestedRoom,account,operationId);try(PreparedStatement s=c.prepareStatement("SELECT m.room_id,m.status,r.state,a.lifecycle_state,s.state_payload FROM aoo_hall_room_member m JOIN aoo_hall_room r ON r.room_id=m.room_id LEFT JOIN aoo_room_authority_route a ON a.room_id=r.room_id LEFT JOIN aoo_room_snapshot s ON s.room_id=r.room_id WHERE m.account_id=? AND m.room_id<>? AND m.status IN('JOINING','JOINED') FOR UPDATE")){s.setLong(1,account);s.setLong(2,requestedRoom);try(ResultSet r=s.executeQuery()){while(r.next()){long priorRoom=r.getLong(1);String memberState=r.getString(2),roomState=r.getString(3),authorityState=r.getString(4);Map<String,Object> snapshot=r.getString(5)==null?Map.of():json.readValue(r.getString(5),new TypeReference<>(){});if("JOINING".equals(memberState)||!LobbyActiveRoomRecoveryPolicy.isRecoverable(roomState,authorityState,snapshot))markMemberLeft(c,priorRoom,account);else{logJoinRejected("HALL_ALREADY_IN_ANOTHER_ROOM",requestedRoom,account,operationId,traceId,"priorRoomId="+priorRoom+" memberState="+memberState+" roomState="+roomState+" authorityState="+authorityState+" constraint=RECOVERABLE_PRIOR_ROOM");throw HallError.conflict("HALL_ALREADY_IN_ANOTHER_ROOM","account is already in room "+priorRoom);}}}}}
     private static void logJoinRejected(String code,long room,long account,String operationId,String traceId,String summary){System.err.println("[HallJoinRejected] errorCode="+code+" roomId="+room+" playerId="+account+" operationId="+operationId+" traceId="+traceId+" "+summary);}
     private String membershipStatus(Connection c,long room,long account)throws Exception{try(PreparedStatement s=c.prepareStatement("SELECT status FROM aoo_hall_room_member WHERE room_id=? AND account_id=?")){s.setLong(1,room);s.setLong(2,account);try(ResultSet r=s.executeQuery()){return r.next()?r.getString(1):"";}}}
     private void markMemberLeft(Connection c,long room,long account)throws Exception{try(PreparedStatement t=c.prepareStatement("DELETE FROM aoo_hall_game_ticket WHERE room_id=? AND account_id=?")){t.setLong(1,room);t.setLong(2,account);t.executeUpdate();}try(PreparedStatement s=c.prepareStatement("UPDATE aoo_hall_room_member SET status='LEFT',left_at=COALESCE(left_at,CURRENT_TIMESTAMP(3)) WHERE room_id=? AND account_id=? AND status IN('JOINING','JOINED')")){s.setLong(1,room);s.setLong(2,account);if(s.executeUpdate()>0)RoomOnboardingStore.endSeat(c,account,room,clock.instant());}}
     private void releaseFailedJoin(long account,long room,boolean alreadyJoined){if(alreadyJoined)return;transaction(c->{markMemberLeft(c,room,account);return Boolean.TRUE;});}
-    private void closeStaleRoom(long room){transaction(c->{try(PreparedStatement t=c.prepareStatement("DELETE FROM aoo_hall_game_ticket WHERE room_id=?")){t.setLong(1,room);t.executeUpdate();}try(PreparedStatement m=c.prepareStatement("UPDATE aoo_hall_room_member SET status='LEFT',left_at=COALESCE(left_at,CURRENT_TIMESTAMP(3)) WHERE room_id=? AND status IN('JOINING','JOINED')")){m.setLong(1,room);m.executeUpdate();}try(PreparedStatement r=c.prepareStatement("UPDATE aoo_hall_room SET state='DISSOLVED',updated_at=CURRENT_TIMESTAMP(3) WHERE room_id=? AND state IN('OPEN','PLAYING')")){r.setLong(1,room);r.executeUpdate();}return Boolean.TRUE;});}
+    private void closeStaleRoom(long room){transaction(c->{
+        // ROOM_ENDED is a join rejection, never a financial close receipt. Let a
+        // pending fenced close finish its own Hall transaction before marking it stale.
+        var value=lockRoom(c,room);
+        if("PERSONAL".equals(value.scopeType()) || "CLUB".equals(value.scopeType())){
+            try(var q=c.prepareStatement("SELECT lifecycle_state FROM aoo_room_authority_route WHERE room_id=? FOR UPDATE")){
+                q.setLong(1,room);
+                try(var r=q.executeQuery()){if(r.next() && !"REMOVED".equals(r.getString(1)))return false;}
+            }
+        }
+        try(PreparedStatement t=c.prepareStatement("DELETE FROM aoo_hall_game_ticket WHERE room_id=?")){t.setLong(1,room);t.executeUpdate();}try(PreparedStatement m=c.prepareStatement("UPDATE aoo_hall_room_member SET status='LEFT',left_at=COALESCE(left_at,CURRENT_TIMESTAMP(3)) WHERE room_id=? AND status IN('JOINING','JOINED')")){m.setLong(1,room);m.executeUpdate();}try(PreparedStatement r=c.prepareStatement("UPDATE aoo_hall_room SET state='DISSOLVED',updated_at=CURRENT_TIMESTAMP(3) WHERE room_id=? AND state IN('OPEN','PLAYING')")){r.setLong(1,room);r.executeUpdate();}return Boolean.TRUE;});}
 public Map<String,Object> room(long account,long room){try(Connection c=dataSource.getConnection()){Room value=room(c,room,false);member(c,room,account);List<Map<String,Object>> members=new ArrayList<>();try(PreparedStatement s=c.prepareStatement("SELECT account_id,seat_no,status,joined_at,left_at FROM aoo_hall_room_member WHERE room_id=? ORDER BY seat_no")){s.setLong(1,room);try(ResultSet r=s.executeQuery()){while(r.next())members.add(row(r,"account_id","seat_no","status","joined_at","left_at"));}}Map<String,Object> out=new LinkedHashMap<>(Map.of("roomId",room,"gameId",value.gameId(),"gameCode",value.gameCode(),"playVersion",value.playVersion(),"classificationRegionCode",value.region(),"state",value.state(),"route",value.route(),"members",members,"scopeType",value.scopeType()));out.put("rules",roomRules(c,room));out.put("configuration",roomConfiguration(c,room));out.put("runtimeIdentity",runtimeIdentity(c,room));out.put("roomLockMetadata",roomLockMetadata(c,room));out.put("leaveAdmission",leaveAdmission(room,value,out));out.putAll(resourceRoute(c,room));if(value.clubId()>0)out.put("clubId",value.clubId());addClubRoomName(c,out,value.scopeType(),value.clubId(),value.templateCode());return out;}catch(RuntimeException e){throw e;}catch(Exception e){throw storage(e);}}
     public Map<String,Object> leave(long account,String key,long room){return leave(account,key,room,key,Map.of());}
     public Map<String,Object> leaveAuthenticated(LobbyRequestAuthenticator.Principal actor,String key,long room,
@@ -637,7 +695,7 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
             throw new HallError(409,"HALL_EXPLICIT_WAITING_EXIT_REQUIRED","请刷新页面，再点击退出等待，原座已保留");
         // Only the authenticated explicit route can supply this internal signal.
         if(explicitExitRoute)identity.put("explicitWaitingExit",true);
-        Map<String,Object> authority=membershipAuthority.leave(room,account,roomValue.playVersion(),key,traceId,Map.copyOf(identity));
+        var authority=leaveWaitingAuthority(account,key,room,traceId,identity,admission,explicitExitRoute);
             String status=String.valueOf(authority==null?null:authority.get("status"));
             if(!"LEFT".equals(status)&&!"ALREADY_LEFT".equals(status))throw new IllegalStateException("ROOM_ORCHESTRATOR_LEAVE_RESULT_REQUIRED");
         return transaction(c->{Map<String,Object> replay=idempotent(c,account,key,"LEAVE");if(replay!=null)return matchingLeaveReceipt(replay,account,room);Room value=lockRoom(c,room);
@@ -649,12 +707,48 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
                 var current=leaveSeat(c,room,account,true);
                 if(current!=null&&current.active()&&!current.equals(admission.seat()))
                     throw HallError.conflict("HALL_ROOM_IDENTITY_MISMATCH","房间座位已更新，请重新操作");
+                // A second command can race the delayed Gateway release. Preserve key
+                // replay across re-entry without replacing the original departure evidence.
+                if(current!=null && "LEFT".equals(current.status()) && dissolutionBilling!=null){
+                    var duplicate=new LinkedHashMap<>(result);
+                    duplicate.put("_alreadyLeft",true);
+                    saveIdempotent(c,account,key,"LEAVE",duplicate);
+                    return result;
+                }
                 if(current!=null&&current.active()&&current.equals(admission.seat()))
                     retained=rememberAuthorityDeparture(result,authority,identity,key,account,room,current.seat());
             }
-            markMemberLeft(c,room,account);dissolveEmptyClubRoom(c,value,room);
+            markMemberLeft(c,room,account);dissolveEmptyClubRoom(c,value,room,retained);
             saveIdempotent(c,account,key,"LEAVE",retained);return result;});
     }
+    // A peer's committed waiting-seat release can advance the snapshot between GET and POST.
+    // Only retry the same authenticated command after proving the entire intervening transition.
+    private Map<String,Object> leaveWaitingAuthority(long account,String key,long room,String trace,
+            Map<String,Object> identity,LeaveAdmission admission,boolean explicit) {
+        for(int attempt=0;;attempt++) {
+            try {
+                return membershipAuthority.leave(room,account,admission.room().playVersion(),key,trace,Map.copyOf(identity));
+            } catch(LobbyRoomAuthorityRejected conflict) {
+                if(!explicit || !admission.eligible() || !"CLUB".equals(admission.room().scopeType())
+                        || !"JOINED".equals(admission.seat().status()) || admission.seat().joinedAt()==null
+                        || attempt>=3 || conflict.status()!=409
+                        || !Set.of("ROOM_ORCHESTRATOR_LEAVE_IDENTITY_CONFLICT",
+                                "ROOM_ORCHESTRATOR_LEAVE_STATE_VERSION_CONFLICT").contains(conflict.code())) throw conflict;
+                String next=transaction(c->{
+                    Room value=lockRoom(c,room);
+                    if(!value.equals(admission.room()) || !freshReadyWaiting(c,value,room)
+                            || !admission.seat().equals(leaveSeat(c,room,account,true))) return null;
+                    var fresh=leaveAdmission(room,value,Map.of("runtimeIdentity",runtimeIdentity(c,room),
+                            "roomLockMetadata",roomLockMetadata(c,room)));
+                    return WaitingExitProof.advance(c,json,identity,fresh,account,admission.seat().seat(),
+                            admission.seat().joinedAt());
+                });
+                if(next==null) throw conflict;
+                identity.put("stateVersion",next);
+            }
+        }
+    }
+
     private record LeaveSeat(int seat,java.time.LocalDateTime joinedAt,String status,long completedAdmissions) {
         boolean active(){return "JOINING".equals(status)||"JOINED".equals(status);}
     }
@@ -704,8 +798,8 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
         // The public identity cannot supply this field. Do not reinterpret old receipts.
         if(Boolean.TRUE.equals(expected.get("explicitWaitingExit"))
                 &&"ACCOUNT_HTTP".equals(expected.get("actorType"))
-                &&com.aoo.bcg.gamespi.ChengduMahjongIdentity.NUMBERED.matches(
-                    Long.parseLong(String.valueOf(authority.get("gameId"))),authority.get("gameCode"),authority.get("playVersion")))
+                &&com.aoo.bcg.gamespi.MahjongIdentity.find(
+                    Long.parseLong(String.valueOf(authority.get("gameId"))),authority.get("gameCode"),authority.get("playVersion")).isPresent())
             retained.put("_explicitWaitingExit",true);
         retained.put("_authorityDeparture",Map.of("instance",authority.get("roomInstanceId"),"epoch",String.valueOf(authority.get("lifecycleEpoch")),
                 "fence",String.valueOf(authority.get("fencingToken")),"version",String.valueOf(authority.get("stateVersion")),
@@ -740,9 +834,9 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
         try{return new BigInteger(text).compareTo(BigInteger.valueOf(Long.MAX_VALUE))<=0;}catch(NumberFormatException ignored){return false;}
     }
 
-    private void dissolveEmptyClubRoom(Connection c,Room value,long room)throws Exception{
+    private void dissolveEmptyClubRoom(Connection c,Room value,long room,Map<String,Object> receipt)throws Exception{
         if(value.clubId()<=0||!("OPEN".equals(value.state())||"PLAYING".equals(value.state())))return;
-        if(value.gameId()==1000 && ChengduRematchFeature.enabled() && !ChengduClubTerminalSeat.holders(c,room).isEmpty())return;
+        if(value.gameId()==1000 && MahjongRematchFeature.enabled() && !MahjongClubTerminalSeat.holders(c,room).isEmpty())return;
         try(PreparedStatement q=c.prepareStatement("SELECT COUNT(*) FROM aoo_hall_room_member WHERE room_id=? AND status IN('JOINING','JOINED')")){
             q.setLong(1,room);
             try(ResultSet r=q.executeQuery()){
@@ -750,12 +844,18 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
                 if(r.getLong(1)>0)return;
             }
         }
+        // A fenced waiting exit must survive a process loss between Hall LEFT and
+        // the Gateway release. Keep the room recoverable until the durable claim.
+        if("OPEN".equals(value.state()) && dissolutionBilling!=null){
+            if(!receipt.containsKey("_authorityDeparture") && freshReadyWaiting(c,value,room))return;
+            if(receipt.containsKey("_authorityDeparture") && dissolutionBilling.deferWaitingClosure(c,room,receipt))return;
+        }
         try(PreparedStatement t=c.prepareStatement("DELETE FROM aoo_hall_game_ticket WHERE room_id=?")){t.setLong(1,room);t.executeUpdate();}
         try(PreparedStatement r=c.prepareStatement("UPDATE aoo_hall_room SET state='DISSOLVED',updated_at=CURRENT_TIMESTAMP(3) WHERE room_id=? AND state IN('OPEN','PLAYING')")){r.setLong(1,room);r.executeUpdate();}
         projectClubRoom(c,value,room,"DISSOLVED");
     }
-    boolean requiresChengduTicketSession(long room){
-        if(!ChengduRematchFeature.enabled())return false;
+    boolean requiresMahjongTicketSession(long room){
+        if(!MahjongRematchFeature.enabled())return false;
         return transaction(c->{
             try(var q=c.prepareStatement("SELECT game_id FROM aoo_hall_room WHERE room_id=?")){
                 q.setLong(1,room);
@@ -805,10 +905,10 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
                 if(!r.next())throw new HallError(403,"HALL_ROOM_ACCESS_DENIED","active room membership required");
             }
         }
-        boolean bound=ChengduRematchFeature.enabled() && value.gameId()==1000;
+        boolean bound=MahjongRematchFeature.enabled() && value.gameId()==1000;
         if(bound && (actor==null || actor.accountId()!=account))
             throw new HallError(401,"HALL_UNAUTHORIZED","valid account bearer assertion required");
-        String requestKey=bound?"chengdu-ticket:"+sha256(actor.accountSessionId()+':'+room+':'+key):key;
+        String requestKey=bound?"mahjong-ticket:"+sha256(actor.accountSessionId()+':'+room+':'+key):key;
         Map<String,Object> prior=idempotent(c,account,requestKey,"TICKET");
         if(prior!=null){
             if(!(prior.get("roomId") instanceof Number id) || id.longValue()!=room)
@@ -846,7 +946,34 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
     }
     private Map<String,Object> resourceRoute(Connection c,long room)throws Exception{if(xmlConfiguration!=null&&XmlRoomConfigurationSnapshot.migratedRoom(c,room)){Map<?,?> ui=(Map<?,?>)xmlRoomConfiguration(c,room).get("ui");return Map.of("bundleName",ui.get("bundle"),"sceneName",ui.get("scene"));}String sql="SELECT i.ui_schema FROM aoo_hall_room h JOIN aoo_compiled_room_create_index i ON i.game_id=h.game_id AND i.region_code=h.classification_region_code AND i.play_version=h.play_version AND i.index_generation=h.index_generation AND i.release_id=h.release_id WHERE h.room_id=?";try(PreparedStatement s=c.prepareStatement(sql)){s.setLong(1,room);try(ResultSet r=s.executeQuery()){if(!r.next())throw new HallError(503,"HALL_RESOURCE_ROUTE_UNAVAILABLE","published game resource route unavailable");Object value=document(r.getString(1));if(!(value instanceof Map<?,?> raw))throw new HallError(503,"HALL_RESOURCE_ROUTE_INVALID","published game resource route is invalid");Object bundleValue=raw.get("bundle"),sceneValue=raw.get("scene");String bundle=bundleValue instanceof String bundleText?bundleText.strip():"",scene=sceneValue instanceof String sceneText?sceneText.strip():"";require(bundle,"bundleName");require(scene,"sceneName");return Map.of("bundleName",bundle,"sceneName",scene);}}}
     private Map<String,Object> runtimeIdentity(Connection c,long room)throws Exception{String sql="SELECT room_instance_id,lifecycle_epoch,fencing_token,state_version,lifecycle_state FROM aoo_room_runtime_identity_authority WHERE room_id=?";try(PreparedStatement s=c.prepareStatement(sql)){s.setLong(1,room);try(ResultSet r=s.executeQuery()){if(!r.next())throw new HallError(503,"HALL_RUNTIME_IDENTITY_UNAVAILABLE","room runtime identity is unavailable");String instance=r.getString("room_instance_id"),state=r.getString("lifecycle_state");long epoch=r.getLong("lifecycle_epoch"),fence=r.getLong("fencing_token"),version=r.getLong("state_version");if(instance==null||instance.isBlank()||epoch<=0||fence<=0||version<0||!"ACTIVE".equals(state))throw new HallError(409,"HALL_RUNTIME_IDENTITY_CONFLICT","room runtime identity is not active");return Map.of("roomInstanceId",instance,"lifecycleEpoch",Long.toString(epoch),"fencingToken",Long.toString(fence),"stateVersion",Long.toString(version),"lifecycleState",state);}}}
-    private Map<String,Object> roomLockMetadata(Connection c,long room)throws Exception{String sql="SELECT game_id,region_code,play_version,release_id,index_generation,source_hash,rule_hash,component_hash,card_codec_version,event_interpreter_version,protocol_version,snapshot_schema_version FROM aoo_room_rule_lock WHERE room_id=?";try(PreparedStatement s=c.prepareStatement(sql)){s.setLong(1,room);try(ResultSet r=s.executeQuery()){if(!r.next())throw new HallError(503,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE","room rule lock metadata is unavailable");String region=r.getString("region_code"),play=r.getString("play_version"),source=r.getString("source_hash"),rule=r.getString("rule_hash"),component=r.getString("component_hash"),card=r.getString("card_codec_version"),event=r.getString("event_interpreter_version"),protocol=r.getString("protocol_version"),snapshot=r.getString("snapshot_schema_version");long game=r.getLong("game_id"),release=r.getLong("release_id"),generation=r.getLong("index_generation");if(game<=0||release<=0||generation<=0||region==null||region.isBlank()||play==null||play.isBlank())throw new HallError(503,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE","room rule lock static metadata is incomplete");requireHash(source,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE");requireHash(rule,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE");requireHash(component,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE");requireVersion(card,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE");requireVersion(event,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE");requireVersion(protocol,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE");requireVersion(snapshot,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE");return losslessIdentityNumbers(attachRuntimeMetadataProjection(Map.ofEntries(Map.entry("gameId",game),Map.entry("regionCode",region),Map.entry("playVersion",play),Map.entry("releaseId",release),Map.entry("indexGeneration",generation),Map.entry("sourceHash",source),Map.entry("ruleContentHash",rule),Map.entry("componentContentHash",component),Map.entry("cardCodecVersion",card),Map.entry("eventInterpreterVersion",event),Map.entry("protocolVersion",protocol),Map.entry("snapshotSchemaVersion",snapshot))));}}}
+    private Map<String,Object> roomLockMetadata(Connection c,long room)throws Exception{String sql="SELECT game_id,region_code,play_version,release_id,index_generation,source_hash,rule_hash,component_hash,card_codec_version,event_interpreter_version,protocol_version,snapshot_schema_version FROM aoo_room_rule_lock WHERE room_id=?";try(PreparedStatement s=c.prepareStatement(sql)){s.setLong(1,room);try(ResultSet r=s.executeQuery()){if(!r.next())throw new HallError(503,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE","room rule lock metadata is unavailable");String region=r.getString("region_code"),play=r.getString("play_version"),source=r.getString("source_hash"),rule=r.getString("rule_hash"),component=r.getString("component_hash"),card=r.getString("card_codec_version"),event=r.getString("event_interpreter_version"),protocol=r.getString("protocol_version"),snapshot=r.getString("snapshot_schema_version");long game=r.getLong("game_id"),release=r.getLong("release_id"),generation=r.getLong("index_generation");if(game<=0||release<=0||generation<=0||region==null||region.isBlank()||play==null||play.isBlank())throw new HallError(503,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE","room rule lock static metadata is incomplete");requireHash(source,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE");requireHash(rule,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE");requireHash(component,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE");requireVersion(card,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE");requireVersion(event,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE");requireVersion(protocol,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE");requireVersion(snapshot,"HALL_ROOM_RULE_LOCK_METADATA_UNAVAILABLE");return losslessIdentityNumbers(attachRetainedRoomMetadataProjection(c,room,Map.ofEntries(Map.entry("gameId",game),Map.entry("regionCode",region),Map.entry("playVersion",play),Map.entry("releaseId",release),Map.entry("indexGeneration",generation),Map.entry("sourceHash",source),Map.entry("ruleContentHash",rule),Map.entry("componentContentHash",component),Map.entry("cardCodecVersion",card),Map.entry("eventInterpreterVersion",event),Map.entry("protocolVersion",protocol),Map.entry("snapshotSchemaVersion",snapshot))));}}}
+
+    private Map<String,Object> attachRetainedRoomMetadataProjection(Connection c,long room,Map<String,Object> metadata)throws Exception{
+        try{return attachRuntimeMetadataProjection(metadata);}catch(HallError conflict){
+            if(!"HALL_RUNTIME_METADATA_PROJECTION_CONFLICT".equals(conflict.code()))throw conflict;
+        }
+        RuntimeMetadataProjection projection=requireCanonicalLobbyProjection();
+        long game=((Number)metadata.get("gameId")).longValue(),release=((Number)metadata.get("releaseId")).longValue(),generation=((Number)metadata.get("indexGeneration")).longValue();
+        RuntimeMetadataProjection.Entry current=requireCanonicalProjectionIdentity(projection,game);
+        if(!current.playVersion().equals(metadata.get("playVersion"))||!current.regionCode().equals(metadata.get("regionCode")))
+            throw new HallError(503,"HALL_RUNTIME_METADATA_PROJECTION_CONFLICT","retained room identity is not canonical");
+        String sql="SELECT r.rule_hash,r.component_hash FROM aoo_game_release r JOIN aoo_compiled_room_create_index i ON i.release_id=r.release_id AND i.game_id=r.game_id AND i.play_version=r.play_version WHERE r.release_id=? AND r.game_id=? AND r.play_version=? AND r.source_hash=? AND r.snapshot_schema_version=? AND r.card_codec_version=? AND r.event_interpreter_version=? AND r.protocol_version=? AND i.region_code=? AND i.index_generation=? AND i.rule_validator IS NOT NULL AND i.ui_schema IS NOT NULL";
+        String releaseRule,releaseComponent;
+        try(PreparedStatement s=c.prepareStatement(sql)){s.setLong(1,release);s.setLong(2,game);s.setString(3,String.valueOf(metadata.get("playVersion")));s.setString(4,String.valueOf(metadata.get("sourceHash")));s.setString(5,String.valueOf(metadata.get("snapshotSchemaVersion")));s.setString(6,String.valueOf(metadata.get("cardCodecVersion")));s.setString(7,String.valueOf(metadata.get("eventInterpreterVersion")));s.setString(8,String.valueOf(metadata.get("protocolVersion")));s.setString(9,String.valueOf(metadata.get("regionCode")));s.setLong(10,generation);try(ResultSet r=s.executeQuery()){if(!r.next())throw new HallError(503,"HALL_RETAINED_ROOM_RELEASE_UNVERIFIED","retained room release is not an exact published row");releaseRule=r.getString(1);releaseComponent=r.getString(2);if(r.next())throw new HallError(503,"HALL_RETAINED_ROOM_RELEASE_UNVERIFIED","retained room release is ambiguous");}}
+        if(!Objects.equals(metadata.get("ruleContentHash"),releaseRule)||!Objects.equals(metadata.get("componentContentHash"),releaseComponent))
+            requireRetainedXmlContentHashes(c,room,metadata);
+        Map<String,Object> out=new LinkedHashMap<>(current.fields());out.putAll(metadata);out.putAll(projection.manifestEnvelope());return Map.copyOf(out);
+    }
+
+    private void requireRetainedXmlContentHashes(Connection c,long room,Map<String,Object> metadata)throws Exception{
+        try(PreparedStatement s=c.prepareStatement("SELECT configuration_payload FROM aoo_hall_room_configuration_snapshot WHERE room_id=?")){s.setLong(1,room);try(ResultSet r=s.executeQuery()){
+            if(!r.next())throw new HallError(503,"HALL_RETAINED_ROOM_RELEASE_UNVERIFIED","retained room content hashes are not published");
+            Object value=document(r.getString(1));
+            if(!(value instanceof Map<?,?> snapshot)||!Objects.equals(metadata.get("ruleContentHash"),sha256(json.writeValueAsString(snapshot.get("rules"))))||!Objects.equals(metadata.get("componentContentHash"),sha256(json.writeValueAsString(snapshot.get("components")))))
+                throw new HallError(503,"HALL_RETAINED_ROOM_RELEASE_UNVERIFIED","retained room content hashes do not match its immutable snapshot");
+            if(r.next())throw new HallError(503,"HALL_RETAINED_ROOM_RELEASE_UNVERIFIED","retained room content snapshot is ambiguous");
+        }}
+    }
 
     private static Map<String,Object> losslessIdentityNumbers(Map<String,Object> metadata){
         Map<String,Object> out=new LinkedHashMap<>(metadata);
@@ -955,6 +1082,13 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
                 }
                 if (!(state.get("templates") instanceof List<?> templates)) return;
                 Map<?,?> template = uniqueClubRoomTitleRow(templates, templateCode, null);
+                if (template == null && state.get("settings") instanceof Map<?,?> settings
+                        && settings.get("unionId") instanceof Number union && union.longValue()>0
+                        && settings.get("unionOwnerClubId") instanceof Number root && root.longValue()>0 && root.longValue()!=club) {
+                    String name = AllianceRoomEntryScore.sharedTitle(c,root.longValue(),union.longValue(),templateCode);
+                    if (!name.isBlank()) result.put("roomName",name);
+                    return;
+                }
                 if (template != null && template.get("name") instanceof String name && !name.isBlank())
                     result.put("roomName", name.strip());
             }
@@ -1080,8 +1214,8 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
     }
     private Map<String,Object> xmlMetadata(XmlGameConfigurationRepository.Game game){
         var config=game.configuration();var catalog=game.catalog();
-        boolean numbered = com.aoo.bcg.gamespi.ChengduMahjongIdentity.NUMBERED.matches(
-                game.id(),catalog.get("gameCode"),game.playVersion());
+        boolean numbered = com.aoo.bcg.gamespi.MahjongIdentity.find(
+                game.id(),catalog.get("gameCode"),game.playVersion()).isPresent();
         if(numbered && !com.aoo.bcg.gamespi.GameIdentityPolicy.isCurrentPublished((int)game.id(),game.playVersion()))
             throw new HallError(503,"HALL_CHENGDU_1000_NOT_PUBLISHED","成都麻将 1000 尚未发行");
         RuntimeMetadataProjection projection=requireCanonicalLobbyProjection();
@@ -1236,8 +1370,8 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
         try(PreparedStatement s=c.prepareStatement(sql)){int i=1;s.setLong(i++,room);s.setLong(i++,game);s.setString(i++,index.regionCode());s.setString(i++,play);s.setLong(i++,index.generation());s.setLong(i++,index.releaseId());s.setString(i++,index.componentChain());s.setString(i++,json.writeValueAsString(rules));s.setString(i++,index.releaseBundleHash());s.setString(i++,index.ruleHash());s.setString(i++,index.componentHash());s.setString(i++,index.cardCodecVersion());s.setString(i++,index.eventInterpreterVersion());s.setString(i++,index.protocolVersion());s.setString(i++,index.sourceHash());s.setString(i++,index.snapshotSchemaVersion());s.executeUpdate();}
     }
     private String route(Connection c,long game,String play)throws Exception{if(xmlConfiguration!=null&&xmlConfiguration.selects(game,play))return xmlConfiguration.require(game,null,play,"999999.0.0").endpoint();try(PreparedStatement s=c.prepareStatement("SELECT endpoint FROM aoo_game_service_route WHERE game_id=? AND play_version=? AND status='ACTIVE' ORDER BY priority,route_id LIMIT 1 FOR UPDATE")){s.setLong(1,game);s.setString(2,play);try(ResultSet r=s.executeQuery()){if(!r.next())throw new HallError(503,"HALL_GAME_ROUTE_UNAVAILABLE","no active game service route");return r.getString(1);}}}
-ChengduRematchPolicy.Origin chengduRematchOrigin(Connection c,LobbyRoomCreateSaga.Scope scope)throws Exception{
-    if(!scope.club())return new ChengduRematchPolicy.Origin(scope,0);
+MahjongRematchPolicy.Origin mahjongRematchOrigin(Connection c,LobbyRoomCreateSaga.Scope scope)throws Exception{
+    if(!scope.club())return new MahjongRematchPolicy.Origin(scope,0);
     try(var q=c.prepareStatement("SELECT state_json FROM aoo_club_state WHERE club_id=? FOR UPDATE")){
         q.setLong(1,scope.clubId());
         try(var rows=q.executeQuery()){
@@ -1247,7 +1381,7 @@ ChengduRematchPolicy.Origin chengduRematchOrigin(Connection c,LobbyRoomCreateSag
             Object raw=settings.get("unionId");
             long unionId=raw==null ? 0 : raw instanceof Integer || raw instanceof Long ? ((Number)raw).longValue() : -1;
             if(unionId<0)throw HallError.conflict("HALL_REMATCH_SOURCE_UNAVAILABLE","无法核实亲友圈与原联盟归属");
-            return new ChengduRematchPolicy.Origin(scope,unionId);
+            return new MahjongRematchPolicy.Origin(scope,unionId);
         }
     }
 }
@@ -1286,5 +1420,5 @@ private static Room room(ResultSet r)throws SQLException{return new Room(r.getLo
     public static int firstVacantSeat(Collection<Integer> occupied){int seat=0;for(int value:new TreeSet<>(occupied)){if(value<seat)continue;if(value>seat)break;seat++;}return seat;}
     private static int optionalInt(Object value,int fallback){try{return Integer.parseInt(String.valueOf(value));}catch(Exception ignored){return fallback;}}
     private static String text(Map<String,Object> m,String name){Object v=m.get(name);String s=v==null?null:String.valueOf(v);require(s,name);return s;}private static long number(Map<String,Object> m,String name){try{long v=Long.parseLong(String.valueOf(m.get(name)));if(v<=0)throw new Exception();return v;}catch(Exception e){throw HallError.bad("HALL_INVALID_REQUEST",name+" must be positive");}}private static void require(String s,String name){if(s==null||s.isBlank())throw HallError.bad("HALL_INVALID_REQUEST",name+" is required");}private static void requireKey(String s){require(s,"Idempotency-Key");if(s.length()>128)throw HallError.bad("HALL_INVALID_REQUEST","Idempotency-Key is too long");}private static IllegalStateException storage(Exception e){return new IllegalStateException("hall persistence failure",e);}
-    private record Index(String regionCode,long releaseId,long generation,String compatibilityFloor,String gameCode,String componentChain,String ruleValidator,String uiSchema,String indexBundleHash,String catalogSnapshot,String catalogHash,String catalogContentHash,String uiSnapshot,String uiHash,String releaseBundleHash,String ruleHash,String componentHash,String ruleContentHash,String componentContentHash,String snapshotSchemaVersion,String cardCodecVersion,String eventInterpreterVersion,String protocolVersion,String sourceHash){}private record Room(long gameId,String gameCode,String region,String playVersion,String state,String route,String scopeType,long clubId,String templateCode,String displayName){}private record JoinReservation(int seat,long gameId,String gameCode,String playVersion,String state,String route,boolean alreadyJoined){}@FunctionalInterface private interface SqlWork<T>{T run(Connection c)throws Exception;}
+    private record Index(String regionCode,long releaseId,long generation,String compatibilityFloor,String gameCode,String componentChain,String ruleValidator,String uiSchema,String indexBundleHash,String catalogSnapshot,String catalogHash,String catalogContentHash,String uiSnapshot,String uiHash,String releaseBundleHash,String ruleHash,String componentHash,String ruleContentHash,String componentContentHash,String snapshotSchemaVersion,String cardCodecVersion,String eventInterpreterVersion,String protocolVersion,String sourceHash){}private record Room(long gameId,String gameCode,String region,String playVersion,String state,String route,String scopeType,long clubId,String templateCode,String displayName){}private record JoinReservation(int seat,long gameId,String gameCode,String playVersion,String state,String route,boolean alreadyJoined,boolean warning,Map<String,Object> gatewayFacts){}@FunctionalInterface private interface SqlWork<T>{T run(Connection c)throws Exception;}
 }

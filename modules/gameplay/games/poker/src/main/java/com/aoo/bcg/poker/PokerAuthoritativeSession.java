@@ -31,10 +31,13 @@ import java.util.*;
   private static final Duration DISSOLVE_VOTE_TIMEOUT = Duration.ofSeconds(120);
   private static final Duration FLOATING_SETTLEMENT_NEXT_ROUND_DELAY =
       com.aoo.bcg.gamespi.RoundSettlementPresentation.FLOATING.displayDuration();
-  private static final Set<String> PUBLISHED_PDK_VERSIONS = java.util.stream.IntStream.rangeClosed(2001,2028)
-      .mapToObj(GameIdentityPolicy::currentById).flatMap(Optional::stream)
-      .filter(id -> "poker:pao-de-kuai".equals(id.family()))
-      .map(GameIdentityPolicy.PublishedIdentity::playVersion)
+  private static final Set<String> PUBLISHED_PDK_VERSIONS = java.util.stream.Stream.concat(
+      java.util.stream.IntStream.rangeClosed(2001,2028)
+        .mapToObj(GameIdentityPolicy::currentById).flatMap(Optional::stream)
+        .filter(id -> "poker:pao-de-kuai".equals(id.family()))
+        .map(GameIdentityPolicy.PublishedIdentity::playVersion),
+      java.util.stream.Stream.concat(java.util.stream.Stream.of(com.aoo.bcg.gamespi.ChengduPdkIdentity.LEGACY_VERSION),
+        com.aoo.bcg.gamespi.ChengduPdkIdentity.VARIANTS.stream().map(com.aoo.bcg.gamespi.ChengduPdkIdentity::version)))
       .collect(java.util.stream.Collectors.toUnmodifiableSet());
   private final long roomId, seed;
   /** Seed used by the current dealt round; persisted for recovery and audit. */
@@ -83,6 +86,31 @@ import java.util.*;
       roundNo;
   private boolean roundScored, competeDealerPhase, automaticNextRoundCancelled;
   private boolean referenceAutomaticOperation;
+  private boolean openingPassPolicy;
+  private boolean exactOpeningLocation;
+  private boolean hallLocationAdmission;
+
+  PokerAuthoritativeSession useOpeningLocation(Map<String,Object> locked) {
+    // Only the server-authored same-location policy authorizes a zero threshold.
+    var policy = family.rules().config().advancedRules().governance();
+    hallLocationAdmission = policy.gpsAdmissionRequired()
+        && locked.get("_openingRestrictionV1") instanceof Map<?,?> proof
+        && Integer.valueOf(policy.gpsMinimumDistanceMeters()).equals(proof.get("meters"))
+        && proof.get("ids") instanceof List<?> checked && checked.contains(50008301);
+    exactOpeningLocation = policy.gpsAdmissionRequired() && policy.gpsMinimumDistanceMeters() == 0
+        && locked.get("_openingRestrictionV1") instanceof Map<?,?> common
+        && Integer.valueOf(0).equals(common.get("meters"))
+        && common.get("ids") instanceof List<?> ids && ids.contains(50008301)
+        && locked.get("roomRestriction") instanceof List<?> original && original.contains("same_location_blocked");
+    return this;
+  }
+  private boolean manualPassWhenUnbeatable;
+
+  PokerAuthoritativeSession useOpeningPassPolicy(boolean manualPassWhenUnbeatable) {
+    openingPassPolicy = true;
+    this.manualPassWhenUnbeatable = manualPassWhenUnbeatable;
+    return this;
+  }
   // Process-local proof only. A room restore/rebind must not invent continuous presence.
   private final Set<Long> connectedPopupParticipants = new HashSet<>();
   private int continuousPopupOfferRound;
@@ -103,6 +131,8 @@ import java.util.*;
   private final Map<Integer, Integer> winCounts = new LinkedHashMap<>(),
       loseCounts = new LinkedHashMap<>();
   private long stateVersion;
+  // Only intervening off-turn trustee changes preserve a pending human gesture.
+  private long preservedTurnVersion = -1;
   private long trickId;
   private DissolveVoteState dissolveVote;
   private boolean dissolved;
@@ -255,6 +285,10 @@ import java.util.*;
             previous,
             roundLimit);
     x.stateVersion = s.get("stateVersion") instanceof Number n ? n.longValue() : 0;
+    x.hallLocationAdmission = Boolean.TRUE.equals(s.get("hallLocationAdmission"));
+    x.exactOpeningLocation = Boolean.TRUE.equals(s.get("exactOpeningLocation"));
+    x.openingPassPolicy = Boolean.TRUE.equals(s.get("openingPassPolicy"));
+    x.manualPassWhenUnbeatable = x.openingPassPolicy && Boolean.TRUE.equals(s.get("manualPassWhenUnbeatable"));
     x.currentRoundSeed = s.get("currentRoundSeed") instanceof Number n ? n.longValue() : 0L;
     x.trickId = s.get("trickId") instanceof Number n ? n.longValue() : 0;
     x.initialLeadSeat = s.get("initialLeadSeat") instanceof Number n ? n.intValue() : -1;
@@ -372,6 +406,11 @@ import java.util.*;
       x.roundLimitAtEpochMillis = n.longValue();
     x.automaticNextRoundCancelled = bool(s.getOrDefault("automaticNextRoundCancelled", false));
     x.deadline = OperationDeadline.from(s.get("operationDeadline"));
+    if (x.family.usesXmlOpening() && s.containsKey("preservedTurnVersion")) {
+      x.preservedTurnVersion = lng(s.get("preservedTurnVersion"));
+      if (!x.deadline.open() || x.preservedTurnVersion < 0 || x.preservedTurnVersion >= x.stateVersion)
+        throw new IllegalStateException("invalid preserved PDK turn");
+    }
     x.nextRoundDeadline = OperationDeadline.from(s.get("nextRoundDeadline"));
     x.nextRoundDeadlineStateVersion =
         s.get("nextRoundDeadlineStateVersion") instanceof Number n ? n.longValue() : -1;
@@ -424,7 +463,8 @@ import java.util.*;
           && (op.equals("dissolve_agree") || op.equals("dissolve_refuse"))))
         throw new IllegalStateException("round time limit reached");
     }
-    Map<String, Object> body;
+    Map<String, Object> body = null;
+    boolean preserveTurn = false;
     boolean changed = !op.equals("state");
     boolean startedRoundByContinue = false;
     switch (op) {
@@ -447,10 +487,8 @@ import java.util.*;
               throw new IllegalStateException("observer reservation occupied");
             observers.put(r.seatId(), player);
           }
-          body = viewFor(player);
         } else if (Objects.equals(seatPlayer, player) && Objects.equals(playerSeat, r.seatId())) {
           changed = false;
-          body = viewFor(player);
         } else {
           if (state != null
               || r.seatId() < 0
@@ -468,7 +506,6 @@ import java.util.*;
           missedOperations.put(r.seatId(), 0);
           totalScores.put(r.seatId(), 0L);
           ensureStatistics(r.seatId());
-          body = viewFor(player);
         }
       }
       case "take_seat" -> {
@@ -488,20 +525,17 @@ import java.util.*;
         missedOperations.put(r.seatId(), 0);
         totalScores.put(r.seatId(), 0L);
         ensureStatistics(r.seatId());
-        body = viewFor(player);
       }
       case "ready" -> {
         if (state != null) {
           if (!Long.valueOf(player).equals(players.get(r.seatId())))
             throw new SecurityException("seat not owned");
           changed = false;
-          body = viewFor(player);
         } else {
           if (!Long.valueOf(player).equals(players.get(r.seatId())))
             throw new SecurityException("seat not owned");
           boolean readyChanged = readySeats.add(r.seatId());
           changed = autoStartIfAllReady() || readyChanged;
-          body = viewFor(player);
         }
       }
       case "unready" -> {
@@ -509,22 +543,30 @@ import java.util.*;
         if (!Long.valueOf(player).equals(players.get(r.seatId())))
           throw new SecurityException("seat not owned");
         changed = readySeats.remove(r.seatId());
-        body = viewFor(player);
       }
       case "start" ->
           throw new IllegalStateException("players must click ready; manual start is disabled");
       case "trusteeship" -> {
         own(player, r.seatId());
-        requirePlaying();
-        if (!(commandBody(r).get("trusteeship") instanceof Boolean enabled))
+        // An automatic dealer decision can be cancelled before cards are visible.
+        Object requested = commandBody(r).get("trusteeship");
+        boolean cancelDealerTrustee = family.usesXmlOpening() && competeDealerPhase
+            && Boolean.FALSE.equals(requested) && hostingSeats.contains(r.seatId())
+            && state != null && !roundFinished() && deadline.open();
+        if (!cancelDealerTrustee) requirePlaying();
+        if (!(requested instanceof Boolean enabled))
           throw new IllegalArgumentException("trusteeship must be boolean");
         if(enabled&&family.usesXmlOpening()
             &&family.rules().config().advancedRules().hostingMissThreshold()<0)throw new IllegalStateException("automatic flow disabled");
+        if (family.usesXmlOpening()) {
+          if (hostingSeats.contains(r.seatId()) == enabled)
+            throw new IllegalStateException("trusteeship already in requested state");
+          preserveTurn = deadline.open() && deadline.seatId() != r.seatId();
+        }
         if (enabled) hostingSeats.add(r.seatId());
         else resetHosting(r.seatId());
-        body = viewFor(player);
       }
-      case "state" -> body = viewFor(player);
+      case "state" -> { /* Project once after dispatch. */ }
       case "select_cards" -> {
         if (!hasPlayerOwner() || player != ownerId || seatOfNullable(player) == null) throw new SecurityException("only seated owner can select cards");
         Map<String, Object> command = commandBody(r);
@@ -545,33 +587,34 @@ import java.util.*;
             "[PokerCardSelection] configured roomId={0} ownerId={1} targetPlayerId={2} targetSeat={3} cardCount={4} applyRound={5} stateVersion={6}",
             roomId, ownerId, targetPlayerId, targetSeat, selected.size(),
             roundNo + 1, stateVersion + 1);
-        body = viewFor(player);
       }
       case "pass" -> {
         own(player, r.seatId());
         requirePlaying();
-        if (Boolean.TRUE.equals(commandBody(r).get("automaticPass"))) requireAutomaticPass(r);
-        Map<String, Object> committed = lastAction(r.seatId(), "pass", List.of(), "PASS", r.requestId());
-        tableOperations.add(committed);
-        state = new PokerCoreEngine<Void>().pass(state, r.seatId());
-        if (state.previous() == null) {
-          lastActions.clear();
-          trickId = Math.addExact(trickId, 1);
-        }
-        else lastActions.put(r.seatId(), committed);
+        boolean automatic = Boolean.TRUE.equals(commandBody(r).get("automaticPass"));
+        if (family.usesXmlOpening() || openingPassPolicy || automatic) requireCurrentTurn(r);
+        if (automatic && manualPassWhenUnbeatable)
+          throw new IllegalStateException("this room requires manual pass");
+        if ((automatic || (openingPassPolicy && family.profile().mustBeatWhenPossible()))
+            && hasLegalResponse(r.seatId()))
+          throw new IllegalStateException("cannot pass while a legal response exists");
+        commitPass(r.seatId(), r.requestId());
         resetHosting(r.seatId());
-        body = viewFor(player);
       }
       case "compete_dealer", "rob_dealer" -> {
         own(player, r.seatId());
         boolean compete = bool(commandBody(r).getOrDefault("compete", true));
         competeDealer(r.seatId(), compete);
         resetHosting(r.seatId());
-        body = viewFor(player);
       }
       case "play", "play_cards", "play_card" -> {
         own(player, r.seatId());
         requirePlaying();
+        if (family.usesXmlOpening()) {
+          requireCurrentTurn(r);
+          if (Boolean.TRUE.equals(commandBody(r).get("automaticPass")))
+            throw new IllegalArgumentException("automaticPass is only valid for pass");
+        }
         List<Integer> cards = numbers(commandBody(r).get("cards"));
         PaoDeKuaiContext c = context(r);
         CardCombination combination;
@@ -623,7 +666,6 @@ import java.util.*;
           // response is committed by the reconnect-safe 500ms authority deadline below.
           if (state.finished() && !roundScored) completeRound();
         }
-        body = viewFor(player);
       }
       case "continue" -> {
         own(player, r.seatId());
@@ -640,7 +682,6 @@ import java.util.*;
           start();
           startedRoundByContinue = true;
         }
-        body = viewFor(player);
       }
       case "rematch" -> {
         own(player, r.seatId());
@@ -664,35 +705,28 @@ import java.util.*;
           readySeats.clear();
           continueSeats.clear();
         }
-        body = viewFor(player);
       }
       case "leave" -> {
         leave(player, r.seatId());
-        body = viewFor(player);
       }
       case "dissolve" -> {
         requestDissolve(player);
-        body = viewFor(player);
       }
       case "dissolve_agree" -> {
         voteDissolve(player, true);
-        body = viewFor(player);
       }
       case "dissolve_refuse" -> {
         voteDissolve(player, false);
-        body = viewFor(player);
       }
       case "text_chat" -> {
         seatOf(player);
         if (!family.rules().config().advancedRules().governance().textChatEnabled())
           throw new SecurityException("text chat disabled by room rule");
-        body = Map.of("accepted", true);
       }
       case "preset_interaction", "voice_interaction" -> {
         seatOf(player);
         if (!family.rules().config().advancedRules().governance().interactionEnabled())
           throw new SecurityException("interaction disabled by room rule");
-        body = Map.of("accepted", true);
       }
       case "quick_text", "magic_expression" -> {
         var action = op.equals("quick_text") ? RoomSocialDispatch.Action.QUICK_TEXT : RoomSocialDispatch.Action.MAGIC_EXPRESSION;
@@ -727,18 +761,41 @@ import java.util.*;
       default -> throw new IllegalArgumentException("unsupported poker command: " + r.msgId());
     }
     if (changed) {
+      if (openingPassPolicy && !manualPassWhenUnbeatable && !dissolved && state != null && !roundFinished()
+          && !competeDealerPhase && (op.equals("play") || op.equals("play_cards")
+              || op.equals("play_card") || op.equals("pass"))) {
+        // Every skipped seat is recorded in order with the triggering action, in the same commit.
+        while (state.previous() != null && !hasLegalResponse(state.currentSeat())) {
+          int seat = state.currentSeat();
+          commitPass(seat, r.requestId() + ":auto-pass:" + seat);
+        }
+      }
+      if (!preserveTurn) preservedTurnVersion = -1;
+      else if (preservedTurnVersion < 0) preservedTurnVersion = stateVersion;
       stateVersion = Math.addExact(stateVersion, 1);
       if (!dissolved && state != null && !roundFinished()) {
-        openDeadline(startedRoundByContinue ? "play" : op);
+        if (!preserveTurn) openDeadline(startedRoundByContinue ? "play" : op);
       }
       if (!dissolved && roundFinished()) {
         deadline = OperationDeadline.none();
         armAutomaticNextRound();
       }
       events.add(Map.of("version", stateVersion, "after", authoritativeState()));
-      body = viewFor(player);
     } else if (roundFinished()) deadline = OperationDeadline.none();
+    // Internal hosted commands discard the private response. Keep events and snapshots intact.
+    if (body == null) body = referenceAutomaticOperation ? Map.of() : viewFor(player);
     return new GameCommandResult(r.msgId().replace("_req", "_resp"), r.requestId(), body);
+  }
+
+  private void commitPass(int seat, String actionId) {
+    var passed = new PokerCoreEngine<Void>().pass(state, seat);
+    Map<String, Object> committed = lastAction(seat, "pass", List.of(), "PASS", actionId);
+    tableOperations.add(committed);
+    state = passed;
+    if (state.previous() == null) {
+      lastActions.clear();
+      trickId = Math.addExact(trickId, 1);
+    } else lastActions.put(seat, committed);
   }
 
   @Override
@@ -873,8 +930,15 @@ import java.util.*;
     } else armPublishedRoundLimit();
   }
 
+  private boolean randomFirstRound(int round) {
+    return round == 1 && family.profile().firstLead() == PokerRuleProfile.FirstLead.RANDOM_FIRST_ROUND;
+  }
+
   private int resolveBanker(
       PokerRuleProfile profile, Map<Integer, List<Integer>> hands, int nextRound) {
+    if (randomFirstRound(nextRound))
+      return PokerFirstLeadResolver.resolve(profile, hands, hands.keySet().stream()
+          .min(Integer::compareTo).orElseThrow(), null, currentRoundSeed);
     PdkAdvancedRules advanced = family.rules().config().advancedRules();
     if (advanced.bankerSelectionCard() != null
         && (nextRound == 1 || advanced.selectBankerEveryRound()))
@@ -893,7 +957,8 @@ import java.util.*;
           .orElseGet(() -> minimumCardHolder(hands));
     if (previousWinnerSeat != null && hands.containsKey(previousWinnerSeat))
       return previousWinnerSeat;
-    if (profile.firstLead() == PokerRuleProfile.FirstLead.REQUIRED_CARD_HOLDER)
+    if (profile.firstLead() == PokerRuleProfile.FirstLead.REQUIRED_CARD_HOLDER
+        || profile.firstLead() == PokerRuleProfile.FirstLead.RANDOM_FIRST_ROUND)
       return minimumCardHolder(hands);
     return PokerFirstLeadResolver.resolve(
         profile, hands, seatOfNullable(ownerId) != null ? seatOf(ownerId)
@@ -901,6 +966,7 @@ import java.util.*;
   }
 
   private Integer resolveRequiredFirstCard(Map<Integer, List<Integer>> hands, int nextRound) {
+    if (randomFirstRound(nextRound)) return null;
     Integer required = family.rules().config().requiredFirstCard();
     if (required == null
         || nextRound > family.rules().config().advancedRules().requiredFirstCardRounds())
@@ -1077,7 +1143,14 @@ import java.util.*;
     o.put("serverEpochMillis", time.epochMillis());
     o.put("capabilities", DEFAULT_UI_CAPABILITIES);
     o.put("ruleOptions", PdkPublishedRuleOptions.snapshot(family));
-    o.put("authoritativeAutomaticPass", true);
+    o.put("authoritativeAutomaticPass", !manualPassWhenUnbeatable);
+    if (openingPassPolicy) {
+      // The visible button consumes the same room choice as the command handler.
+      boolean responseTurn = own != null && state != null && !dissolved && !competeDealerPhase
+          && !roundFinished() && own == state.currentSeat() && state.previous() != null;
+      o.put("manualPassAvailable", responseTurn && (family.allowPassByRoomRule()
+          || (manualPassWhenUnbeatable && !hasLegalResponse(own))));
+    }
     o.put(
         "phase",
         dissolved
@@ -1102,8 +1175,8 @@ import java.util.*;
       o.put("activeRequiredFirstCard", activeRequiredFirstCard);
     o.put("competeDealerSeat", competeDealerSeat);
     o.put("seats", Map.copyOf(seats));
-    // The table's LAST_ONLY rule controls visible hand history, not the
-    // publicly observed rank counts used to evaluate remaining control cards.
+    // LAST_ONLY restricts seat-by-seat history. Public rank counts still
+    // identify the opening turn after reconnection.
     // Derive counts from the persisted round ledger so reconnect and rematch
     // cannot disagree with the authoritative played-card lifecycle.
     List<Integer> publicPlayedRankCounts = new ArrayList<>(Collections.nCopies(16, 0));
@@ -1264,6 +1337,10 @@ import java.util.*;
     o.put("seatLimit", seatLimit);
     o.put("roundLimit", roundLimit);
     o.put("seed", seed);
+    if (hallLocationAdmission) o.put("hallLocationAdmission", true);
+    if (exactOpeningLocation) o.put("exactOpeningLocation", true);
+    if (openingPassPolicy) o.put("openingPassPolicy", true);
+    if (manualPassWhenUnbeatable) o.put("manualPassWhenUnbeatable", true);
     o.put("currentRoundSeed", currentRoundSeed);
     o.put("shuffleSequence", shuffleSequence);
     o.put("roundNo", roundNo);
@@ -1315,6 +1392,8 @@ import java.util.*;
     o.put("competeCursor", competeCursor);
     o.put("competeDealerPhase", competeDealerPhase);
     o.put("state", state == null ? "WAITING" : state);
+    if (preservedTurnVersion >= 0 && deadline.open())
+      o.put("preservedTurnVersion", preservedTurnVersion);
     o.put("operationDeadline", deadline.toMap());
     o.put("nextRoundDeadline", nextRoundDeadline.toMap());
     o.put("nextRoundDeadlineStateVersion", nextRoundDeadlineStateVersion);
@@ -1486,6 +1565,7 @@ import java.util.*;
   }
 
   private void openDeadline(String operation, java.time.Instant now) {
+    preservedTurnVersion = -1;
     String operationId = roundNo + "-" + stateVersion + "-" + operation;
     int seat = currentSeat();
     PdkAdvancedRules rules = family.rules().config().advancedRules();
@@ -1652,13 +1732,16 @@ import java.util.*;
     int threshold = family.rules().config().advancedRules().hostingMissThreshold();
     int seat = state.currentSeat();
     boolean hosted = hostingSeats.contains(seat);
-    boolean forcedPass = state.previous() != null && !hasLegalResponse(seat);
-    if (forcedPass || hosted) {
-      List<Integer> selected = forcedPass ? null : referenceAutomaticCards(seat);
-      if (!forcedPass && selected == null) return false; // no verified automatic play
-      List<Integer> cards = selected == null ? List.of() : selected;
-      return applyTimedPdkAction(now, seat, forcedPass ? "pass" : "play", cards, hosted);
+    if (hosted) {
+      // Only a hosted seat can act here. The same selector applies the
+      // frozen rules to a legal whole-hand finish or an ordinary turn.
+      List<Integer> cards = referenceAutomaticCards(seat);
+      if (cards != null) return applyTimedPdkAction(now, seat, "play", cards, true);
+      if (state.previous() == null) return false;
+      return applyTimedPdkAction(now, seat, "pass", List.of(), true);
     }
+    if (state.previous() != null && !hasLegalResponse(seat))
+      return applyTimedPdkAction(now, seat, "pass", List.of(), false);
     // The first expiry with a legal choice cannot commit a play. Only a ruleset
     // that explicitly opted into miss-based hosting opens another timed window;
     // activating hosting and executing a player's card are separate transitions.
@@ -1689,6 +1772,7 @@ import java.util.*;
         if (misses >= threshold) hostingSeats.add(seat);
       }
       stateVersion = Math.addExact(stateVersion, 1);
+      preservedTurnVersion = -1;
       String next = roundNo + "-" + stateVersion + "-timeout-awaiting-player";
       deadline = threshold <= 0 && !hostingSeats.contains(seat)
           ? OperationDeadline.unlimited(next, seat)
@@ -1700,16 +1784,29 @@ import java.util.*;
     return committed[0];
   }
 
-  private void requireAutomaticPass(GameCommandRequest request) {
-    CommandPayload payload = commandBody(request);
+  private void requireCurrentTurn(GameCommandRequest request) {
+    CommandPayload body = commandBody(request);
     if (!deadline.open() || deadline.seatId() != request.seatId()
-        || state.currentSeat() != request.seatId() || state.previous() == null
-        || !(payload.get("expectedStateVersion") instanceof Number expected) || expected.longValue() != stateVersion
-        || !(payload.get("trickId") instanceof Number trick) || trick.longValue() != trickId
-        || !deadline.operationId().equals(payload.get("operationId"))) {
-      throw new IllegalStateException("automatic PDK pass requires the current response turn");
+        || state.currentSeat() != request.seatId()
+        || !matchesTurnVersion(body.get("expectedStateVersion"))
+        || !matchesTurnNumber(body.get("trickId"), trickId)
+        || !deadline.operationId().equals(body.get("operationId"))) {
+      throw new IllegalStateException("stale PDK turn");
     }
-    if (hasLegalResponse(request.seatId())) throw new IllegalStateException("cannot automatically pass while a legal response exists");
+    if (body.get("automaticPass") != null && !(body.get("automaticPass") instanceof Boolean))
+      throw new IllegalArgumentException("invalid automaticPass flag");
+  }
+
+  private boolean matchesTurnVersion(Object value) {
+    if (matchesTurnNumber(value, stateVersion)) return true;
+    if (preservedTurnVersion < 0 || !(value instanceof Long || value instanceof Integer)) return false;
+    long version = ((Number)value).longValue();
+    return version >= preservedTurnVersion && version < stateVersion;
+  }
+
+  private boolean matchesTurnNumber(Object value, long expected) {
+    if (!family.usesXmlOpening()) return value instanceof Number n && n.longValue() == expected;
+    return value instanceof Long l && l == expected || value instanceof Integer i && i == expected;
   }
 
   /** A missing/unsupported proof fails closed; the hint ranking never decides if PASS is legal. */
@@ -1722,11 +1819,7 @@ import java.util.*;
     return checkedResponseContainsLegalPlay;
   }
 
-  private boolean findLegalResponse(int seat) {
-    List<Integer> hand = state.hands().get(seat);
-    if (hand == null || hand.isEmpty() || hand.size() > 18) return true;
-    GameCommandRequest probe = referenceAutomaticRequest(seat, "play", List.of());
-    PaoDeKuaiContext context = context(probe);
+  private boolean[] responseSizes(List<Integer> hand) {
     var rules = family.rules();
     Map<Integer,Integer> ranks = new HashMap<>();
     for (int card : hand) ranks.merge(PokerCardCodec.rank(card),1,Integer::sum);
@@ -1735,14 +1828,48 @@ import java.util.*;
     boolean[] possibleCounts = new boolean[hand.size()+1];
     for (int size=1;size<=hand.size();size++)
       possibleCounts[size] = rules.couldBeatWithCardCount(size,state.previous(),hand.size(),handCouldContainBomb);
+    return possibleCounts;
+  }
+
+  private boolean findLegalResponse(int seat) {
+    List<Integer> hand = state.hands().get(seat);
+    if (hand == null || hand.isEmpty() || hand.size() > 18) return true;
+    GameCommandRequest probe = referenceAutomaticRequest(seat, "play", List.of());
+    PaoDeKuaiContext context = context(probe);
+    boolean[] possibleCounts = responseSizes(hand);
     // Exhaust all possible physical subsets at legal sizes, including different
     // suits and all configured bomb families, rather than ranking one suggestion.
-    for (int mask = 1; mask < (1 << hand.size()); mask++) {
-      int size = Integer.bitCount(mask);
+    // Enumerate only admissible cardinalities. The 18-card bound keeps every
+    // same-popcount successor (including the sentinel) inside a positive int.
+    // Every reply to a triple (including bombs and a short final triple)
+    // contains at least three cards of one rank. Keep all physical suits.
+    int[] triples = null;
+    if (state.previous().type().startsWith("TRIPLE")) {
+      int[] groups = new int[18];
+      for (int i = 0; i < hand.size(); i++) groups[PokerCardCodec.rank(hand.get(i))] |= 1 << i;
+      int count = 0;
+      for (int group : groups) if (Integer.bitCount(group) >= 3) groups[count++] = group;
+      if (count == 0) return false;
+      triples = java.util.Arrays.copyOf(groups, count);
+    }
+    int limit = 1 << hand.size();
+    for (int size = 1; size <= hand.size(); size++) {
       if (!possibleCounts[size]) continue;
-      List<Integer> candidate = new ArrayList<>(size);
-      for (int i = 0; i < hand.size(); i++) if ((mask & (1 << i)) != 0) candidate.add(hand.get(i));
-      if (referenceLegalPlay(candidate, probe, context)) return true;
+      for (int mask = (1 << size) - 1; mask < limit; ) {
+        int selected = mask;
+        int low = Integer.lowestOneBit(mask);
+        int carry = mask + low;
+        mask = carry | (((carry ^ mask) >>> 2) / low);
+        if (triples != null) {
+          boolean found = false;
+          for (int group : triples) if (Integer.bitCount(selected & group) >= 3) { found = true; break; }
+          if (!found) continue;
+        }
+        List<Integer> candidate = new ArrayList<>(size);
+        for (int bits = selected; bits != 0; bits &= bits - 1)
+          candidate.add(hand.get(Integer.numberOfTrailingZeros(bits)));
+        if (legalPlay(policy, state.previous(), context, probe, candidate) != null) return true;
+      }
     }
     return false;
   }
@@ -1756,6 +1883,7 @@ import java.util.*;
       return Map.of("messageId","common.room.compete_dealer_req","body",Map.of("compete",false));
     }
     if(state.currentSeat()!=seat)return Map.of();
+    // Recovery comparisons must not vary with scheduling or GC pauses.
     List<Integer> selected=referenceAutomaticCards(seat);
     if(selected==null&&state.previous()==null)return Map.of();
     return Map.of("messageId",selected==null?"common.room.pass_req":"common.room.play_req",
@@ -1763,42 +1891,27 @@ import java.util.*;
           "trickId",trickId,"operationId",deadline.operationId()));
   }
   private List<Integer> referenceAutomaticCards(int seat) {
-    GameCommandRequest probe=referenceAutomaticRequest(seat,"play",List.of());
-    PaoDeKuaiContext context=context(probe);
-    List<Integer> hand=new ArrayList<>(state.hands().get(seat));
-    hand.sort(Comparator.comparingInt(PokerCardCodec::rank).thenComparingInt(Integer::intValue));
-    List<Integer> selected=referenceLegalPlay(hand,probe,context)?List.copyOf(hand):null;
-    if(selected==null&&state.previous()==null){
-      for(int card:hand)if(referenceLegalPlay(List.of(card),probe,context)){selected=List.of(card);break;}
-    }
-    if(selected==null&&state.previous()!=null){
-      CardCombination best=null;
-      for(int mask=1;mask<(1<<hand.size());mask++){
-        int count=Integer.bitCount(mask);
-        if(count!=state.previous().cards().size()&&count!=3&&count!=4&&!family.rules().config().allowConsecutiveBomb())continue;
-        List<Integer> candidate=new ArrayList<>();for(int i=0;i<hand.size();i++)if((mask&(1<<i))!=0)candidate.add(hand.get(i));
-        if(!referenceLegalPlay(candidate,probe,context))continue;
-        CardCombination combination=family.rules().recognize(candidate,context);
-        if(best==null||Boolean.compare(family.rules().isBomb(combination),family.rules().isBomb(best))<0
-            ||family.rules().isBomb(combination)==family.rules().isBomb(best)&&combination.primaryRank()<best.primaryRank()){
-          best=combination;selected=List.copyOf(candidate);
-        }
-      }
-    }
-    return selected;
+    GameCommandRequest probe = referenceAutomaticRequest(seat, "play", List.of());
+    return new PdkHostedDecision(policy, state.previous(), context(probe), probe).choose();
   }
 
-  private boolean referenceLegalPlay(List<Integer> cards,GameCommandRequest request,PaoDeKuaiContext context){
+  static CardCombination legalPlay(PdkVariantPolicy policy, CardCombination previous,
+      PaoDeKuaiContext turn, GameCommandRequest probe, List<Integer> selected) {
+    var rules = policy.family().rules();
     try {
-      family.rules().validatePlay(cards,context);CardCombination combination=family.rules().recognize(cards,context);
-      policy.validatePattern(request,combination,context);
-      return family.rules().canBeat(combination,state.previous(),context);
-    }catch(IllegalArgumentException|IllegalStateException rejected){return false;}
+        rules.validatePlay(selected, turn);
+        CardCombination move = rules.recognize(selected, turn);
+        policy.validatePattern(probe, move, turn);
+        return rules.canBeat(move, previous, turn) ? move : null;
+    } catch (IllegalStateException | IllegalArgumentException rejected) {
+        return null;
+    }
   }
 
   private GameCommandRequest referenceAutomaticRequest(int seat,String action,List<Integer> cards){
     return new GameCommandRequest("poker.reference."+action+"_req","reference-timeout-"+roomId+"-"+roundNo+"-"+stateVersion,
-        Math.addExact(stateVersion,1),roomId,roundNo,family.profile().version(),Long.toString(players.get(seat)),seat,Map.of("cards",cards));
+        Math.addExact(stateVersion,1),roomId,roundNo,family.profile().version(),Long.toString(players.get(seat)),seat,
+        Map.of("cards",cards,"expectedStateVersion",stateVersion,"trickId",trickId,"operationId",deadline.operationId()));
   }
 
   @Override
@@ -1842,16 +1955,7 @@ import java.util.*;
       return false;
     }
     if (!deadline.open() || deadline.unlimited() || now.isBefore(deadline.deadline()) || roundFinished()) return false;
-    if (family.usesXmlOpening() && !competeDealerPhase)
-      return tickReferenceOperation(now);
-    if (!competeDealerPhase) {
-      if (state.previous() != null && !hasLegalResponse(deadline.seatId()))
-        return applyTimedPdkAction(now,deadline.seatId(),"pass",List.of(),hostingSeats.contains(deadline.seatId()));
-      // The ordinary regional engine's genuine trustee remains a client-side
-      // authority-driven mode. A normal expiry does not pick a card or loop each tick.
-      if (hostingSeats.contains(deadline.seatId())) return false;
-      return recordPdkMissAndWait(now, family.rules().config().advancedRules().hostingMissThreshold());
-    }
+    if (!competeDealerPhase) return tickReferenceOperation(now);
     // A normal player must make their own optional dealer decision, too.
     // Existing genuine trusteeship may decline using its already authorized policy.
     if (!hostingSeats.contains(deadline.seatId()))
@@ -2138,13 +2242,21 @@ import java.util.*;
           .anyMatch(ip::equals)) throw new SecurityException("duplicate room IP rejected");
     }
     if (rule.gpsAdmissionRequired()) {
-      if (rule.gpsMinimumDistanceMeters() <= 0)
+      if (rule.gpsMinimumDistanceMeters() <= 0 && !exactOpeningLocation)
         throw new IllegalStateException("GPS safety distance is not published");
+      // The internal Hall port emits only a room-local digest after checking
+      // the locked distance policy in the serialized seat transaction.
+      if (hallLocationAdmission && ip.matches("aoo5000:[0-9a-f]{64}")
+          && value.latitude() == null && value.longitude() == null) return;
       validateCoordinates(value);
       for (Map.Entry<Long, RoomAdmissionAuthority.Admission> entry : admissions.entrySet()) {
         if (entry.getKey() == playerId) continue;
         validateCoordinates(entry.getValue());
-        if (distanceMeters(value, entry.getValue()) < rule.gpsMinimumDistanceMeters())
+        var other = entry.getValue();
+        boolean same = value.latitude().doubleValue() == other.latitude().doubleValue()
+            && (Math.abs(value.latitude()) == 90
+                || Math.IEEEremainder(value.longitude() - other.longitude(), 360) == 0);
+        if (exactOpeningLocation && same || distanceMeters(value, other) < rule.gpsMinimumDistanceMeters())
           throw new SecurityException("room GPS distance rejected");
       }
     }

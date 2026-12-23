@@ -5,6 +5,7 @@ import java.util.Set;
 /** Stable business identities for the single PDK family. */
 final class PdkBusinessCodes {
     static final String CHENGDU = "chengdu2001";
+    static final String CHENGDU_TWO = com.aoo.bcg.gamespi.ChengduPdkIdentity.TWO.code();
     static final String NEIJIANG = "neijiang2002";
     static final String LIANGSHAN = "liangshan2003";
     static final String MIANNING = "mianning2004";
@@ -35,7 +36,7 @@ final class PdkBusinessCodes {
     static final Set<String> SMALL_SETTLEMENT_FIELDS = Set.of(
             "rule_" + NEIJIANG + "_0004",
             "rule_" + MIANNING + "_0001", "rule_" + ANYUE + "_0001", "rule_" + PANZHIHUA + "_0001");
-    static final Set<String> XML_OPENINGS = Set.of(CHENGDU, LIANGSHAN);
+    static final Set<String> XML_OPENINGS = Set.of(CHENGDU, CHENGDU_TWO, LIANGSHAN);
     static final Set<String> ALL = Set.of(CHENGDU, NEIJIANG, LIANGSHAN,
             MIANNING, ANYUE, PANZHIHUA, WANNIAN, LEPING, BOZHOU, YUGAN, JIAN,
             GUSHI, XIAOGAN, NINGDU, HUAIHUA, XINXIAN, JINGDEZHEN, JIANGSU,

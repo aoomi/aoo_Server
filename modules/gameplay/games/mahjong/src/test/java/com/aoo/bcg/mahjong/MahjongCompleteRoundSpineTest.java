@@ -83,7 +83,7 @@ final class MahjongCompleteRoundSpineTest {
         assertTrue(state.finished());assertEquals(Set.of(0,1),state.winners());
     }
 
-    @Test void chengdu1001ProfileLocksChengdu1001ContinuationAndOpeningSelections() {
+    @Test void chengdu1001ProfileLocksMahjongContinuationAndOpeningSelections() {
         MahjongRegionRuntimeProfile chengdu1001=MahjongRegionRuntimeProfiles.all().stream().filter(item->item.gameId()==1000).findFirst().orElseThrow();
         MahjongRuleSet<MahjongState> chengdu1001Rules=new ProfiledMahjongRuleFamily(chengdu1001).ruleSet();
         assertEquals("mahjong:xue-zhan",chengdu1001.family());
@@ -148,6 +148,6 @@ final class MahjongCompleteRoundSpineTest {
         public boolean canWin(int seat,List<Integer>hand,int tile,MahjongState state){return new StandardMahjongWinDetector().isWinning(hand,tile);}
     };}
     private static MahjongState state(AuthoritativeGameSession session){return (MahjongState)((Map<?,?>)session.authoritativeState().get("mahjongAuthority")).get("state");}
-    private static void execute(AuthoritativeGameSession session,MahjongRegionRuntimeProfile profile,long sequence,int seat,long player,String action,Map<String,Object>payload){session.execute(new GameCommandRequest(profile.gameId()==1000?"mahjong.chengdu1001.dispatch":"mahjong."+profile.code()+".dispatch","spine"+sequence,sequence,100111,1,descriptor(profile).version(),String.valueOf(player),seat,Map.of("action",action,"payload",payload)));}
+    private static void execute(AuthoritativeGameSession session,MahjongRegionRuntimeProfile profile,long sequence,int seat,long player,String action,Map<String,Object>payload){session.execute(new GameCommandRequest(profile.gameId()==1000?"mahjong.mahjong1000.dispatch":"mahjong."+profile.code()+".dispatch","spine"+sequence,sequence,100111,1,descriptor(profile).version(),String.valueOf(player),seat,Map.of("action",action,"payload",payload)));}
     private static GameDescriptor descriptor(MahjongRegionRuntimeProfile profile){if(profile.gameId()==1000)return new GameDescriptor(1000,profile.code(),profile.code(),GameCategory.MAHJONG,profile.family(),RegionScope.CITY,"SC","CD","mahjong1000-v1.0.0");return new GameDescriptor(profile.gameId(),profile.code(),profile.code(),GameCategory.MAHJONG,profile.family().replace(':','-'),RegionScope.PROVINCE,"四川省","","1.0.0");}
 }

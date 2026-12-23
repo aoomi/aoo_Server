@@ -94,7 +94,7 @@ final class MahjongTingProjectionTest {
         var reference = Map.of("source",MahjongRuleConfig.SOURCE,"gameId",1000,
                 "valuesByType",rows,"definitions",Map.of(Integer.toString(ROW),Map.of("array",POOL)));
         var existing = provider.createAuthoritativeSession(new RoomCreationContext(901013L,10,
-                Map.of("playerNum",2,"setCount",8,"chengduReferenceRules",reference))).orElseThrow();
+                Map.of("playerNum",2,"setCount",8,"mahjongReferenceRules",reference))).orElseThrow();
         assertFalse(existing.viewFor(10).containsKey("ting"));
         var saved = new LinkedHashMap<>(existing.authoritativeState());
         @SuppressWarnings("unchecked")
@@ -105,6 +105,7 @@ final class MahjongTingProjectionTest {
         core.put("state",state(WAIT_25,OTHER,List.of(35,36,37,38),false,24,
                 Map.of(),Set.of(),MahjongSuit.TONG,false));
         core.put("referenceDiscards",Map.of(1,List.of(24,25)));
+        saved.put("roundNo",1);
         saved.put("mahjongAuthority",core);
         saved.put("phase","PLAYING");
         var game = provider.restoreAuthoritativeSession(saved).orElseThrow();
@@ -116,6 +117,20 @@ final class MahjongTingProjectionTest {
         assertEquals(2,count(ting,25));
         assertFalse(game.viewFor(20).containsKey("ting"));
         assertFalse(game.viewFor(99).containsKey("ting"));
+        var oldActions = own.get("legalActions");
+        var definitions = Map.of(Integer.toString(ROW),Map.of("array",POOL),
+                "51008101",Map.of("array",List.of(1)), "51008201",Map.of("array",List.of(1)));
+        for (boolean huHints : List.of(false, true)) {
+            var selected = new LinkedHashMap<>(rows);
+            selected.put("82", Map.of("ruleId",51008201,"array",List.of(1)));
+            if (huHints) selected.put("81", Map.of("ruleId",51008101,"array",List.of(1)));
+            var locked = Map.of("source",MahjongRuleConfig.SOURCE,"gameId",1000,
+                    "valuesByType",selected,"definitions",definitions);
+            saved.put("createRules",Map.of("playerNum",2,"setCount",8,"mahjongReferenceRules",locked));
+            var view = provider.restoreAuthoritativeSession(saved).orElseThrow().viewFor(10);
+            assertEquals(huHints, view.containsKey("ting"));
+            assertEquals(oldActions, view.get("legalActions"));
+        }
         var before = state(WAIT_25,OTHER,List.of(35,36,37,38),false,24,
                 Map.of(),Set.of(),MahjongSuit.TONG,false);
         core.put("state",before.replaceAll(before.wall(),before.hands(),0,false,24,1,before.window(),

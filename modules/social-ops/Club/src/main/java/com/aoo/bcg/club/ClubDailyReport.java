@@ -89,11 +89,7 @@ public final class ClubDailyReport {
                             continue;
                         }
                         for (long member : state.members().keySet()) {
-                            BigDecimal total = BigDecimal.ZERO;
-                            for (long pid : team(state, tree, member)) {
-                                var extra = state.memberExtras().get(pid);
-                                if (extra != null) total = total.add(orZero(extra.clubCent())).add(orZero(extra.caseClubCent()));
-                            }
+                            BigDecimal total=balance(state,team(state, tree, member));
                             put.setLong(1, state.id());
                             put.setLong(2, member);
                             put.setObject(3, day);
@@ -108,6 +104,16 @@ public final class ClubDailyReport {
                 return true;
             } finally { tx.rollback(); }
         }
+    }
+
+    private static BigDecimal balance(JdbcClubService.State state,Set<Long> members) {
+        BigDecimal total=BigDecimal.ZERO;
+        for(long member:members) {
+            var extra=state.memberExtras().get(member);
+            total=total.add(ClubDispatchService.walletCarry(state,member));
+            if(extra!=null) total=total.add(orZero(extra.caseClubCent()));
+        }
+        return total;
     }
 
     Map<String,Object> read(JdbcClubService.State state, long actor, long target) {
@@ -133,11 +139,26 @@ public final class ClubDailyReport {
         } catch (SQLException e) {
             throw new IllegalStateException("daily club report unavailable", e);
         }
+        if (hasCycle(state,tree)) throw new IllegalStateException("成员上下级关系异常");
+        var members=team(state,tree,target);
+        row(byDay,end).put("teamPoints",number(balance(state,members)));
+        var totals=new HashMap<LocalDate,ClubSettledReport.Total>();
+        for (var seat:ClubSettledReport.read(source,state.id(),start,end)) {
+            if (members.contains(seat.player())) totals.computeIfAbsent(seat.day(),k->new ClubSettledReport.Total()).accept(seat);
+        }
+        for(LocalDate day=start;!day.isAfter(end);day=day.plusDays(1)) {
+            var total=totals.getOrDefault(day,new ClubSettledReport.Total());
+            var line=row(byDay,day);
+            line.put("setCount",total.rounds);
+            line.put("table",total.tables);
+            line.put("winner",total.wins);
+            line.put("sportsPointConsume",number(total.points));
+        }
         if (showIncome) {
             Map<LocalDate, BigDecimal> earnings = new HashMap<>(), baseEarnings = new HashMap<>();
             for (var entry : state.ledger()) {
                 boolean base=PromotionBaseShare.REASON.equals(entry.reason());
-                if (entry.playerId() != target || (!base&&!"PROMOTION_SHARE".equals(entry.reason()))
+                if (!members.contains(entry.playerId()) || (!base&&!"PROMOTION_SHARE".equals(entry.reason()))
                         || entry.createdAt() == null || entry.amount() == null) continue;
                 LocalDate day = entry.createdAt().atZone(ZONE).toLocalDate();
                 if (!day.isBefore(start) && !day.isAfter(end)) {
@@ -145,11 +166,13 @@ public final class ClubDailyReport {
                     if(base)baseEarnings.merge(day,entry.amount(),BigDecimal::add);
                 }
             }
-            earnings.forEach((day, value) -> row(byDay, day).put("roomFeeIncome", number(value)));
-            baseEarnings.forEach((day,value)->row(byDay,day).put("baseShareIncome",number(value)));
-            // A recorded close with no matching payment is a true zero; no history is invented.
-            byDay.values().stream().filter(r -> r.containsKey("teamPoints"))
-                    .forEach(r -> r.putIfAbsent("roomFeeIncome", "0"));
+            byDay.forEach((day,line)->{
+                var total=earnings.getOrDefault(day,BigDecimal.ZERO);
+                var base=baseEarnings.getOrDefault(day,BigDecimal.ZERO);
+                line.put("roomFeeIncome",number(total));
+                line.put("baseShareIncome",number(base));
+                line.put("ordinaryShareIncome",number(total.subtract(base)));
+            });
         }
         return Map.of("items", List.copyOf(byDay.values()), "showRoomFeeIncome", showIncome, "pageNumTotal", 1);
     }

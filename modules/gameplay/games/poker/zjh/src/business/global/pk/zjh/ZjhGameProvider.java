@@ -64,6 +64,6 @@ public final class ZjhGameProvider implements PokerGameProvider {
         long seed = SEEDS.nextLong();
         long seatSeed = SEEDS.nextLong();
         ZjhTable table = new ZjhTable(context.roomId(), context.ownerId(), rules, seed, seatSeed);
-        return new ZjhAuthoritativeSession(table);
+        return new ZjhAuthoritativeSession(table, context.immutableRules().asMap());
     }
 }

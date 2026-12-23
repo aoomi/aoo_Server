@@ -46,7 +46,7 @@ final class PdkCriticalRoomRuleSelectionsTest {
     }
 
     @Test void removeThreeFourControlsTwoPlayerDeckButNeverCutsAThreePlayerRoom() {
-        NeijiangPdkRules region = new NeijiangPdkRules();
+        PdkRegionRules region = PdkRegionRules.require(PdkBusinessCodes.NEIJIANG);
         Map<String,Object> cut = region.authoritativeRules(Map.of(
                 "playerCount", 2,
                 "playRule", List.of("remove_three_four")), 2);
@@ -71,7 +71,7 @@ final class PdkCriticalRoomRuleSelectionsTest {
     }
 
     @Test void neijiangAcceptsThirtyPointBombAndFourThreesDirectWinSelection() {
-        NeijiangPdkRules region = new NeijiangPdkRules();
+        PdkRegionRules region = PdkRegionRules.require(PdkBusinessCodes.NEIJIANG);
         Map<String,Object> authoritative = region.authoritativeRules(Map.of(
                 "playerCount", 2,
                 "bombScore", 30,

@@ -232,6 +232,7 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
         }
         var sagaStore=new com.aoo.bcg.lobby.LobbyRoomCreateSagaStore(source,json);
         var sagaBilling=BootstrapAPP.roomBillingLifecycle(source,new DistributedIdGenerator(39,clock),clock);
+        hallRepository.installDissolutionBilling(sagaBilling);
         var roomCreate=new com.aoo.bcg.lobby.LobbyRoomCreateSaga(sagaStore,sagaBilling,
                 new com.aoo.bcg.lobby.LobbyRoomCreateSaga.RoomPort(){
                     public void register(com.aoo.bcg.lobby.LobbyRoomCreateSaga.Command command){hallRepository.registerRoom(command);}
@@ -251,7 +252,7 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
                 clubCreateAction.policyVersion(),clubCreateAction.contentHash());
         return new Runtime(runtime.router(), sessions, broadcasts,
                 new JdbcHallWebSocketDispatcher(source,json,clock,hallRepository,roomCreate,clubCreatePolicy),
-                handoffOwnerRegistrar,managedAuthority,chengduRematch(source,clock,json),
+                handoffOwnerRegistrar,managedAuthority,mahjongRematch(source,clock,json),
                 roomPortraits(source,json,clock,rooms,commandCommitter),
                 (viewer,binding,target,expected)->commandCommitter.carryPort().read(viewer.roomId(),()->
                     CommonRoomMaskedPlayerId.read(source,()->rooms.require(viewer.roomId()),
@@ -291,15 +292,15 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
         },media::read));
     }
 
-    private static GatewayWebSocketFrameHandler.RoomContinuation chengduRematch(
+    private static GatewayWebSocketFrameHandler.RoomContinuation mahjongRematch(
             DataSource db,Clock clock,ObjectMapper json){
-        if(!com.aoo.bcg.lobby.ChengduRematchRuntime.enabledByOperator())
+        if(!com.aoo.bcg.lobby.MahjongRematchRuntime.enabledByOperator())
             return GatewayWebSocketFrameHandler.RoomContinuation.disabled();
-        var sockets=new com.aoo.bcg.lobby.ChengduRematchSocketAuthority(db,clock,json);
+        var sockets=new com.aoo.bcg.lobby.MahjongRematchSocketAuthority(db,clock,json);
         return new GatewayWebSocketFrameHandler.RoomContinuation(){
-            private com.aoo.bcg.lobby.ChengduRematchSocketAuthority.Binding binding(
+            private com.aoo.bcg.lobby.MahjongRematchSocketAuthority.Binding binding(
                     com.aoo.bcg.gateway.ConnectionIdentity identity,com.aoo.bcg.gateway.ConnectionSession session){
-                return new com.aoo.bcg.lobby.ChengduRematchSocketAuthority.Binding(identity.roomId(),identity.userId(),
+                return new com.aoo.bcg.lobby.MahjongRematchSocketAuthority.Binding(identity.roomId(),identity.userId(),
                         identity.sessionId(),session.seatId(),session.playVersion(),session.connectionId(),session.generation());
             }
             public boolean summary(com.aoo.bcg.gateway.ConnectionIdentity identity,com.aoo.bcg.gateway.ConnectionSession session){
@@ -447,7 +448,7 @@ public final class ProductionGatewayRuntimeProvider implements GatewayRuntimePro
     private static GameRegistry loadGames(com.aoo.bcg.gamespi.ParticipantProfileSource profileSource,
             DataSource source) {
         var projection = CanonicalRuntimeMetadataManifestReader.bundled().projection();
-        var proof = Chengdu1000RetirementPreflight.requireIfNumbered(source, projection);
+        var proof = MahjongRetirementPreflight.requireIfNumbered(source, projection);
         return ProviderCatalogAssembler.production(profileSource,
                 com.aoo.bcg.gamespi.RuntimeMetadataProjectionSource.of(projection), proof);
     }

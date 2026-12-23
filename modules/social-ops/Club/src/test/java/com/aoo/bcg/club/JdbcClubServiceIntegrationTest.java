@@ -42,6 +42,33 @@ class JdbcClubServiceIntegrationTest {
         }
     }
 
+    @Test void boundTeamExcludesStaleOwnerCacheAndAllSafeBoxBalances() throws Exception {
+        var source=new JdbcDataSource();source.setURL("jdbc:h2:mem:bound_team_carry;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        schema(source);
+        var json=new ObjectMapper().findAndRegisterModules();
+        var clock=Clock.systemUTC();
+        var service=new JdbcClubService(source,json,clock);
+        service.create("bound-primary",71,1,"primary");
+        service.addInvitedMember("bound-child",71,1,2);
+        var dispatch=new ClubDispatchService(source,json,clock);
+        for (int owner:new int[]{1,99}) {
+            service.update("bind-"+owner,71,state->{
+                var extras=Map.of(1L,new JdbcClubService.MemberExtraState("",false,0,new BigDecimal("78370"),
+                        new BigDecimal("100"),BigDecimal.ZERO,0),
+                        2L,new JdbcClubService.MemberExtraState("",false,1,new BigDecimal("113800"),
+                        new BigDecimal("7684"),BigDecimal.ZERO,0));
+                return JdbcClubService.copy(state,state.name(),state.status(),state.members(),state.templates(),
+                        state.tables(),state.invites(),state.records(),state.ledger(),
+                        Map.of("unionId",9,"unionTotalScore",200000,"unionOwnerClubId",71,"unionOwnerId",owner),
+                        state.applications(),extras,state.groupings(),state.roomBans(),state.viewedRooms());
+            });
+            var row=teamRow(dispatch,1,71,1);
+            if(owner==1)assertTeamAmount("192216",row);
+            else assertFalse(row.containsKey("sumClubCent"));
+            assertEquals(new BigDecimal("78370"),service.get(71).memberExtras().get(1L).clubCent());
+        }
+    }
+
     @Test void teamTotalFollowsLiveCarryAndOnlyConfirmedSameClubDescendants()throws Exception{
         JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:team_live_cents;MODE=MySQL;DB_CLOSE_DELAY=-1");
         schema(source);
@@ -136,11 +163,11 @@ class JdbcClubServiceIntegrationTest {
         assertEquals(java.util.List.of(0,1,2),defaults.get("showListSecond"));
         var ownerRow=((java.util.List<?>)defaults.get("clubPromotionLevelItemList")).stream().map(Map.class::cast)
                 .filter(row->((Number)row.get("pid")).longValue()==750L).findFirst().orElseThrow();
-        assertEquals(4L,ownerRow.get("setCount"));
-        assertEquals(3L,ownerRow.get("winner"),"positive non-max scores are not big wins; tied positive maxima are");
+        assertEquals(0L,ownerRow.get("setCount"),"legacy records cannot replace authoritative room proofs");
+        assertEquals(0L,ownerRow.get("winner"));
         var subordinateRow=((java.util.List<?>)defaults.get("clubPromotionLevelItemList")).stream().map(Map.class::cast)
                 .filter(row->((Number)row.get("pid")).longValue()==751L).findFirst().orElseThrow();
-        assertEquals(2L,subordinateRow.get("winner"),"one sole maximum plus one tied maximum");
+        assertEquals(0L,subordinateRow.get("winner"));
         assertTrue(ownerRow.containsKey("clubCent"));
         assertTrue(ownerRow.containsKey("personalClubCentWarning"));
         assertEquals(BigDecimal.ZERO,ownerRow.get("sumClubCent"));
@@ -505,7 +532,7 @@ class JdbcClubServiceIntegrationTest {
 
     @Test void unionClubCentTransferConservesConfiguredTotalAndUpdatesEveryProjection() throws Exception {
         JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:union_club_cent_conservation;MODE=MySQL;DB_CLOSE_DELAY=-1");
-        schema(source);var mapper=new ObjectMapper().findAndRegisterModules();var clock=Clock.systemUTC();
+        ClubKickTransferTest.rooms(source);schema(source);var mapper=new ObjectMapper().findAndRegisterModules();var clock=Clock.systemUTC();
         var service=new JdbcClubService(source,mapper,clock);service.create("create-67",67,670,"UnionScores");
         service.addInvitedMember("join-671",67,670,671);
         var dispatch=new ClubDispatchService(source,mapper,clock,()->9014L);
@@ -613,6 +640,7 @@ class JdbcClubServiceIntegrationTest {
     @Test void memberProjectionTracksRoleAndRemoval() throws Exception {
         JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:club_member_projection;MODE=MySQL;DB_CLOSE_DELAY=-1");
         schema(source);var service=new JdbcClubService(source,new ObjectMapper().findAndRegisterModules(),Clock.systemUTC());
+        ClubKickTransferTest.rooms(source);
         service.create("create-41",41,410,"Members");
         service.update("join-41",41,state->JdbcClubService.copy(state,state.name(),state.status(),java.util.Map.of(410L,"OWNER",411L,"MEMBER"),state.templates(),state.tables(),state.invites(),state.records(),state.ledger(),state.settings(),state.applications(),state.memberExtras(),state.groupings(),state.roomBans(),state.viewedRooms()));
         service.setRole("role-41",41,410,411,"ADMIN");
@@ -620,6 +648,45 @@ class JdbcClubServiceIntegrationTest {
         service.kick("kick-41",41,410,411);
         try(Connection c=source.getConnection();var q=c.prepareStatement("SELECT member_status FROM aoo_club_member WHERE club_id=41 AND player_id=411");var rows=q.executeQuery()){assertTrue(rows.next());assertEquals("LEFT",rows.getString(1));}
     }
+    @Test void allianceChildUsesRootIndexButRetainsItsOwnMembershipAndOriginalTemplates() throws Exception {
+        var db = new JdbcDataSource();
+        db.setURL("jdbc:h2:mem:"+java.util.UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        schema(db);
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        var clock = Clock.systemUTC();
+        var clubs = new JdbcClubService(db,mapper,clock);
+        var dispatch = new ClubDispatchService(db,mapper,clock,()->9001L);
+        clubs.create("root",42,420,"Root");
+        clubs.create("child",43,430,"Child");
+        clubs.saveTemplate("child-local",43,430,"local","local","chengdu2001","{}");
+        var created = (Map<?,?>)dispatch.dispatch(420,"create-alliance","union.CUnionCreate",
+                Map.of("clubId",42,"unionName","测试联盟","join",1,"unionTotalScore",2000));
+        long union = ((Number)created.get("unionId")).longValue();
+        dispatch.dispatch(430,"join-alliance","union.CUnionJoin",Map.of("clubId",43,"unionSign",union));
+        var row = (Map<?,?>)dispatch.dispatch(420,"create-alliance-template","union.CUnionCreateRoom",
+                Map.of("clubId",42,"unionId",union,"gameId",1000,"gameCode","mahjong1000",
+                        "roomName","麻将1分","playerCount",2,"roundCount",8));
+        int index = ((Number)row.get("id")).intValue();
+        assertEquals(index,clubs.get(43).templates().getFirst().index());
+        var entry = dispatch.roomTemplateForEntry(430,43,index);
+        assertEquals("mahjong1000",entry.get("gameCode"));
+        assertEquals(43L,entry.get("clubId"));
+        String code = (String)entry.get("templateCode");
+        assertEquals(dispatch.roomTemplateForEntry(420,42,index).get("templateCode"),code);
+        assertThrows(SecurityException.class,()->dispatch.roomTemplateForEntry(430,42,index));
+        assertThrows(SecurityException.class,()->dispatch.roomTemplateForEntry(420,43,index));
+        assertTrue(dispatch.allowsMahjongRematchTemplate(430,43,union,code));
+        assertFalse(dispatch.allowsMahjongRematchTemplate(430,43,union+1,code));
+        assertFalse(dispatch.allowsMahjongRematchTemplate(430,43,union,"local"));
+        dispatch.dispatch(420,"disable-shared","union.CUnionRoomCfgUpdate",
+                Map.of("clubId",42,"unionId",union,"unionRoomCfgId",index,"status",1));
+        assertThrows(IllegalArgumentException.class,()->dispatch.roomTemplateForEntry(430,43,index));
+        assertFalse(dispatch.allowsMahjongRematchTemplate(430,43,union,code));
+        assertTrue(((java.util.List<?>)dispatch.dispatch(430,"disabled","union.CUnionRoomConfigItemList",
+                Map.of("clubId",43,"unionId",union))).isEmpty());
+        assertEquals("local",clubs.get(43).templates().getFirst().id());
+    }
+
     @Test void unionTemplateFlowPersistsAndReturnsManagerAndLobbyShapes() throws Exception {
         JdbcDataSource source=new JdbcDataSource();source.setURL("jdbc:h2:mem:union_template_flow;MODE=MySQL;DB_CLOSE_DELAY=-1");
         schema(source);var mapper=new ObjectMapper().findAndRegisterModules();var clock=Clock.systemUTC();
@@ -647,6 +714,7 @@ class JdbcClubServiceIntegrationTest {
         assertEquals(1,rows.size());assertEquals(10,((Number)((Map<?,?>)((Map<?,?>)rows.get(0)).get("bRoomConfigure")).get("JoinGamePoint")).intValue());
         var disabled=(java.util.List<?>)dispatch.dispatch(420,"disable-template-42","union.CUnionRoomCfgUpdate",Map.of("clubId",999,"unionId",84,"unionRoomCfgId",unionGameIndex,"status",1));
         assertEquals(1,disabled.size());assertEquals(1,((Number)((Map<?,?>)disabled.get(0)).get("status")).intValue());
+        assertThrows(IllegalArgumentException.class,()->dispatch.roomTemplateForEntry(420,42,unionGameIndex));
         var enabled=(java.util.List<?>)dispatch.dispatch(420,"enable-template-42","union.CUnionRoomCfgUpdate",Map.of("clubId",999,"unionId",84,"unionRoomCfgId",unionGameIndex,"status",0));
         assertEquals(1,enabled.size());assertEquals(0,((Number)((Map<?,?>)enabled.get(0)).get("status")).intValue());
         var quickRows=(java.util.List<?>)dispatch.dispatch(420,"quick-template-42","union.CUnionRoomConfigItemList",Map.of("clubId",42,"unionId",84));
@@ -655,6 +723,8 @@ class JdbcClubServiceIntegrationTest {
         assertEquals(8,((Number)((Map<?,?>)quickRows.get(0)).get("setCount")).intValue());
         assertEquals("chengdu2001",((Map<?,?>)((Map<?,?>)quickRows.get(0)).get("bRoomConfigure")).get("gameCode"));
         var memberQuickRows=(java.util.List<?>)dispatch.dispatch(430,"quick-template-member-43","union.CUnionRoomConfigItemList",Map.of("clubId",43,"unionId",84));
+        var childEntry=dispatch.roomTemplateForEntry(430,43,unionGameIndex);
+        assertEquals(43L,childEntry.get("clubId"));assertEquals("chengdu2001",childEntry.get("gameCode"));
         assertEquals(1,memberQuickRows.size());assertEquals("验收模板",((Map<?,?>)memberQuickRows.get(0)).get("roomName"));
         assertEquals(true,((Map<?,?>)memberQuickRows.get(0)).get("isSelect"),"没有个人设置时兼容为全部优选");
         dispatch.dispatch(430,"save-member-preference-43","union.CUnionRoomCfgSave",
@@ -787,5 +857,5 @@ class JdbcClubServiceIntegrationTest {
         assertEquals(1,rows.size());assertFalse(((Map<?,?>)rows.get(0)).containsKey("playerClubCard"));
         assertEquals(before,service.get(61));
     }
-    static void schema(JdbcDataSource source)throws Exception{try(Connection c=source.getConnection();var s=c.createStatement()){s.execute("CREATE TABLE aoo_club_state(club_id BIGINT PRIMARY KEY,state_json CLOB NOT NULL,row_version BIGINT NOT NULL,updated_at TIMESTAMP NOT NULL)");s.execute("CREATE TABLE aoo_club_write_idempotency(scope_key VARCHAR(160) PRIMARY KEY,response_json CLOB NOT NULL,created_at TIMESTAMP NOT NULL)");s.execute("CREATE TABLE aoo_club_member(club_id BIGINT NOT NULL,player_id BIGINT NOT NULL,member_status VARCHAR(16) NOT NULL,member_role VARCHAR(16) NOT NULL,online TINYINT NOT NULL DEFAULT 0,profile_payload CLOB NOT NULL,joined_at TIMESTAMP NOT NULL,updated_at TIMESTAMP NOT NULL,PRIMARY KEY(club_id,player_id))");s.execute("CREATE TABLE aoo_club_ledger(club_id BIGINT NOT NULL,business_key VARCHAR(160) NOT NULL,player_id BIGINT NOT NULL,amount DECIMAL(20,4) NOT NULL,reason VARCHAR(160) NOT NULL,created_at TIMESTAMP NOT NULL,PRIMARY KEY(club_id,business_key))");s.execute("CREATE TABLE aoo_account_identity(account_id BIGINT NOT NULL,identity_type VARCHAR(24) NOT NULL,normalized_value VARCHAR(255) NOT NULL,status VARCHAR(16) NOT NULL)");s.execute("CREATE TABLE player_profile(player_id BIGINT PRIMARY KEY,nickname VARCHAR(64),avatar_asset_id VARCHAR(255),gender_code VARCHAR(16))");}}
+    static void schema(JdbcDataSource source)throws Exception{try(Connection c=source.getConnection();var s=c.createStatement()){s.execute("CREATE TABLE aoo_settlement(created_at TIMESTAMP)");s.execute("CREATE TABLE aoo_club_state(club_id BIGINT PRIMARY KEY,state_json CLOB NOT NULL,row_version BIGINT NOT NULL,updated_at TIMESTAMP NOT NULL)");s.execute("CREATE TABLE aoo_club_write_idempotency(scope_key VARCHAR(160) PRIMARY KEY,response_json CLOB NOT NULL,created_at TIMESTAMP NOT NULL)");s.execute("CREATE TABLE aoo_club_member(club_id BIGINT NOT NULL,player_id BIGINT NOT NULL,member_status VARCHAR(16) NOT NULL,member_role VARCHAR(16) NOT NULL,online TINYINT NOT NULL DEFAULT 0,profile_payload CLOB NOT NULL,joined_at TIMESTAMP NOT NULL,updated_at TIMESTAMP NOT NULL,PRIMARY KEY(club_id,player_id))");s.execute("CREATE TABLE aoo_club_ledger(club_id BIGINT NOT NULL,business_key VARCHAR(160) NOT NULL,player_id BIGINT NOT NULL,amount DECIMAL(20,4) NOT NULL,reason VARCHAR(160) NOT NULL,created_at TIMESTAMP NOT NULL,PRIMARY KEY(club_id,business_key))");s.execute("CREATE TABLE aoo_account_identity(account_id BIGINT NOT NULL,identity_type VARCHAR(24) NOT NULL,normalized_value VARCHAR(255) NOT NULL,status VARCHAR(16) NOT NULL)");s.execute("CREATE TABLE player_profile(player_id BIGINT PRIMARY KEY,nickname VARCHAR(64),avatar_asset_id VARCHAR(255),gender_code VARCHAR(16))");}}
 }

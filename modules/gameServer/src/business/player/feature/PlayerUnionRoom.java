@@ -30,7 +30,6 @@ import com.ddm.server.websocket.def.ErrorCode;
 import com.ddm.server.websocket.handler.requset.WebSocketRequest;
 import core.config.refdata.ref.RefRoomCost;
 import core.db.other.Restrictions;
-import core.db.service.clarkGame.UnionBanGamePlayerBOService;
 import core.db.service.clarkGame.UnionBanRoomConfigBOService;
 import core.db.service.clarkGame.UnionRoomConfigBOService;
 import core.ioc.ContainerMgr;
@@ -463,10 +462,6 @@ public class PlayerUnionRoom extends Feature {
             // 被联盟管理禁止加入房间。
             return SData_Result.make(ErrorCode.UNION_BAN_GAME, ErrorCode.UNION_BAN_GAME.name());
         }
-        //被联盟禁止游戏了
-        if (ContainerMgr.get().getComponent(UnionBanGamePlayerBOService.class).anyFind(Restrictions.and(Restrictions.eq("unionId", room.getSpecialRoomId()), Restrictions.eq("pid", getPid())))) {
-            return SData_Result.make(ErrorCode.UNION_BAN_GAME, ErrorCode.UNION_BAN_GAME.name());
-        }
         // 游戏配置被禁止游戏了
         if (ContainerMgr.get().getComponent(UnionBanRoomConfigBOService.class).anyFind(Restrictions.and(Restrictions.eq("unionId", room.getSpecialRoomId()), Restrictions.eq("clubId", clubId), Restrictions.eq("pid", getPid()), Restrictions.in("configId", Arrays.asList(room.getConfigId(), 0L))))) {
             return SData_Result.make(ErrorCode.UNION_BAN_GAME, ErrorCode.UNION_BAN_GAME.name());
@@ -553,10 +548,6 @@ public class PlayerUnionRoom extends Feature {
         }
         if (clubMember.getClubMemberBO().getUnionBanGame() > 0) {
             // 被联盟管理禁止加入房间。
-            return SData_Result.make(ErrorCode.UNION_BAN_GAME, ErrorCode.UNION_BAN_GAME.name());
-        }
-        //被联盟禁止游戏了
-        if (ContainerMgr.get().getComponent(UnionBanGamePlayerBOService.class).anyFind(Restrictions.and(Restrictions.eq("unionId", room.getSpecialRoomId()), Restrictions.eq("pid", getPid())))) {
             return SData_Result.make(ErrorCode.UNION_BAN_GAME, ErrorCode.UNION_BAN_GAME.name());
         }
         // 游戏配置被禁止游戏了

@@ -181,7 +181,25 @@ public final class NnSession {
     if (splitSeats.containsAll(players.keySet())) settle();
   }
 
-  /** NN has no authoritative trusteeship for human seats; an expiry cannot choose their operation. */
+  // Internal server clock only. Client timeout commands do not call this method.
+  synchronized int pendingActionSeat() {
+    return switch(phase) {
+      case ROBBING, BETTING, SPLITTING -> pendingSeats().stream().findFirst().orElse(-1);
+      default -> -1;
+    };
+  }
+
+  synchronized void trustedExpiry(int seat, String operationId) {
+    if(seat<0 || seat!=pendingActionSeat())throw new IllegalStateException("stale NN timeout");
+    switch(phase){
+      case ROBBING -> rob(seat,0,operationId);
+      case BETTING -> bet(seat,betOptions(seat).getFirst(),operationId);
+      case SPLITTING -> split(seat,NnHandEvaluator.evaluate(hands.get(seat),
+          rules.kanShunDouEnabled()).arrangedCards().subList(0,3),operationId);
+      default -> throw new IllegalStateException("NN phase has no automatic action");
+    }
+  }
+
   public synchronized void timeout(int seat, String operationId) {
     requireMutable(operationId); requirePlayer(seat);
     throw new IllegalStateException("NN timeout requires manual operation");

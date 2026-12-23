@@ -208,7 +208,7 @@ final class MahjongLegacyFlowEquivalenceTest {
 
     private static GameCommandRequest command(MahjongRegionRuntimeProfile profile, long roomId, long sequence,
             int seat, long player, String action, Map<String, Object> payload) {
-        return new GameCommandRequest(profile.gameId()==1000 ? "mahjong.chengdu1001.dispatch" : "mahjong." + profile.code() + ".dispatch", profile.code() + sequence,
+        return new GameCommandRequest(profile.gameId()==1000 ? "mahjong.mahjong1000.dispatch" : "mahjong." + profile.code() + ".dispatch", profile.code() + sequence,
                 sequence, roomId, 1, VERSION, String.valueOf(player), seat,
                 Map.of("action", action, "payload", payload));
     }

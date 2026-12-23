@@ -2,8 +2,11 @@ gameId	gameCode	playVersion	family
 5	quanguo2998	nn-v1.0.0	poker:betting
 9	quanguo2997	zjh-v1.0.0	poker:compare-hand
 2999	chengdu2999	cx-v1.0.0	poker:cx
-1000	mahjong1000	mahjong1000-v1.0.0	mahjong:xue-zhan
-2001	chengdu2001	chengdu2001-v1.0.0	poker:pao-de-kuai
+1000	mahjong1000	mahjong1000-v2.0.0	mahjong:xue-zhan
+1001	mahjong1001	mahjong1001-v1.0.0	mahjong:xue-zhan
+1002	mahjong1002	mahjong1002-v1.0.0	mahjong:xue-zhan
+2001	chengdu2001	chengdu2001-v2.0.0	poker:pao-de-kuai
+2031	chengdu2031	chengdu2031-v1.0.0	poker:pao-de-kuai
 2002	neijiang2002	neijiang2002-v1.0.0	poker:pao-de-kuai
 2003	liangshan2003	liangshan2003-v1.0.0	poker:pao-de-kuai
 2004	mianning2004	mianning2004-v1.0.0	poker:pao-de-kuai
@@ -31,3 +34,4 @@ gameId	gameCode	playVersion	family
 2026	yixing2026	yixing2026-v1.0.0	poker:pao-de-kuai
 2027	xuancheng2027	xuancheng2027-v1.0.0	poker:pao-de-kuai
 2028	fuzhou2028	fuzhou2028-v1.0.0	poker:pao-de-kuai
+3000	jintang3000	jintang3000-v1.0.0	long-card-sichuan

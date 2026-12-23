@@ -30,7 +30,7 @@ class CanonicalRuntimeMetadataLocalMirrorTest {
         System.setProperty(CanonicalRuntimeMetadataManifestReader.MODE_PROPERTY, "local-mirror");
         var projection = CanonicalRuntimeMetadataManifestReader.bundled().projection();
         assertEquals(RuntimeMetadataProjection.Trust.VERIFIED_LOCAL_MIRROR, projection.trust());
-        assertEquals(32, projection.rows().size());
+        assertEquals(33, projection.rows().size());
         assertEquals("nn-v1.0.0", projection.require(5).playVersion());
         assertEquals("zjh-v1.0.0", projection.require(9).playVersion());
         assertEquals("cx-v1.0.0", projection.require(2999).playVersion());
@@ -40,7 +40,7 @@ class CanonicalRuntimeMetadataLocalMirrorTest {
     void localMirrorProjectionAssemblesAllProviders() {
         System.setProperty(CanonicalRuntimeMetadataManifestReader.MODE_PROPERTY, "local-mirror");
         var registry = ProviderCatalogAssembler.production();
-        assertEquals(32, registry.descriptors().size());
+        assertEquals(33, registry.descriptors().size());
         assertEquals("nn-v1.0.0", registry.require(5, "nn-v1.0.0").descriptor().version());
         assertEquals("zjh-v1.0.0", registry.require(9, "zjh-v1.0.0").descriptor().version());
         assertEquals("cx-v1.0.0", registry.require(2999, "cx-v1.0.0").descriptor().version());

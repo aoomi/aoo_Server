@@ -1,5 +1,7 @@
 package com.aoo.bcg.lobby;
 
+import com.aoo.bcg.common.club.AllianceScorePool;
+
 import com.aoo.bcg.hall.http.HallError;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -88,9 +90,9 @@ public final class LobbyOwnCarriedScore {
                 SELECT r.club_id, t.template_index,
                     JSON_EXTRACT(s.state_json,'$.id'),
                     JSON_EXTRACT(s.state_json,'$.settings.unionId'),
-                    JSON_EXTRACT(s.state_json,CONCAT('$.settings."templateScope.',
+                    JSON_EXTRACT(registry.state_json,CONCAT('$.settings."templateScope.',
                         IF(t.template_index REGEXP '^[1-9][0-9]{0,9}$', t.template_index,'0'),'"')),
-                    JSON_EXTRACT(s.state_json,'$.settings.unionTemplateStartIndex'),
+                    JSON_EXTRACT(registry.state_json,'$.settings.unionTemplateStartIndex'),
                     JSON_EXTRACT(s.state_json,CONCAT('$.members."',m.account_id,'"')),
                     JSON_EXTRACT(s.state_json,CONCAT('$.memberExtras."',m.account_id,'".clubCent')),
                     JSON_TYPE(JSON_EXTRACT(s.state_json,'$.memberExtras')),
@@ -104,9 +106,15 @@ public final class LobbyOwnCarriedScore {
                     AND roster.member_status='ACTIVE'
                 JOIN aoo_club_state s ON s.club_id=r.club_id
                     AND JSON_UNQUOTE(JSON_EXTRACT(s.state_json,'$.status'))='ACTIVE'
+                JOIN aoo_club_state registry
+                    ON registry.club_id=JSON_EXTRACT(s.state_json,'$.settings.unionOwnerClubId')
+                    AND registry.club_id=JSON_EXTRACT(registry.state_json,'$.id')
+                    AND registry.club_id=JSON_EXTRACT(registry.state_json,'$.settings.unionOwnerClubId')
+                    AND JSON_EXTRACT(registry.state_json,'$.settings.unionId')=JSON_EXTRACT(s.state_json,'$.settings.unionId')
+                    AND JSON_UNQUOTE(JSON_EXTRACT(registry.state_json,'$.status'))='ACTIVE'
                 JOIN JSON_TABLE(
-                    IF(JSON_TYPE(JSON_EXTRACT(s.state_json,'$.templates'))='ARRAY',
-                        JSON_EXTRACT(s.state_json,'$.templates'),JSON_ARRAY()), '$[*]'
+                    IF(JSON_TYPE(JSON_EXTRACT(registry.state_json,'$.templates'))='ARRAY',
+                        JSON_EXTRACT(registry.state_json,'$.templates'),JSON_ARRAY()), '$[*]'
                     COLUMNS(template_id VARCHAR(128) PATH '$.id' NULL ON EMPTY NULL ON ERROR,
                             template_index VARCHAR(32) PATH '$.index' NULL ON EMPTY NULL ON ERROR)
                 ) t ON BINARY t.template_id=BINARY r.club_template_code
@@ -134,12 +142,11 @@ public final class LobbyOwnCarriedScore {
                 } else if (!marker.isTextual() || !marker.asText().equals("UNION:"+unionId)) {
                     return Map.of();
                 }
-                // ClubMain CGetClubListById.clubCent and the official alliance seat threshold use the owner
-                // remainder, not the uninitialized reserve value returned by the safe-box wallet.
-                if ("OWNER".equals(actorRole.asText())) {
-                    if (!"OWNER".equals(currentRole) || allianceOwner<=0 || ownerClub<=0) return Map.of();
-                    if (allianceOwner==actor && ownerClub==clubId) return ownerCarry(cn,room,clubId,unionId,actor);
-                    // A subordinate circle's owner is not this alliance's owner: their own raw carry still applies.
+                // The authoritative owner balance is the current remainder of this circle only.
+                if (AllianceScorePool.isDerivedOwner(unionId, actorRole.asText())) {
+                    if (!"OWNER".equals(currentRole) || allianceOwner<=0 || ownerClub<=0
+                            || (ownerClub==clubId && allianceOwner!=actor)) return Map.of();
+                    return ownerCarry(cn,room,clubId,unionId,actor);
                 }
                 // A member's normal game carry never includes the safe-box amount.
                 // The active Club CGetClubRankCent initializes an entirely absent member entry to
@@ -210,7 +217,8 @@ public final class LobbyOwnCarriedScore {
                     FROM exact_allocations
                 )
                 SELECT JSON_EXTRACT(j,'$.settings.unionTotalScore'),
-                       allocated,invalid_entries,2*JSON_LENGTH(j,'$.members')-1,member_count
+                       allocated,invalid_entries,2*JSON_LENGTH(j,'$.members')-1,member_count,
+                       JSON_EXTRACT(j,'$.settings.unionBalanceOffset')
                 FROM scoped CROSS JOIN aggregated
                 """;
         try (var q=cn.prepareStatement(stmt)) {
@@ -219,7 +227,8 @@ public final class LobbyOwnCarriedScore {
                 if (!rs.next() || rs.getLong(3)!=0 || rs.getLong(4)!=rs.getLong(5)) return Map.of();
                 long total=integer(node(rs.getString(1)));
                 if (total<0) return Map.of();
-                BigDecimal balance=BigDecimal.valueOf(total).subtract(rs.getBigDecimal(2)).max(BigDecimal.ZERO);
+                BigDecimal balance=AllianceScorePool.available(BigDecimal.valueOf(total),
+                        AllianceRoomEntryScore.decimal(node(rs.getString(6))), rs.getBigDecimal(2)).max(BigDecimal.ZERO);
                 String exact=balance.stripTrailingZeros().toPlainString();
                 if (exact.length()>40) return Map.of();
                 return projection(room,club,union,exact);

@@ -46,6 +46,24 @@ class ChessGameCatalogTest {
         assertThrows(IllegalStateException.class,()->load("<sample sid=\"1\" key=\"10001\" isActive=\"1\"/>"));
         assertThrows(IllegalStateException.class,()->load(game(10001,1001,1,"2")));
     }
+    private String splitMahjong(int id,int seats,String active) {
+        return game(10001,id,2,active)
+                .replace("<sample sid=\"10001\" key=\"10001\"", "<game sid=\""+(id+20)
+                        +"\" legacyKey=\"10001\" ruleTable=\""+id+"\" roomCardTable=\"6000\" fixedPlayers=\""
+                        +seats+"\" format=\"chess-groups-v1\"")
+                .replace("gameCode=\"game"+id+"\"", "gameCode=\"mahjong"+id+"\"")
+                .replace("categoryCode=\"POKER\"", "categoryCode=\"MAHJONG\"")
+                .replace("poker:test", "mahjong:xue-zhan")
+                .replace("test-v1", "mahjong"+id+"-v1.0.0");
+    }
+    @Test void activeSplitGamesShareLegacyKeyWithoutDisappearingFromCatalog()throws Exception {
+        var catalog=load(game(10001,1000,1,"1")+splitMahjong(1001,3,"1")+splitMahjong(1002,2,"1"));
+        assertEquals(java.util.List.of(1000L,1001L,1002L),catalog.catalog("ALL","3.8.8").stream()
+                .map(row->row.get("gameId")).toList());
+        assertEquals(2,catalog.catalog("CN-51-01","3.8.8").stream().filter(row->"MAHJONG".equals(row.get("categoryCode"))).count());
+        assertEquals(1,load(game(10001,1000,1,"1")+splitMahjong(1001,3,"0")).catalog("ALL","3.8.8").size());
+        assertThrows(IllegalStateException.class,()->load(game(10001,1000,1,"1")+splitMahjong(1001,2,"1")));
+    }
     @Test void configuredCatalogUsesSameDirectoryAsTableStartup()throws Exception {
         load(game(10001,1001,1,"1"));String before=System.getProperty("aoo.config.xml.dir");
         try{System.setProperty("aoo.config.xml.dir",directory.toString());

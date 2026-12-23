@@ -14,9 +14,8 @@ import java.util.*;
 /** Shared durable readiness marker; locked by the same version/identity as the native snapshot. */
 final class NextRoundReadinessStore {
     static final String FIELD = "automaticNextRoundReadiness";
-    static final String LEGACY_MAHJONG_FIELD = "chengdu1001AutoReadiness";
     static final String LEGACY_PDK_FIELD = "ordinaryPdkPopupAutoReadiness";
-    private static final List<String> COMPATIBLE_FIELDS = List.of(FIELD, LEGACY_MAHJONG_FIELD, LEGACY_PDK_FIELD);
+    private static final List<String> COMPATIBLE_FIELDS = List.of(FIELD, LEGACY_PDK_FIELD);
     private final ObjectMapper json;
 
     NextRoundReadinessStore(ObjectMapper json) { this.json = Objects.requireNonNull(json); }

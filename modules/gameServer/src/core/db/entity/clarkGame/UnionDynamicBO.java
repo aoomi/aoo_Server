@@ -218,21 +218,6 @@ public class UnionDynamicBO extends BaseEntity<UnionDynamicBO> {
     }
 
     /**
-     * 插入俱乐部预警值修改信息
-     *
-     * @param pid
-     * @param clubId
-     * @param execTime
-     * @param execType
-     * @param unionId
-     * @param preValue
-     * @param curValue
-     */
-    public final static void insertUnionBanGamePlayer(long pid, long clubId, long execPid, int execTime, int execType, long unionId, String preValue, String curValue) {
-        new UnionDynamicBO(pid, clubId, execPid, execTime, execType, clubId, CommTime.nowSecond(), unionId, "", Integer.parseInt(CommTime.getNowTimeStringYMD()), 0, curValue, preValue).insert();
-    }
-
-    /**
      * 带消息
      *
      * @param pid

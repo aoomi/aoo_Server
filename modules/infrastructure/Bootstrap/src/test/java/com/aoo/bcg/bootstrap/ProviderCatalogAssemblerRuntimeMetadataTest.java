@@ -31,14 +31,14 @@ final class ProviderCatalogAssemblerRuntimeMetadataTest {
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
                 () -> RuntimeIdentityValidator.validateProduction(GameRegistryFactory.production(), source));
-        assertEquals("RUNTIME_METADATA_PROJECTION_REGISTRY_INCOMPLETE currentCount=0 expected=32",
+        assertEquals("RUNTIME_METADATA_PROJECTION_REGISTRY_INCOMPLETE currentCount=0 expected=33",
                 error.getMessage());
         assertEquals(1, calls.get());
     }
 
     private static RuntimeMetadataProjection projection() {
         List<RuntimeMetadataProjection.Entry> rows = new ArrayList<>();
-        for (int gameId = 1; gameId <= 32; gameId++) {
+        for (int gameId = 1; gameId <= 33; gameId++) {
             rows.add(new RuntimeMetadataProjection.Row(gameId, "game" + gameId, "family" + gameId,
                     "play-v" + gameId, "region-" + gameId, "snapshot-v1", "card-v3",
                     "events-v4", "protocol-v2", "common-room-v1", String.format("%064x", gameId),

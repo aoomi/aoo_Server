@@ -106,7 +106,7 @@ final class NnGameProvider implements GameProvider, RoomScoreLedgerAware, Partic
   }
   @Override public Optional<AuthoritativeGameSession> restoreAuthoritativeSession(Map<String, Object> state) {
     return Optional.of(register(new NnAuthority(NnSession.restore(state), descriptor.version(), 0,
-        RoundSettlementPresentation.fromLockedMode(state.get("settlementPresentation"), RoundSettlementPresentation.FLOATING))));
+        RoundSettlementPresentation.fromLockedMode(state.get("settlementPresentation"), RoundSettlementPresentation.FLOATING)).withTimeout(state)));
   }
   @Override public Map<String, Object> defaultConfiguration() {
     NnRules rules = NnRules.defaults();
@@ -136,7 +136,7 @@ final class NnGameProvider implements GameProvider, RoomScoreLedgerAware, Partic
     long minCarryToRob = longNumber(raw, "minCarryToRob", 0);
     return register(new NnAuthority(new NnSession(context.roomId(), context.ownerId(), seed, rules),
         descriptor.version(), minCarryToRob, RoundSettlementPresentation.fromLockedMode(
-            raw.get("settlementPresentation"), RoundSettlementPresentation.FLOATING)));
+            raw.get("settlementPresentation"), RoundSettlementPresentation.FLOATING)).withTimeout(raw));
   }
   private static int number(Map<String,Object> values,String key,int fallback){Object v=values.get(key);return v instanceof Number n?n.intValue():fallback;}
   private static long longNumber(Map<String,Object> values,String key,long fallback){Object v=values.get(key);return v instanceof Number n?n.longValue():fallback;}
@@ -169,7 +169,7 @@ final class NnGameProvider implements GameProvider, RoomScoreLedgerAware, Partic
   }
 }
 
-final class NnAuthority implements AuthoritativeGameSession, com.aoo.bcg.common.room.RoomOwnerBinding.Bound, RoomScoreLedgerAware, ParticipantProfileAware,
+final class NnAuthority implements com.aoo.bcg.gamespi.RoomLifecycleAuthority, AuthoritativeGameSession, com.aoo.bcg.common.room.RoomOwnerBinding.Bound, RoomScoreLedgerAware, ParticipantProfileAware,
     com.aoo.bcg.gamespi.CommonRoomPublicViewProvider {
   private final NnSession session;
     @Override public com.aoo.bcg.common.room.RoomOwnerBinding.Scope roomScope() { return session.scopeBinding; }
@@ -259,6 +259,7 @@ final class NnAuthority implements AuthoritativeGameSession, com.aoo.bcg.common.
     }
     if (diagnostic) System.out.printf("[NN] command accepted roomId=%d playerId=%d operationId=%s stateVersion=%d action=%s%n",
         request.roomId(), playerId, request.requestId(), session.stateVersion(), request.msgId());
+    refreshClock(java.time.Instant.now());
     return new GameCommandResult(request.msgId().replace("_req","_resp"),request.requestId(),viewFor(playerId));
   }
   @Override public Map<String,Object> viewFor(long viewerPlayerId){return withSettlementPresentation(session.snapshotFor(viewerPlayerId));}
@@ -270,7 +271,15 @@ final class NnAuthority implements AuthoritativeGameSession, com.aoo.bcg.common.
   @Override public com.aoo.bcg.gamespi.CommonRoomPublicView commonRoomPublicView(long viewerPlayerId) {
     return session.commonRoomPublicView(viewerPlayerId);
   }
-  @Override public Map<String,Object> authoritativeState(){return withSettlementPresentation(session.authoritativeState());}
+  @Override public synchronized Map<String,Object> authoritativeState(){
+    var result=new LinkedHashMap<>(withSettlementPresentation(session.authoritativeState()));
+    if(timeoutSeconds>0){
+      result.put("_timeoutTrusteeV1",1);
+      result.put("operationTimeoutSeconds",timeoutSeconds);
+      result.put("trusteeDue",due);
+    }
+    return Map.copyOf(result);
+  }
   @Override public com.aoo.bcg.gamespi.RoomSocialDispatch.Roster roomSocialRoster(Map<String,Object> authorityState) {
     return session.roomSocialRoster();
   }
@@ -280,7 +289,40 @@ final class NnAuthority implements AuthoritativeGameSession, com.aoo.bcg.common.
         session::nativeSettledRound, settlementPresentation));
   }
   @Override public long stateVersion(){return session.stateVersion();}
-  @Override public OperationDeadline operationDeadline(){return OperationDeadline.none();}
+  private int timeoutSeconds;
+  private long due;
+  private NnSession.Phase clockPhase;
+  NnAuthority withTimeout(Map<String,Object> settings){
+    if(settings.get("_timeoutTrusteeV1") instanceof Number n && n.intValue()>0){
+      timeoutSeconds=settings.get("operationTimeoutSeconds") instanceof Number value?value.intValue():15;
+      if(timeoutSeconds<=0||timeoutSeconds>86400)throw new IllegalArgumentException("invalid NN timeout");
+      if(settings.get("trusteeDue") instanceof Number old){
+        clockPhase=session.phase();
+        due=old.longValue();
+      }else refreshClock(java.time.Instant.now());
+    }
+    return this;
+  }
+  private void refreshClock(java.time.Instant now){
+    if(timeoutSeconds<=0 || clockPhase==session.phase())return;
+    clockPhase=session.phase();
+    due=session.pendingActionSeat()<0?0:now.plusSeconds(timeoutSeconds).toEpochMilli();
+  }
+  @Override public synchronized OperationDeadline operationDeadline(){
+    int seat=session.pendingActionSeat();
+    return due<=0||seat<0?OperationDeadline.none():new OperationDeadline("nn-"+session.roomId()+"-"+stateVersion(),
+        seat,java.time.Instant.ofEpochMilli(due));
+  }
+  @Override public synchronized boolean tickLifecycle(java.time.Instant now){
+    if(timeoutSeconds<=0||due<=0||now.toEpochMilli()<due)return false;
+    int seat=session.pendingActionSeat();
+    if(seat<0)return false;
+    session.trustedExpiry(seat,"nn-server-"+session.roomId()+"-"+stateVersion());
+    refreshClock(now);
+    return true;
+  }
+  @Override public boolean isTerminal(){return false;}
+  @Override public String terminalReason(){return "";}
   @Override public OperationDeadlineArbiter deadlineArbiter(){return arbiter;}
   @Override public List<String> invariantViolations(){return List.of();}
   @Override public SettlementPayload nativeClubRound(int roundNo,String playVersion){

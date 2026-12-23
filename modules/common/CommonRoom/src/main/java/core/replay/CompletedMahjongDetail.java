@@ -2,7 +2,7 @@ package core.replay;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.aoo.bcg.gamespi.ChengduMahjongIdentity;
+import com.aoo.bcg.gamespi.MahjongIdentity;
 import java.security.MessageDigest;
 import java.sql.Connection;
 import java.util.ArrayList;
@@ -45,7 +45,7 @@ public final class CompletedMahjongDetail {
     public record Cards(long stateVersion,int totalRounds,Integer scoreScale,List<Seat> seats) {}
 
     static Map<Integer,Terminal> readMatch(Connection c,ObjectMapper json,long viewer,long room,
-                                            ChengduMahjongIdentity identity) throws Exception {
+                                            MahjongIdentity identity) throws Exception {
         Map<Integer,Terminal> first=new LinkedHashMap<>();
         var conflicted=new HashSet<Integer>();
         try(var q=c.prepareStatement(SQL)){
@@ -94,7 +94,7 @@ public final class CompletedMahjongDetail {
     // settlement rows. Return those as a read-only projection only when every
     // step, participant, cumulative total and the entire actual ROUND ledger agree.
     static List<RecordReplayQueryService.RoundResult> completeMatch(Connection c,ObjectMapper json,long viewer,
-             long room,ChengduMahjongIdentity identity,Map<Integer,Terminal> frames,
+             long room,MahjongIdentity identity,Map<Integer,Terminal> frames,
              List<RecordReplayQueryService.RoundResult> formal,JsonNode rules)throws Exception{
         if(formal.isEmpty()||rules==null)return formal;
         int count=formal.getLast().roundNo();
@@ -150,7 +150,7 @@ public final class CompletedMahjongDetail {
         return pages;
     }
 
-    static Cards project(JsonNode frame,long viewer,long room,int round,ChengduMahjongIdentity identity,JsonNode settlement){
+    static Cards project(JsonNode frame,long viewer,long room,int round,MahjongIdentity identity,JsonNode settlement){
         if(settlement==null||!scoredTerminal(frame,room,round,identity))return null;
         int total=smallInt(frame.path("totalRounds"),round,64);
         int rawScale=smallInt(frame.path("scoreScale"),1,100);
@@ -204,8 +204,8 @@ public final class CompletedMahjongDetail {
         return new Cards(frame.path("stateVersion").longValue(),total,scale,List.copyOf(projected));
     }
 
-    private static boolean scoredTerminal(JsonNode frame,long room,int round,ChengduMahjongIdentity identity){
-        return frame!=null && RecordReplayQueryService.isChengduReplayFrame(frame,room,round,identity)
+    private static boolean scoredTerminal(JsonNode frame,long room,int round,MahjongIdentity identity){
+        return frame!=null && RecordReplayQueryService.isMahjongReplayFrame(frame,room,round,identity)
                 && flag(frame,"started") && flag(frame,"finished") && flag(frame,"roundScored")
                 && "SETTLED".equals(frame.path("phase").asText()) && !frame.path("dissolved").asBoolean(false);
     }

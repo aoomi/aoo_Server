@@ -19,7 +19,11 @@ final class AllianceRoundScoreTest {
         f.commit(1,125);
         f.commit(1,125);
         f.commit(2,0);
-        assertEquals(new BigDecimal("21.25"),f.club().memberExtras().get(11L).clubCent());
+        assertEquals(new BigDecimal("20"),f.club().memberExtras().get(11L).clubCent());
+        var wallet=(Map<?,?>)new com.aoo.bcg.club.ClubDispatchService(f.ds,f.json,f.clock)
+                .dispatch(11,"owner-wallet","club.CGetClubRankCent",Map.of("clubId",8));
+        assertEquals(new BigDecimal("67.25"),wallet.get("carryCent"));
+        assertTrue(f.club().ledger().stream().anyMatch(e->e.playerId()==11 && e.amount().compareTo(new BigDecimal("1.25"))==0));
         assertEquals(new BigDecimal("18.75"),f.club().memberExtras().get(12L).clubCent());
         assertEquals(new BigDecimal("7"),f.club().memberExtras().get(11L).caseClubCent());
         assertEquals(2,f.count("aoo_settlement"));assertEquals(4,f.count("aoo_settlement_score"));
@@ -98,7 +102,11 @@ final class AllianceRoundScoreTest {
         Fixture(boolean active,long currentUnion)throws Exception{
             ds.setURL("jdbc:h2:mem:"+UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1");
             sql("""
-                CREATE TABLE aoo_hall_room (room_id BIGINT PRIMARY KEY,club_id BIGINT,scope_type VARCHAR(12));
+                CREATE ALIAS JSON_EXTRACT FOR 'com.aoo.bcg.bootstrap.ClubStatisticsGatewayTest.extract';
+                CREATE ALIAS JSON_UNQUOTE FOR 'com.aoo.bcg.bootstrap.ClubStatisticsGatewayTest.unquote';
+                CREATE TABLE aoo_room_snapshot(room_id BIGINT PRIMARY KEY,play_version VARCHAR(32),state_payload VARCHAR(1000));
+                CREATE TABLE aoo_hall_room (room_id BIGINT PRIMARY KEY,club_id BIGINT,scope_type VARCHAR(12),game_id BIGINT,
+                    play_version VARCHAR(32),state VARCHAR(16),rules_json VARCHAR(1000),club_template_code VARCHAR(32));
                 CREATE TABLE aoo_hall_room_member (room_id BIGINT,account_id BIGINT,status VARCHAR(12),PRIMARY KEY(room_id,account_id));
                 CREATE TABLE aoo_hall_room_entry_policy (room_id BIGINT PRIMARY KEY,club_id BIGINT,union_id BIGINT,round_points BOOLEAN);
                 CREATE TABLE aoo_club_round_score_receipt (room_id BIGINT,round_no INT,room_instance_id VARCHAR(128),
@@ -110,7 +118,7 @@ final class AllianceRoundScoreTest {
                 CREATE TABLE aoo_club_state (club_id BIGINT PRIMARY KEY,state_json CLOB,row_version BIGINT,updated_at TIMESTAMP);
                 CREATE TABLE aoo_club_ledger (club_id BIGINT,business_key VARCHAR(128),player_id BIGINT,amount DECIMAL(20,4),
                    reason VARCHAR(24),created_at TIMESTAMP,PRIMARY KEY(club_id,business_key));
-                INSERT INTO aoo_hall_room VALUES (42,8,'CLUB');
+                INSERT INTO aoo_hall_room VALUES (42,8,'CLUB',1000,'fixture-v1','PLAYING','{}','template');
                 INSERT INTO aoo_hall_room_member VALUES (42,11,'JOINED'),(42,12,'JOINED'),(42,13,'JOINED');
                 """);
             sql("INSERT INTO aoo_hall_room_entry_policy VALUES(42,8,9,"+active+")");

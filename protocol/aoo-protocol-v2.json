@@ -608,6 +608,34 @@
         }
       },
       "errors": [],
+      "msgId": "mahjong.mahjong1000.state_push"
+    },
+    {
+      "kind": "push",
+      "direction": "server_to_client",
+      "transport": "WSS",
+      "version": "2.0",
+      "stage": "M6",
+      "auth": "room_session",
+      "write": false,
+      "idempotency": "none",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {}
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "action",
+          "payload"
+        ],
+        "properties": {
+          "action": "string",
+          "payload": "object"
+        }
+      },
+      "errors": [],
       "msgId": "mahjong.xuezhan.state_push"
     },
     {
@@ -824,6 +852,45 @@
     },
     {
       "msgId": "mahjong.chengdu1001.dispatch",
+      "kind": "req",
+      "direction": "client_to_server",
+      "transport": "WSS",
+      "version": "2.0",
+      "stage": "M6",
+      "auth": "room_session",
+      "write": true,
+      "idempotency": "required",
+      "request": {
+        "type": "object",
+        "required": [
+          "action",
+          "payload"
+        ],
+        "properties": {
+          "action": "string",
+          "payload": "object"
+        }
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "payload",
+          "stateVersion"
+        ],
+        "properties": {
+          "payload": "object",
+          "stateVersion": "integer"
+        }
+      },
+      "errors": [
+        1001,
+        3001,
+        4001,
+        4002
+      ]
+    },
+    {
+      "msgId": "mahjong.mahjong1000.dispatch",
       "kind": "req",
       "direction": "client_to_server",
       "transport": "WSS",
@@ -27905,6 +27972,6 @@
       "msgId": "mahjong.zzmj.state_push"
     }
   ],
-  "messageRegistryVersion": 2,
+  "messageRegistryVersion": 3,
   "reservedMessageIds": []
 }

@@ -4,38 +4,27 @@ import com.aoo.bcg.gamespi.*;
 import java.util.*;
 
 /** Single provider implementation used by all five Mahjong gameplay-family registries. */
-public final class CatalogMahjongFamilyProvider implements MahjongGameProvider {
-    private final GameDescriptor descriptor;
-    private final MahjongRegionRuntimeProfile profile;
+public final class CatalogMahjongFamilyProvider extends MahjongSessionProvider {
     CatalogMahjongFamilyProvider(GameDescriptor descriptor, MahjongRegionRuntimeProfile profile) {
-        if (descriptor.gameId()!=profile.gameId() || !descriptor.code().equals(profile.code()) || descriptor.category()!=GameCategory.MAHJONG)
-            throw new IllegalArgumentException("catalog/profile mismatch");
-        this.descriptor=descriptor;this.profile=profile;
+        super(descriptor, profile);
     }
-    public GameDescriptor descriptor(){return descriptor;}
-    public MahjongRuleFamily mahjongFamily(){return new ProfiledMahjongRuleFamily(profile);}
-    public GameRoomFactory roomFactory(){return context->new GameRoomHandle(context.roomId(),descriptor.gameId(),descriptor.version(),create(context),null,context.snapshotMetadataSource());}
-    public Optional<AuthoritativeGameSession> createAuthoritativeSession(RoomCreationContext context){return Optional.of(create(context));}
-    private CatalogMahjongFamilySession create(RoomCreationContext context){
-        if (ChengduMahjongIdentity.HISTORICAL.gameCode().equals(descriptor.code()))
-            throw new IllegalArgumentException("historical Mahjong rooms are restore-only");
-        return new CatalogMahjongFamilySession(context.roomId(),context.ownerId(),context.immutableRules(),profile,descriptor.version());
+
+    @Override public GameRoomFactory roomFactory() {
+        return context -> new GameRoomHandle(context.roomId(), descriptor.gameId(), descriptor.version(),
+                createAuthority(context), null, context.snapshotMetadataSource());
     }
-    public Optional<AuthoritativeGameSession> restoreAuthoritativeSession(Map<String,Object> state){return Optional.of(CatalogMahjongFamilySession.restore(state,profile,descriptor.version()));}
-    public Optional<GameCommandHandler> commandHandler(){return Optional.of(new AuthoritativeSessionCommandHandler());}
-    public Optional<ReconnectViewProvider<?>> reconnectViewProvider(){return Optional.of((viewer,room)->room.requireAuthoritativeSession().viewFor(viewer));}
-    public Optional<SettlementProvider> settlementProvider(){return Optional.of((room,round)->room.requireAuthoritativeSession().settlement(round,descriptor.version()));}
+
     public Optional<EventReplayProvider> eventReplayProvider(){return Optional.of(CatalogMahjongFamilySession::replay);}
     public Map<String,Object> defaultConfiguration(){
         Map<String,Object> out=new LinkedHashMap<>();out.put("enabled",true);out.put("provider","native-mahjong-family");out.put("playVersion",descriptor.version());
         out.put("gameplayFamily",profile.family());out.put("runtimeArchetype",profile.archetype());out.put("regionConfig",profile.region());
         out.put("ruleComponents",profile.orderedRuleComponents());out.put("lifecycleComponents",profile.orderedLifecycleComponents());
         out.put("allowedCreateFields",profile.allowedCreateFields().stream().sorted().toList());out.put("configSchemaHash",profile.configSchemaHash());
-        out.put("playerNum",4);out.put("shuffleSeed",0L);return Map.copyOf(out);
+        out.put("playerNum",MahjongIdentity.find(descriptor).map(MahjongIdentity::fixedPlayers).filter(n->n>0).orElse(4));out.put("shuffleSeed",0L);return Map.copyOf(out);
     }
     static String dispatch(MahjongRegionRuntimeProfile profile,String version) {
-        return ChengduMahjongIdentity.find(profile.gameId(),profile.code(),version).isPresent()
-                ? ChengduMahjongIdentity.DISPATCH : "mahjong."+profile.code()+".dispatch";
+        return MahjongIdentity.find(profile.gameId(),profile.code(),version).isPresent()
+                ? MahjongIdentity.DISPATCH : "mahjong."+profile.code()+".dispatch";
     }
     public List<RuleComponent<GameCommandRequest>> ruleComponents(){
         List<RuleComponent<GameCommandRequest>> out=new ArrayList<>();

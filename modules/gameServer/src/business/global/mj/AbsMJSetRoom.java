@@ -787,6 +787,10 @@ public abstract class AbsMJSetRoom extends AbsRoomSet {
      */
     protected abstract <T> BaseSendMsg posGetCard(long roomID, int pos, int normalMoCnt, int gangMoCnt, T set_Pos);
 
+    /** 幂等确认并标记本局结束后、算分前，允许模板处理买码。 */
+    protected void beforeRoundScoring() {
+    }
+
     // 一局结束，是否流局
     @Override
     public void endSet() {
@@ -805,6 +809,7 @@ public abstract class AbsMJSetRoom extends AbsRoomSet {
         }
         this.state = SetState.End;
         setEnd(true);
+        beforeRoundScoring();
         // 结算算分
         this.calcPoint();
         // 广播

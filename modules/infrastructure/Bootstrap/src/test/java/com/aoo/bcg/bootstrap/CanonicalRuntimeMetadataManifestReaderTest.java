@@ -14,22 +14,22 @@ import org.junit.jupiter.api.Test;
 final class CanonicalRuntimeMetadataManifestReaderTest {
     @Test
     void readsOnlyTheSignedReleaseResourceShapeAndBindsItsByteHash() throws Exception {
-        byte[] bytes = manifest(32);
+        byte[] bytes = manifest(33);
 
         RuntimeMetadataProjection projection = CanonicalRuntimeMetadataManifestReader.read(bytes);
 
-        assertEquals(32, projection.rowCount());
+        assertEquals(33, projection.rowCount());
         assertEquals("r9-v4", projection.edition());
         assertEquals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)),
                 projection.manifestSha256());
-        assertEquals("protocol-v2", projection.require(32).protocolVersion());
+        assertEquals("protocol-v2", projection.require(33).protocolVersion());
     }
 
     @Test
     void missingRowsAndMissingReleaseEditionAreRejected() {
         assertThrows(IllegalStateException.class,
-                () -> CanonicalRuntimeMetadataManifestReader.read(manifest(31)));
-        String missingEdition = new String(manifest(32), StandardCharsets.UTF_8)
+                () -> CanonicalRuntimeMetadataManifestReader.read(manifest(32)));
+        String missingEdition = new String(manifest(33), StandardCharsets.UTF_8)
                 .replace(",\"releaseEdition\":\"r9-v4\"", "");
         assertThrows(IllegalStateException.class,
                 () -> CanonicalRuntimeMetadataManifestReader.read(
@@ -42,7 +42,7 @@ final class CanonicalRuntimeMetadataManifestReaderTest {
                 .append("\"manifestVersion\":\"r9-v4\",\"schemaVersion\":1,")
                 .append("\"manifestStatus\":\"SIGNED_CANONICAL_INPUT\",\"consumable\":true,")
                 .append("\"requiredFields\":[\"snapshotSchemaVersion\",\"cardCodecVersion\",")
-                .append("\"eventInterpreterVersion\",\"protocolVersion\",\"sourceHash\",")
+                .append("\"eventInterpreterVersion\",\"protocolVersion\",\"contractVersion\",\"sourceHash\",")
                 .append("\"releaseId\",\"indexGeneration\"],\"rows\":[");
         for (int gameId = 1; gameId <= rows; gameId++) {
             if (gameId > 1) json.append(',');
@@ -55,6 +55,7 @@ final class CanonicalRuntimeMetadataManifestReaderTest {
                     .append(",\"cardCodecVersion\":\"card-v3\"")
                     .append(",\"eventInterpreterVersion\":\"events-v4\"")
                     .append(",\"protocolVersion\":\"protocol-v2\"")
+                    .append(",\"contractVersion\":\"common-room-v1\"")
                     .append(",\"sourceHash\":\"")
                     .append(String.format("%064x", gameId))
                     .append("\",\"releaseId\":").append(1000 + gameId)

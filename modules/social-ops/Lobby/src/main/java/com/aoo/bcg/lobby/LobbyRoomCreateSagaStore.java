@@ -3,7 +3,16 @@ import com.aoo.bcg.hall.http.HallError;
 import com.fasterxml.jackson.core.type.TypeReference;import com.fasterxml.jackson.databind.ObjectMapper;import javax.sql.DataSource;import java.sql.*;import java.time.Duration;import java.util.*;
 public class LobbyRoomCreateSagaStore implements LobbyRoomCreateSaga.Store{
  private final DataSource ds;private final ObjectMapper json;public LobbyRoomCreateSagaStore(DataSource ds,ObjectMapper json){this.ds=Objects.requireNonNull(ds);this.json=Objects.requireNonNull(json);}
- public LobbyRoomCreateSaga.State begin(LobbyRoomCreateSaga.Command c){try(Connection x=ds.getConnection();PreparedStatement s=x.prepareStatement("INSERT INTO aoo_room_create_saga(request_id,request_hash,request_json,account_id,room_id,game_id,play_version,state_version,step,trace_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,1,'STARTED',?,CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3)) ON DUPLICATE KEY UPDATE request_id=request_id")){s.setString(1,c.requestId());s.setString(2,c.requestHash());s.setString(3,json.writeValueAsString(requestWithReceiptProvenance(c)));s.setLong(4,c.accountId());s.setLong(5,c.roomId());s.setInt(6,c.gameId());s.setString(7,c.playVersion());s.setString(8,c.traceId());s.executeUpdate();return get(x,c.requestId());}catch(Exception e){throw new IllegalStateException("room saga persistence failure",e);}}
+ public LobbyRoomCreateSaga.State begin(LobbyRoomCreateSaga.Command c){try(Connection x=ds.getConnection();PreparedStatement s=x.prepareStatement("INSERT INTO aoo_room_create_saga(request_id,request_hash,request_json,account_id,room_id,game_id,play_version,state_version,step,trace_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,1,'STARTED',?,CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3)) ON DUPLICATE KEY UPDATE request_id=request_id")){s.setString(1,c.requestId());s.setString(2,c.requestHash());s.setString(3,json.writeValueAsString(requestWithReceiptProvenance(c)));s.setLong(4,c.accountId());s.setLong(5,c.roomId());s.setInt(6,c.gameId());s.setString(7,c.playVersion());s.setString(8,c.traceId());
+  x.setAutoCommit(false);
+  try{
+    s.executeUpdate();
+    var state=get(x,c.requestId());
+    OpeningAdmission.stage(x,c,state);
+    x.commit();
+    return state;
+  }catch(Exception error){x.rollback();throw error;}finally{x.setAutoCommit(true);}
+ }catch(Exception e){throw new IllegalStateException("room saga persistence failure",e);}}
  public LobbyRoomCreateSaga.State find(String id){try(Connection x=ds.getConnection()){return get(x,id);}catch(Exception e){throw new IllegalStateException("room saga lookup failure",e);}}
  public LobbyRoomCreateSaga.State advance(String id,long version,LobbyRoomCreateSaga.Step step,Map<String,Object>response){if(step==LobbyRoomCreateSaga.Step.CONFIRMED)return confirmOnce(id,version,response);update(id,version,step,response,null);return find(id);}
  public void fail(String id,long version,LobbyRoomCreateSaga.Step step,LobbyRoomCreateSaga.Step origin,String reason){try(Connection x=ds.getConnection();PreparedStatement s=x.prepareStatement("UPDATE aoo_room_create_saga SET step=?,compensation_origin_step=?,state_version=state_version+1,failure_code=?,attempt_count=attempt_count+1,next_retry_at=CASE WHEN ?='COMPENSATION_PENDING' AND attempt_count<9 THEN DATE_ADD(CURRENT_TIMESTAMP(3),INTERVAL LEAST(60,POW(2,attempt_count)) SECOND) ELSE NULL END,updated_at=CURRENT_TIMESTAMP(3) WHERE request_id=? AND state_version=?")){s.setString(1,step.name());s.setString(2,origin.name());s.setString(3,reason);s.setString(4,step.name());s.setString(5,id);s.setLong(6,version);if(s.executeUpdate()!=1)throw new IllegalStateException("stale room saga stateVersion");}catch(Exception e){throw e instanceof RuntimeException r?r:new IllegalStateException(e);}}
@@ -89,8 +98,8 @@ public class LobbyRoomCreateSagaStore implements LobbyRoomCreateSaga.Store{
    }
   }catch(Exception failure){throw new IllegalStateException("cannot verify original open room for confirmation recovery",failure);}
  }
- @Override public Optional<LobbyRoomCreateSaga.Command> recoverVerifiedChengduContinuation(LobbyRoomCreateSaga.Pending pending){
-  if(!ChengduRematchFeature.enabled())throw HallError.conflict("HALL_REMATCH_RECOVERY_PENDING","续开需要权威确认");
+ @Override public Optional<LobbyRoomCreateSaga.Command> recoverVerifiedMahjongContinuation(LobbyRoomCreateSaga.Pending pending){
+  if(!MahjongRematchFeature.enabled())throw HallError.conflict("HALL_REMATCH_RECOVERY_PENDING","续开需要权威确认");
   try(Connection x=ds.getConnection()){
    var state=get(x,pending.requestId());
    // An earlier incomplete attempt must recheck current permissions on the
@@ -141,9 +150,9 @@ public class LobbyRoomCreateSagaStore implements LobbyRoomCreateSaga.Store{
       if(!r.next())throw new IllegalStateException("room saga missing");
       try(PreparedStatement insert=x.prepareStatement("INSERT INTO aoo_room_create_confirmed_receipt(event_id,source_request_id,request_hash,creator_id,room_id,game_id,play_version,occurred_at,schema_version) VALUES(?,?,?,?,?,?,?,?,1)")){
        insert.setString(1,eventId(state.requestId()));insert.setString(2,state.requestId());insert.setString(3,r.getString(1));insert.setLong(4,r.getLong(2));insert.setLong(5,r.getLong(3));insert.setLong(6,r.getLong(4));insert.setString(7,r.getString(5));insert.setTimestamp(8,r.getTimestamp(6,utcCalendar()),utcCalendar());insert.executeUpdate();
-       if(r.getInt(4)==1000 && id.startsWith("chengdu-rematch:") && ChengduRematchFeature.enabled()){
-        new ChengduRematchLeaseStore().publishConfirmedTarget(x,id,r.getLong(3),r.getTimestamp(6,utcCalendar()).toInstant());
-        ChengduClubTerminalSeat.transferByIntent(x,id,r.getLong(3));
+       if(r.getInt(4)==1000 && id.startsWith("mahjong-rematch:") && MahjongRematchFeature.enabled()){
+        new MahjongRematchLeaseStore().publishConfirmedTarget(x,id,r.getLong(3),r.getTimestamp(6,utcCalendar()).toInstant());
+        MahjongClubTerminalSeat.transferByIntent(x,id,r.getLong(3));
        }
       }
      }

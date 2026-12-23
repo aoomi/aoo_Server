@@ -11,26 +11,16 @@ public final class MahjongCatalogRuntimeRegistry {
 
     public static Optional<GameProvider> providerFor(GameDescriptor descriptor) {
         if (descriptor.category() != GameCategory.MAHJONG) return Optional.empty();
-        if (ChengduMahjongIdentity.NUMBERED.gameCode().equals(descriptor.code())
-                && ChengduMahjongIdentity.find(descriptor).isEmpty()) return Optional.empty();
+        if (MahjongIdentity.numberedCode(descriptor.code())
+                && MahjongIdentity.find(descriptor).isEmpty()) return Optional.empty();
         return profileFor(descriptor)
                 .filter(MahjongRegionRuntimeProfile::sourceAvailable)
                 .map(resolved -> new CatalogMahjongFamilyProvider(descriptor,resolved));
     }
 
     static Optional<MahjongRegionRuntimeProfile> profileFor(GameDescriptor descriptor) {
-        Optional<MahjongRegionRuntimeProfile> profile;
-        if (ChengduMahjongIdentity.find(descriptor).filter(ChengduMahjongIdentity.HISTORICAL::equals).isPresent()) {
-            // A historical snapshot uses the same source profile; the descriptor
-            // still carries its own numeric identity in gameplay/snapshots.
-            profile = MahjongRegionRuntimeProfiles.find(ChengduMahjongIdentity.NUMBERED.gameCode())
-                    .map(source -> new MahjongRegionRuntimeProfile(descriptor.gameId(), descriptor.code(), source.family(),
-                            source.archetype(), source.region(), source.ruleComponents(), source.lifecycleComponents(),
-                            source.sourceStatus(), source.sourceEvidence(), source.allowedCreateFields(), source.configSchemaHash(), source.usesTableSettlement()));
-        } else {
-            profile = MahjongRegionRuntimeProfiles.find(descriptor.code());
-        }
-        return profile;
+        return MahjongRegionRuntimeProfiles.find(descriptor.code())
+                .filter(profile -> profile.gameId() == descriptor.gameId());
     }
 
     /** Only current published identities with a runnable table-settlement profile. */

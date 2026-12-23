@@ -16,12 +16,12 @@ final class RoomSocialWaitingBeforeReadyTest {
     private static final long ROOM = 810001, OWNER = 110L, PEER = 220L, OBSERVER = 330L;
     private record Fixture(AuthoritativeGameSession session, String version, int gameId) {}
 
-    @Test void chengduMahjongWaitingChatWorksWithOneSeatAndMagicStartsWithOtherSeats() {
-        var fixture = room(1001, chengduRules(false));
-        join(fixture, "mahjong.chengdu1001.dispatch", OWNER, 0, 1, Map.of("action","join"));
+    @Test void configuredMahjongWaitingChatWorksWithOneSeatAndMagicStartsWithOtherSeats() {
+        var fixture = room(1000, chengduRules(false));
+        join(fixture, "mahjong.mahjong1000.dispatch", OWNER, 0, 1, Map.of("action","join"));
         assertEquals(1, fixture.session().roomSocialRoster(fixture.session().authoritativeState()).occupied().size());
         verify(fixture, false, false);
-        join(fixture, "mahjong.chengdu1001.dispatch", PEER, 1, 2, Map.of("action","join"));
+        join(fixture, "mahjong.mahjong1000.dispatch", PEER, 1, 2, Map.of("action","join"));
         verify(fixture, true, false);
     }
 
@@ -54,8 +54,8 @@ final class RoomSocialWaitingBeforeReadyTest {
     }
 
     @Test void explicitChengduChatAndInteractionBansRemainEffectiveBeforeReady() {
-        var fixture=room(1001,chengduRules(true));
-        join(fixture,"mahjong.chengdu1001.dispatch",OWNER,0,1,Map.of("action","join"));
+        var fixture=room(1000,chengduRules(true));
+        join(fixture,"mahjong.mahjong1000.dispatch",OWNER,0,1,Map.of("action","join"));
         var roster=fixture.session().roomSocialRoster(fixture.session().authoritativeState());
         assertFalse(roster.textChatEnabled());
         assertFalse(roster.magicEnabled());
@@ -74,9 +74,9 @@ final class RoomSocialWaitingBeforeReadyTest {
             rows.put("63",Map.of("array",java.util.List.of(0)));
             rows.put("75",Map.of("array",java.util.List.of(0)));
         }
-        var reference=Map.of("source","NEWSERVER_CHENGDU_V1","gameId",1001,"valuesByType",rows,
+        var reference=Map.of("source","NEWSERVER_CHENGDU_V1","gameId",1000,"valuesByType",rows,
                 "definitions",Map.of("520045",Map.of("array",java.util.stream.IntStream.range(0,27).boxed().toList())));
-        return Map.of("playerNum",4,"setCount",8,"autoReady",false,"chengduReferenceRules",reference);
+        return Map.of("playerNum",4,"setCount",8,"autoReady",false,"mahjongReferenceRules",reference);
     }
 
     private static Map<String,Object> chengduPdkRules() {
@@ -95,7 +95,7 @@ final class RoomSocialWaitingBeforeReadyTest {
             Map.entry("65",Map.of("array",java.util.List.of(0))));
         var definitions=Map.of("530010",Map.of("array",deck),"530012",Map.of("array",java.util.List.of(0)),
                 "530014",Map.of("array",java.util.List.of(1,0,17,16)));
-        return Map.of("baseScore",1,"chengduReferenceRules",
+        return Map.of("baseScore",1,"mahjongReferenceRules",
                 Map.of("source","NEWSERVER_CHENGDU_V1","gameId",2001,"valuesByType",rows,"definitions",definitions));
     }
 

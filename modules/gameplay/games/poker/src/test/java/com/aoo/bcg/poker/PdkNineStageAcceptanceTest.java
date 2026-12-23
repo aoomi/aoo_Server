@@ -7,10 +7,23 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PdkNineStageAcceptanceTest {
     @Test void createJoinReadyDealTurnLegalPlayReconnectAndReplay() {
+        verifyOpeningPlay(17L, 1, 412, 2, false);
+    }
+
+    @Test void twoAutomaticPassesReturnTheLeadInTheSameCommit() {
+        verifyOpeningPlay(0L, 0, 315, 0, true);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void verifyOpeningPlay(long seed, int first, int card, int next, boolean reset) {
         PdkGameProvider provider = XmlFixture.generic();
-        GameRoomHandle room = provider.roomFactory().create(new RoomCreationContext(
-                8001, 10, Map.of("playerCount", 3, "deckMode", "STANDARD_48",
-                        "shuffleSeed", 17L)));
+        GameRoomHandle initial = provider.roomFactory().create(new RoomCreationContext(
+                8001, 10, Map.of("playerCount", 3, "deckMode", "STANDARD_48")));
+        // The room factory always generates its own seed. Restore a fixed pre-deal fixture.
+        var fixture = new LinkedHashMap<>(initial.requireAuthoritativeSession().authoritativeState());
+        fixture.put("seed", seed);
+        var room = new GameRoomHandle(8001, 9001, "1.0.0",
+                provider.restoreAuthoritativeSession(fixture).orElseThrow());
         GameCommandHandler handler = provider.commandHandler().orElseThrow();
         handler.handle(room, command("join_req", 1, 0, 10, Map.of()));
         handler.handle(room, command("join_req", 2, 1, 20, Map.of()));
@@ -25,11 +38,39 @@ class PdkNineStageAcceptanceTest {
         assertEquals(16, ownCards(session, 10, 0).size());
         int turn = (Integer) session.viewFor(10).get("currentSeat");
         long player = List.of(10L, 20L, 30L).get(turn);
-        int card = ownCards(session, player, turn).getFirst();
-        handler.handle(room, command("play_req", 7, turn, player, Map.of("cards", List.of(card))));
-        assertNotEquals(turn, session.viewFor(10).get("currentSeat"));
+        assertEquals(first, turn);
+        assertTrue(ownCards(session, player, turn).contains(card));
+        assertEquals(5L, session.stateVersion());
+        var response = handler.handle(room, command("play_req", 7, turn, player, Map.of("cards", List.of(card))));
+        assertEquals("play_resp", response.msgId());
+        assertEquals("pdk-7", response.requestId());
+        assertEquals(next, response.body().asMap().get("currentSeat"));
+        assertEquals(reset, response.body().asMap().get("trickReset"));
+        assertEquals(next, session.viewFor(10).get("currentSeat"));
+        assertEquals(6L, session.stateVersion());
+        assertEquals(replayOffset + 1, session.recordedEvents().size());
+        assertEquals(15, ownCards(session, player, turn).size());
+        assertFalse(ownCards(session, player, turn).contains(card));
 
         Map<String,Object> saved = session.authoritativeState();
+        assertEquals(reset ? 2 : 1, ((Number) saved.get("trickId")).intValue());
+        var operations = (List<Map<String,Object>>) saved.get("tableOperations");
+        assertEquals(reset ? 3 : 1, operations.size());
+        for (int i = 0; i < operations.size(); i++) {
+            var operation = operations.get(i);
+            int seat = (first + i) % 3;
+            assertEquals(seat, operation.get("seat"));
+            assertEquals(i == 0 ? "play" : "pass", operation.get("action"));
+            assertEquals(i == 0 ? List.of(card) : List.of(), operation.get("cards"));
+            assertEquals(i == 0 ? "pdk-7" : "pdk-7:auto-pass:" + seat, operation.get("operationId"));
+            assertEquals(6L, ((Number) operation.get("stateVersion")).longValue());
+            assertEquals(1, ((Number) operation.get("trickId")).intValue());
+        }
+        var history = (List<Map<String,Object>>) saved.get("playHistory");
+        assertEquals(1, history.size());
+        assertEquals(first, history.getFirst().get("seat"));
+        assertEquals(List.of(card), history.getFirst().get("cards"));
+        assertEquals("SINGLE", history.getFirst().get("type"));
         AuthoritativeGameSession restored = provider.restoreAuthoritativeSession(saved).orElseThrow();
         assertEquals(saved, restored.authoritativeState());
         assertEquals(stableView(session.viewFor(20)), stableView(provider.reconnectViewProvider().orElseThrow().buildFor(20,

@@ -23,7 +23,7 @@ final class HallRoomOwnershipTest {
         var reference=Map.of("source","NEWSERVER_CHENGDU_V1","gameId",id.gameId(),"valuesByType",rows,
                 "definitions",Map.of("520045",Map.of("array",java.util.stream.IntStream.range(0,18).boxed().toList())));
         return provider.roomFactory().create(new RoomCreationContext(ROOM,10,
-                Map.of("playerNum",2,"setCount",8,"chengduReferenceRules",reference))).requireAuthoritativeSession();
+                Map.of("playerNum",2,"setCount",8,"mahjongReferenceRules",reference))).requireAuthoritativeSession();
     }
 
     private void command(AuthoritativeGameSession session,int seat,long account,String action){

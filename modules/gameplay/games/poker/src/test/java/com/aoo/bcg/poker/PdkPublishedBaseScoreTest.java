@@ -91,7 +91,9 @@ final class PdkPublishedBaseScoreTest {
         projected.put("plays", Map.of(0, 2, 1, 2)); // not a spring or reverse spring
         projected.remove("activeRequiredFirstCard"); // the synthetic round is already past the opener
         var resumed = restore(provider, projected);
-        command(resumed, "play", OWNER + winner, winner, Map.of("cards", List.of(winCard)));
+        command(resumed, "play", OWNER + winner, winner, Map.of("cards", List.of(winCard),
+                "expectedStateVersion", resumed.stateVersion(), "trickId", resumed.authoritativeState().get("trickId"),
+                "operationId", resumed.operationDeadline().operationId()));
         assertEquals("FINISHED", resumed.viewFor(OWNER).get("phase"));
         return resumed;
     }

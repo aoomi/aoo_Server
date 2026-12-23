@@ -13,10 +13,8 @@ import com.ddm.server.websocket.handler.requset.WebSocketRequestDelegate;
 import jsproto.c2s.cclass.BaseSendMsg;
 import jsproto.c2s.cclass.mj.BaseMJRoom_SetRound;
 import jsproto.c2s.cclass.mj.BaseMJSet_Pos;
-import jsproto.c2s.cclass.mj.NextOpType;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -169,40 +167,6 @@ public class SCJYMJSetRound extends KarMJSetRound {
             this.notifyStart();
             return true;
         }
-//        if (preRound.getRoundID() == 2 && preRound.getOpType() == OpType.Out) {
-//            firstRound = preRound;
-//            boolean hasTing = checkBaoTing(preRound.getExeOpPos());
-//            if (!hasTing) {
-//                tryEndRound(false);
-//            }
-//            this.notifyStart();
-//            return true;
-//        }
-//        if (preRound.getRoundID() == 3 && (preRound.getOpType() == null || preRound.getOpType() == OpType.Pass || preRound.getOpType() == OpType.KouTing)) {
-//            // 出牌对应的接手操作
-//            if (((SCJYMJSetRound) preRound).firstRound.checkExistNextRoundOp()) {
-//                // 检查下回合操作位置
-//                return this.checkNextRoundOpPos(((SCJYMJSetRound) preRound).firstRound);
-//            }
-//            // 无人接手
-//            else {
-//                AbsMJSetPos aPos = null;
-//                for (int i = 1; i < this.set.getPlayerNum(); i++) {
-//                    // 只能顺序的抓牌，打牌
-//                    int nextPos = (set.getDPos() + i) % this.room.getPlayerNum();
-//                    aPos = this.set.getMJSetPos(nextPos);
-//                    if (null == aPos || aPos.isHu()) {
-//                        continue;
-//                    }
-//                    if (!startWithGetCard(nextPos, true)) {
-//                        return false;
-//                    }
-//                    notifyStart();
-//                    return true;
-//                }
-//                notifyStart();
-//            }
-//        }
 
         // 上轮出牌
         if (preRound.getOpType() == OpType.Out || preRound.getOpType() == OpType.KouTing) {
@@ -252,38 +216,7 @@ public class SCJYMJSetRound extends KarMJSetRound {
                 return false;
             }
         }
-//        if (this.set.isAtFirstHu()) {
-//            // 定缺：在发完牌后选择一门不要的花色即为定缺；
-//            //  3房牌才定缺，2房不用定缺；
-//            //  对局中不可更改定缺；
-//            //  选择定缺后玩家头像加定缺花色的图标；
-//            //  出完定缺的花色牌之前，其他牌锁定不能出；
-//            //  摸到定缺花色的牌时只能打出，其他牌锁定不能出。
-//            // 3房牌必须缺一门才可以胡牌，即胡牌的时候不能有三种花色的牌；
-//            // 游戏开始前，玩家需要选择一门要打缺的花色来，定缺后玩家必须在打完所持有的已定缺花色的牌之后，才可以打出其他花色的牌。
-//            this.set.setAtFirstHu(false);
-//            if (SCJYMJRoomEnum.SCJYMJFangZhang.PAI_3.equals(((SCJYMJRoom) this.room).getFangZhang())) {
-//                this.set.getPosDict().values().forEach(k -> baoTing(k.getPosID()));
-//                return true;
-//            } else {
-//                if (tryStartBaoTing()) {
-//                    return true;
-//                }
-//            }
-//        }
         return MJRoundPos(pos);
-    }
-
-    /**
-     * 定缺
-     *
-     * @param pos
-     * @return
-     */
-    private void baoTing(int pos) {
-        AbsMJRoundPos tmPos = this.nextRoundPos(pos);
-        tmPos.addOpType(Arrays.asList(OpType.Ting));
-        this.roundPosDict.put(tmPos.getOpPos(), tmPos);
     }
 
     /**
@@ -319,54 +252,6 @@ public class SCJYMJSetRound extends KarMJSetRound {
     @Override
     protected boolean tryStartRoundOtherKar(AbsMJSetRound preRound) {
         return false;
-    }
-
-    /**
-     * 报听
-     *
-     * @return
-     */
-    private boolean tryStartBaoTing() {
-//        return checkExistNotTing();
-        OpType opType = OpType.KouTing;
-        this.set.getSetPosMgr().checkOpType(this.set.getDPos(), 0, opType);
-        NextOpType nOpType = this.set.getSetPosMgr().exeCardAction(opType);
-        if (null != nOpType) {
-            for (int posID : nOpType.getPosOpTypeListMap().keySet()) {
-                AbsMJRoundPos nextPos = this.nextRoundPos(posID);
-                if (nOpType.getPosOpTypeListMap().containsKey(posID)) {
-                    nextPos.addOpType(nOpType.getPosOpTypeListMap().get(posID));
-                }
-                nextPos.addOpType(OpType.Pass);
-                this.roundPosDict.put(nextPos.getOpPos(), nextPos);
-            }
-            return true;
-        }
-        return false;
-    }
-
-    /**
-     * @param preRound
-     * @param opType
-     * @return
-     */
-    private boolean tryStart(AbsMJSetRound preRound, OpType opType) {
-        this.set.getSetPosMgr().checkOpType(this.set.getDPos(), 0, opType);
-        NextOpType nOpType = this.set.getSetPosMgr().exeCardAction(opType);
-        if (null != nOpType) {
-            for (int posID : nOpType.getPosOpTypeListMap().keySet()) {
-                AbsMJRoundPos nextPos = this.nextRoundPos(posID);
-                if (nOpType.getPosOpTypeListMap().containsKey(posID)) {
-                    nextPos.addOpType(nOpType.getPosOpTypeListMap().get(posID));
-                }
-                nextPos.addOpType(OpType.Pass);
-                this.roundPosDict.put(nextPos.getOpPos(), nextPos);
-            }
-            this.waitDealRound = preRound; // 本轮，接手处理 preRound
-            notifyStart();
-            return true;
-        }
-        return tryStartBaoTing();
     }
 
     protected boolean checkExistCleanPass() {

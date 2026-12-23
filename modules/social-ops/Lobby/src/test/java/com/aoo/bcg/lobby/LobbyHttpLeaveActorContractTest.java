@@ -57,7 +57,8 @@ final class LobbyHttpLeaveActorContractTest {
                     public Map<String,Object> join(long r,long a,int seat,String v,String key,String trace,Map<String,Object> body){throw new AssertionError("unexpected join");}
                     public Map<String,Object> leave(long r,long a,String v,String key,String trace,Map<String,Object> body){throw new AssertionError("unexpected leave");}
                 });}
-        @Override public Map<String,Object> leaveAuthenticated(LobbyRequestAuthenticator.Principal actor,String key,long room,String trace,Map<String,Object> body){
+        @Override public Map<String,Object> authenticatedExit(LobbyRequestAuthenticator.Principal actor,String key,long room,String trace,Map<String,Object> body,boolean explicit){
+            assertFalse(explicit);
             calls++;this.actor=actor;this.body=body;
             // Simulates an already-persisted success: authentication must precede this return.
             return Map.of("roomId",room,"accountId",actor.accountId(),"status","LEFT");

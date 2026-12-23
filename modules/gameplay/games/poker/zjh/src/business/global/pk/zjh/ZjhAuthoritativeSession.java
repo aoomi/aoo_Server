@@ -23,14 +23,18 @@ import java.util.Map;
  * <p>This is an adapter, not a shadow game state: legacy ZJH services and the
  * framework snapshot/settlement path read and mutate the same {@link ZjhTable}.</p>
  */
-final class ZjhAuthoritativeSession implements AuthoritativeGameSession, com.aoo.bcg.common.room.RoomOwnerBinding.Bound, LegacyCompatibleRoom, CommonRoomPublicViewProvider {
+final class ZjhAuthoritativeSession implements com.aoo.bcg.gamespi.RoomLifecycleAuthority, AuthoritativeGameSession, com.aoo.bcg.common.room.RoomOwnerBinding.Bound, LegacyCompatibleRoom, CommonRoomPublicViewProvider {
     private final ZjhTable table;
     @Override public com.aoo.bcg.common.room.RoomOwnerBinding.Scope roomScope() { return table.scopeBinding; }
     @Override public long roomCreator() { return table.creatorAccount(); }
 
     private final OperationDeadlineArbiter deadlineArbiter = new OperationDeadlineArbiter();
 
-    ZjhAuthoritativeSession(ZjhTable table) {
+    private final boolean timeoutTrustee;
+    ZjhAuthoritativeSession(ZjhTable table) { this(table, Map.of()); }
+    ZjhAuthoritativeSession(ZjhTable table, Map<String,Object> rules) {
+        timeoutTrustee = Boolean.TRUE.equals(rules.get("timeoutTrusteeEnabled"))
+                || rules.get("_timeoutTrusteeV1") instanceof Number flag && flag.intValue()>0;
         this.table = java.util.Objects.requireNonNull(table, "table");
     }
 
@@ -39,7 +43,7 @@ final class ZjhAuthoritativeSession implements AuthoritativeGameSession, com.aoo
         if (!(rawRoomId instanceof Number roomId) || roomId.longValue() <= 0) {
             throw new IllegalArgumentException("ZJH snapshot roomId is required");
         }
-        return new ZjhAuthoritativeSession(ZjhTable.restore(roomId.longValue(), state));
+        return new ZjhAuthoritativeSession(ZjhTable.restore(roomId.longValue(), state), state);
     }
 
     @Override public GameCommandResult execute(GameCommandRequest request) {
@@ -55,6 +59,7 @@ final class ZjhAuthoritativeSession implements AuthoritativeGameSession, com.aoo
 
     @Override public Map<String, Object> authoritativeState() {
         Map<String, Object> snapshot = new java.util.LinkedHashMap<>(table.authoritativeState());
+        if(timeoutTrustee)snapshot.put("timeoutTrusteeEnabled",true);
         snapshot.put("roomId", table.roomId());
         snapshot.put("schemaVersion", 3);
         // Gateway lifecycle policies consume the same canonical markers emitted by
@@ -82,6 +87,21 @@ final class ZjhAuthoritativeSession implements AuthoritativeGameSession, com.aoo
         }
         return new OperationDeadline("zjh-" + table.roundNo() + '-' + table.stateVersion(),
                 seat, Instant.ofEpochMilli(epochMillis));
+    }
+
+
+    // Keep normal end-of-match settlement on the existing completion path.
+    @Override public boolean isTerminal(){return false;}
+    @Override public String terminalReason(){return "";}
+
+    @Override public boolean tickLifecycle(Instant now) {
+        if(!timeoutTrustee)return false;
+        synchronized(table){
+            var clock=operationDeadline();
+            if(!clock.open()||now.isBefore(clock.deadline()))return false;
+            table.fold(clock.seatId());
+            return true;
+        }
     }
 
     @Override public OperationDeadlineArbiter deadlineArbiter() { return deadlineArbiter; }

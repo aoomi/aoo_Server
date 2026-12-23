@@ -158,7 +158,7 @@ public final class GatewayWebSocketFrameHandler extends SimpleChannelInboundHand
             }
             if(session==null){SessionBinding binding=sessions.resolve(identity,request);session=bindAuthenticatedRoomSession(binding);broadcasts.connected(ctx,identity,session);}
             session=withLastSequence(session,request.seq()-1);
-            if(request.requestId().startsWith("chengdu-rematch-ready:")
+            if(request.requestId().startsWith("mahjong-rematch-ready:")
                     && (!"common.room.ready_req".equals(request.msgId()) || request.roundNo()!=0
                     || !sameTicketScope() || !session.roomId().equals(request.roomId())
                     || !session.playVersion().equals(request.playVersion()) || !continuation.permitsFirstReady(identity,session,request.requestId())))

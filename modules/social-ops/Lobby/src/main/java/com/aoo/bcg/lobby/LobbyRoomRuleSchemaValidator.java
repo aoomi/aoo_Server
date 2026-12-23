@@ -24,10 +24,17 @@ public final class LobbyRoomRuleSchemaValidator {
         if (!(submitted instanceof Map<?,?> input)) {
             throw HallError.bad("HALL_RULES_INVALID","rules must be an object");
         }
-        Map<String,Map<String,Object>> fields=fields(schema);
+        Map<String,Map<String,Object>> fields=fields(LobbyPdkPassDefaults.project(schema,expectedGameId,expectedPlayVersion));
         if(fields.isEmpty())throw new HallError(503,"HALL_RULE_SCHEMA_UNAVAILABLE","published room rule schema is unavailable");
         Map<String,Object> identityInput=normalizeLegacyFieldAliases(schema,fields,input,expectedGameId,expectedPlayVersion);
-        Map<String,Object> validationInput=projectRoomEndSelection(fields,identityInput);
+        var common=SharedOpeningRestrictions.Selection.unchanged(identityInput);
+        if(expectedGameId!=null && schema instanceof Map<?,?> root && root.get("gameId") instanceof Number id
+                && id.longValue()==expectedGameId && Objects.equals(root.get("playVersion"),expectedPlayVersion)
+                && !root.containsKey("configurationSource") && root.containsKey("sourceHash")){
+            common=Published.BOOK.restrictions().select(expectedGameId,root.get("gameCode"),expectedPlayVersion,
+                    Map.of("fields",List.copyOf(fields.values())),false,identityInput);
+        }
+        Map<String,Object> validationInput=projectRoomEndSelection(fields,common.regional());
         Map<String,Object> normalized=new LinkedHashMap<>();
         for(Object rawKey:validationInput.keySet()){
             String key=String.valueOf(rawKey);
@@ -69,7 +76,11 @@ public final class LobbyRoomRuleSchemaValidator {
         positiveInteger(BASE_SCORE,baseScore);
         normalized.put(BASE_SCORE,baseScore);
         constraints(schema, normalized);
-        return Map.copyOf(unprojectRoomEndSelection(normalized));
+        return common.lock(Map.copyOf(unprojectRoomEndSelection(normalized)));
+    }
+
+    private static final class Published {
+        static final SharedOpeningRuleBook BOOK=XmlGameConfigurationRepository.configuredOpeningPresentation();
     }
 
     private static Map<String,Object> normalizeLegacyFieldAliases(

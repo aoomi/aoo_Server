@@ -3,6 +3,10 @@ package com.aoo.bcg.club;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.function.Supplier;
+import java.util.function.ToLongFunction;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -24,7 +28,8 @@ record ClubPointLedgerQuery(Category category, int dateCode, Instant start, Inst
 
     static Map<String,Object> filtered(JdbcClubService.State state, long pid,
                            Map<String,Object> payload, Instant now, LongFunction<Map<String,Object>> profile,
-                           BiPredicate<Long,Long> canNameContributor, LongFunction<Object> contributorName) {
+                           BiPredicate<Long,Long> canNameContributor, LongFunction<Object> contributorName,
+                           ToLongFunction<JdbcClubService.LedgerState> manualOperator) {
         var query = read(payload, now);
         int page = pageNumber(payload);
         // Unknown/not backed by this ledger is different from a supported empty result.
@@ -32,38 +37,98 @@ record ClubPointLedgerQuery(Category category, int dateCode, Instant start, Inst
         var scoped = state.ledger().stream().filter(row -> pid <= 0 || row.playerId() == pid).toList();
         var pairs = adjustmentPairs(state.ledger());
         var mirrored = new HashSet<JdbcClubService.LedgerState>();
+        var adjustmentTargets = new HashMap<JdbcClubService.LedgerState,JdbcClubService.LedgerState>();
+        pairs.forEach((target,actor) -> adjustmentTargets.put(actor,target));
         // Collapse the two accounting legs only when the target row is in
         // scope; a member-specific read must not lose its only record.
         pairs.forEach((target, actor) -> { if (pid <= 0 || target.playerId() == pid) mirrored.add(actor); });
         // Keep filtering and deduplication before slicing; a malformed key must
         // not occupy a page or surface as an unclassified copy in ALL.
         var shareKeys=new HashSet<String>();
-        var matching=scoped.stream().filter(row->!mirrored.contains(row)).filter(query::includes)
-                .filter(row->!isShare(row) || (contributor(state.id(),row)>0 && shareKeys.add(row.businessKey())))
-                .toList();
-        var result = new java.util.ArrayList<Map<String,Object>>();
-        for (var entry : page(matching, page, 20)) {
-            Map<?,?> person = (Map<?,?>) profile.apply(entry.playerId());
-            var view = row(entry, person.get("name"));
-            publicId(view, "targetDisplayId", person, entry.playerId());
-            if(isShare(entry)){
-                long contributor=contributor(state.id(),entry);
-                if(state.members().containsKey(contributor) && canNameContributor.test(entry.playerId(),contributor)){
-                    Object name=contributorName.apply(contributor);
-                    if(realContributorName(name,contributor))view.put("contributorName",((String)name).strip());
+        record Item(Instant at, Supplier<Map<String,Object>> projection) {}
+        var matching = new ArrayList<Item>();
+        var people = new HashMap<Long,Map<String,Object>>();
+        LongFunction<Map<String,Object>> person = id -> people.computeIfAbsent(id, profile::apply);
+        for (var entry : scoped) {
+            if (mirrored.contains(entry) || !query.includes(entry)
+                    || isShare(entry) && (contributor(state.id(),entry)<=0 || !shareKeys.add(entry.businessKey()))) continue;
+            matching.add(new Item(entry.createdAt(), () -> {
+                var subject = person.apply(entry.playerId());
+                var view = row(entry, subject.get("name"));
+                publicId(view, "targetDisplayId", subject, entry.playerId());
+                if (isShare(entry)) {
+                    long contributor = contributor(state.id(),entry);
+                    if (state.members().containsKey(contributor) && canNameContributor.test(entry.playerId(),contributor)) {
+                        Object name = contributorName.apply(contributor);
+                        if (realContributorName(name, contributor)) view.put("contributorName", ((String)name).strip());
+                    }
                 }
-            }
-            var actor = pairs.get(entry);
-            if (actor != null && state.members().containsKey(actor.playerId())) {
-                Map<?,?> operator = (Map<?,?>) profile.apply(actor.playerId());
-                if (operator.get("name") instanceof String name && !name.equals("玩家" + actor.playerId())
-                        && !name.equalsIgnoreCase("Player" + actor.playerId()) && !name.equals(Long.toString(actor.playerId())))
-                    view.put("operatorName", name);
-                publicId(view, "operatorDisplayId", operator, actor.playerId());
-            }
-            result.add(view);
+                if (source(entry) == Category.MANUAL_ADJUSTMENT) {
+                    var target = adjustmentTargets.get(entry);
+                    if (target != null && state.members().containsKey(target.playerId())
+                            && canNameContributor.test(entry.playerId(),target.playerId())) {
+                        var recipient = person.apply(target.playerId());
+                        view.put("adjustmentTargetName",recipient.get("name"));
+                        publicId(view,"adjustmentTargetDisplayId",recipient,target.playerId());
+                        view.put("adjustmentDelta",target.amount());
+                        operator(view,subject,entry.playerId());
+                    } else if (entry.businessKey().startsWith(TARGET_KEY)) {
+                        var paired = pairs.get(entry);
+                        long actor = paired == null ? manualOperator.applyAsLong(entry) : paired.playerId();
+                        if (actor > 0 && state.members().containsKey(actor)) operator(view,person.apply(actor),actor);
+                    }
+                }
+                return view;
+            }));
         }
-        return query.response(List.copyOf(result), page,"READY");
+        for (var event : ClubMemberLifecycle.events(state)) {
+            var source = eventCategory(event.kind());
+            if (source == Category.OTHER || event.id().isBlank() || pid > 0 && event.target() != pid
+                    || !query.includes(source,event.occurredAt())) continue;
+            matching.add(new Item(event.occurredAt(), () -> {
+                var subject = person.apply(event.target());
+                var view = new LinkedHashMap<String,Object>();
+                view.put("id", "event:" + event.id());
+                view.put("ledgerCategory", source.name());
+                view.put("eventKind", event.kind().name());
+                view.put("eventDetail", event.detail());
+                view.put("execType", switch (event.kind()) {
+                    case SHARE -> 3;
+                    case REMOVED -> 1022;
+                    case JOIN_SELF, JOIN_INVITED, JOIN_ACCEPTED, JOIN_APPROVED -> 1023;
+                    default -> 0;
+                });
+                view.put("execTime",event.occurredAt().toEpochMilli());
+                view.put("pid",event.target());
+                view.put("playerName",subject.get("name"));
+                publicId(view,"targetDisplayId",subject,event.target());
+                if (state.members().containsKey(event.operator())
+                        && canNameContributor.test(event.target(),event.operator()))
+                    operator(view,person.apply(event.operator()),event.operator());
+                return view;
+            }));
+        }
+        // Most recent first, including across sources; last appended first when time ties.
+        java.util.Collections.reverse(matching);
+        matching.sort(Comparator.comparing(Item::at).reversed());
+        var result = page(matching, page, 20).stream().map(item -> item.projection().get()).toList();
+        return query.response(result, page,"READY");
+    }
+
+    private static void operator(Map<String,Object> row, Map<String,Object> profile, long id) {
+        Object name = profile.get("name");
+        if (realContributorName(name,id)) row.put("operatorName",((String)name).strip());
+        publicId(row,"operatorDisplayId",profile,id);
+    }
+
+    private static Category eventCategory(ClubMemberLifecycle.Kind kind) {
+        return switch (kind) {
+            case SHARE -> Category.SHARE_CHANGE;
+            case JOIN_SELF, JOIN_INVITED, JOIN_ACCEPTED, JOIN_APPROVED, EXIT_SELF, EXIT_APPROVED, REMOVED ->
+                    Category.PERSONNEL_CHANGE;
+            case ALLIANCE -> Category.LEAGUE_MANAGEMENT;
+            default -> Category.OTHER; // POINT is a notification mirror, not a second accounting entry.
+        };
     }
 
     private static boolean isShare(JdbcClubService.LedgerState row){
@@ -85,7 +150,10 @@ record ClubPointLedgerQuery(Category category, int dateCode, Instant start, Inst
 
     private static long parsePositive(String raw){
         if(!raw.matches("[1-9][0-9]{0,18}"))return 0;
-        try{return Long.parseLong(raw);}catch(NumberFormatException overflow){return 0;}
+        // The lexical bound admits at most 19 decimal digits: all fit in an
+        // unsigned long, while values outside signed positive range remain invalid.
+        long parsed=Long.parseUnsignedLong(raw);
+        return parsed>0?parsed:0;
     }
 
     static boolean realContributorName(Object raw,long contributor){
@@ -153,14 +221,19 @@ record ClubPointLedgerQuery(Category category, int dateCode, Instant start, Inst
 
     private boolean isSupported() {
         return switch (category) {
-            case ALL, MANUAL_ADJUSTMENT, MATCH_RESULT, ROOM_FEE, SHUFFLE_FEE, SAFE_BOX -> true;
+            case ALL, MANUAL_ADJUSTMENT, MATCH_RESULT, ROOM_FEE, SHUFFLE_FEE, SAFE_BOX,
+                    SHARE_CHANGE, PERSONNEL_CHANGE, LEAGUE_MANAGEMENT -> true;
             default -> false;
         };
     }
 
     boolean includes(JdbcClubService.LedgerState row) {
-        return row.createdAt() != null && !row.createdAt().isBefore(start) && row.createdAt().isBefore(end)
-                && (category == Category.ALL || category == source(row));
+        return includes(source(row),row.createdAt());
+    }
+
+    private boolean includes(Category source, Instant time) {
+        return time != null && !time.isBefore(start) && time.isBefore(end)
+                && (category == Category.ALL || category == source);
     }
 
     static Category source(JdbcClubService.LedgerState row) {
@@ -168,10 +241,13 @@ record ClubPointLedgerQuery(Category category, int dateCode, Instant start, Inst
         return switch (row.reason()) {
             case "MATCH_SCORE" -> Category.MATCH_RESULT;
             case "CLUB_BOX" -> Category.SAFE_BOX;
+            case "UNION_ALLOCATION" -> Category.LEAGUE_MANAGEMENT;
+            case ClubKickTransfer.OUT, ClubKickTransfer.IN -> Category.PERSONNEL_CHANGE;
             case "CLUB_CENT" -> {
                 String key = row.businessKey();
-                // Target-side manual adjustment only; "ledger.actor" is a different accounting leg.
-                yield key != null && key.startsWith(TARGET_KEY) && key.length() > TARGET_KEY.length()
+                // The actor-side leg is needed on the operator's own personal statement.
+                yield key != null && (key.startsWith(TARGET_KEY) && key.length() > TARGET_KEY.length()
+                        || key.startsWith(ACTOR_KEY) && key.length() > ACTOR_KEY.length())
                         ? Category.MANUAL_ADJUSTMENT : Category.OTHER;
             }
             case "ENTRY_FEE", "ENTRY_FEE_OWNER_REMAINDER", "ENTRY_FEE_GUARANTEE" -> Category.ROOM_FEE;
@@ -194,6 +270,16 @@ record ClubPointLedgerQuery(Category category, int dateCode, Instant start, Inst
         var value = new LinkedHashMap<String, Object>();
         value.put("ledgerCategory", source.name());
         if(source==Category.ROOM_FEE || isShare(entry))value.put("roomFeeKind",entry.reason());
+        if(source==Category.MANUAL_ADJUSTMENT && entry.businessKey().startsWith(ACTOR_KEY))
+            value.put("manualTransferSide","OPERATOR");
+        if (ClubKickTransfer.OUT.equals(entry.reason()) || ClubKickTransfer.IN.equals(entry.reason())) {
+            value.put("kickTransferKind",entry.reason());
+            displayType=sign>0?114:115;
+        }
+        if ("UNION_ALLOCATION".equals(entry.reason())) {
+            value.put("unionTransferKind",entry.reason());
+            displayType=sign>0?116:117;
+        }
         value.put("execType", displayType);
         value.put("createTime", entry.createdAt().toString());
         value.put("time", entry.createdAt().toString());

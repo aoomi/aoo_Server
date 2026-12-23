@@ -206,6 +206,8 @@ public final class GameWebSocketRouter {
                 scopedRoomId, session.userId(), session.seatId(), session.connectionId())) {
         timeline.begin(scopedRoomId, frame.seq(), frame.requestId(), frame.msgId());
         ConnectionSession accepted = guard.validate(session, frame);
+        if (risk instanceof JdbcRiskAdmissionAuthority authorityForChat)
+            authorityForChat.requireSocialAction(accepted, frame);
         long roomId=scopedRoomId;
         RiskAdmissionAuthority.Action admissionAction="common.room.join_req".equals(frame.msgId())?RiskAdmissionAuthority.Action.JOIN_ROOM:"room.create".equals(frame.msgId())?RiskAdmissionAuthority.Action.CREATE_ROOM:null;
         if(admissionAction!=null){if(risk==null)throw new IllegalStateException("risk admission authority unavailable");long playerId;try{playerId=Long.parseLong(session.userId());}catch(NumberFormatException e){throw new RiskAdmissionException();}if(!risk.decide(admissionAction,playerId,null,roomId,frame.requestId()).allowed())throw new RiskAdmissionException();}
@@ -398,6 +400,8 @@ public final class GameWebSocketRouter {
                 roomId, session.userId(), session.seatId(), session.connectionId())) {
             timeline.begin(roomId, frame.seq(), frame.requestId(), frame.msgId());
             ConnectionSession accepted = guard.validate(session, frame);
+            if (risk instanceof JdbcRiskAdmissionAuthority authorityForChat)
+                authorityForChat.requireSocialAction(accepted, frame);
             GameRoomHandle room = rooms.require(roomId);
             if (!room.playVersion().equals(frame.playVersion())) {
                 throw new SecurityException("room play version mismatch");

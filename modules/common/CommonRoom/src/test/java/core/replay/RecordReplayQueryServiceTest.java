@@ -30,7 +30,7 @@ class RecordReplayQueryServiceTest {
     }
     @Test void historyDetailCarriesCatalogIdentityForGameplaySettlementResolution(){
         var fields=RecordReplayQueryService.HistoryDetail.class.getRecordComponents();
-        assertArrayEquals(new String[]{"roomId","gameCode","playFamily","smallSettleTemplate",
+        assertArrayEquals(new String[]{"roomId","gameId","gameCode","playFamily","smallSettleTemplate",
                 "rounds","ruleSnapshot","ruleFields","matchFinal"},java.util.Arrays.stream(fields).map(java.lang.reflect.RecordComponent::getName).toArray(String[]::new));
     }
     @Test void settlementCardHydrationRecognizesEverySupportedTerminalSnapshotShape(){

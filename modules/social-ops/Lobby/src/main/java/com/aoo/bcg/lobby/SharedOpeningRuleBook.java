@@ -1,6 +1,6 @@
 package com.aoo.bcg.lobby;
 
-import com.aoo.bcg.gamespi.ChengduMahjongIdentity;
+import com.aoo.bcg.gamespi.MahjongIdentity;
 import com.aoo.bcg.hall.http.HallError;
 import org.w3c.dom.Element;
 import java.util.*;
@@ -8,14 +8,20 @@ import java.util.*;
 /** Projects the single 5000 source into current XML forms; historical wire IDs are aliases, not authored rules. */
 final class SharedOpeningRuleBook {
     private final List<Element> groups;
+    private final SharedOpeningRestrictions restrictions;
     private final Map<Integer,Element> definitions;
     private final Set<Integer> canonicalMovedIds = new HashSet<>();
 
     SharedOpeningRuleBook(Element shared,Map<Integer,Element> definitions){
         this.definitions=definitions;
         groups=shared==null?List.of():children(shared,"commonGroup");
+        restrictions=new SharedOpeningRestrictions(groups,shared==null?Map.of():definitions);
         if(shared==null)return;
         for(var source:children(shared,"sample")){
+            if("1".equals(source.getAttribute("workbookOnly"))){
+                if(number(source,"key")/10000!=5000)throw invalid("workbook rule is not in 5000");
+                canonicalMovedIds.add(number(source,"key"));
+            }
             if(!source.hasAttribute("legacyRuleIds"))continue;
             if(number(source,"key")/10000!=5000)throw invalid("opening rule is not in 5000");
             canonicalMovedIds.add(number(source,"key"));
@@ -48,10 +54,19 @@ final class SharedOpeningRuleBook {
     }
 
     Map<Integer,Element> indexedGroups(Element game,Map<Integer,Element> regionGroups){
+        return indexedGroups(game,regionGroups,false);
+    }
+
+    Map<Integer,Element> indexedGroups(Element game,Map<Integer,Element> regionGroups,boolean trusteeOnly){
         if(groups.isEmpty())return regionGroups;
         var merged=new TreeMap<>(regionGroups);
         Map<Integer,Integer> projectedKeys=new HashMap<>(), afterByKey=new LinkedHashMap<>();
         for(var shared:groups){
+            // PDK already owns specific payment and governance fields. Import only
+            // the explicitly migrated trustee row; do not add a second cluster.
+            if("roomRestriction".equals(shared.getAttribute("nativeKey")))continue; // Projected once by SharedOpeningRestrictions.
+            if("roomSettlementPresentation".equals(shared.getAttribute("capability")) && compat(shared,game)==null)continue;
+            if(trusteeOnly && (number(shared,"key")!=50000079 || compat(shared,game)==null))continue;
             Element compat=compat(shared,game);
             Element row=(Element)shared.cloneNode(false);
             if(compat!=null)for(String key:List.of("key","rule","text","defaultIndex","openOptInRuleId"))
@@ -89,6 +104,8 @@ final class SharedOpeningRuleBook {
     List<Map<String,Object>> nativeFields(Element game,Set<String> existing,List<Map<String,Object>> unavailable,int firstOrder){
         List<Map<String,Object>> fields=new ArrayList<>();
         for(var group:groups){
+            if("roomRestriction".equals(group.getAttribute("nativeKey")))continue;
+            if("roomSettlementPresentation".equals(group.getAttribute("capability")))continue;
             String key=required(group,"nativeKey");
             if(!existing.add(key)||key.equals("paymentMode")&&existing.contains("payerMode"))continue;
             if(!available(group,game)){
@@ -132,18 +149,25 @@ final class SharedOpeningRuleBook {
         return fields;
     }
 
-    /**
-     * Display policy only. The validated rules, release identity and pinned room
-     * snapshots are untouched. A choice missing from the signed projection is read-only.
-     */
+    SharedOpeningRestrictions restrictions(){return restrictions;}
+
+    /** Regional definitions remain immutable. The common overlay is validated independently. */
     Map<String,Object> openingUi(long gameId,Object code,Object play,Map<String,Object> ui,boolean xmlPublished){
-        return openingUi(openingBookId(gameId,code,play),ui,xmlPublished);
+        var base = openingUi(openingBookId(gameId,code,play),ui,xmlPublished,true);
+        var opening = restrictions.project(gameId,code,play,base,xmlPublished);
+        return LobbyPdkPassDefaults.projectUi(opening, gameId, String.valueOf(play));
     }
 
+    /** Legacy XML projection only. Published menus use the full identity overload above. */
     Map<String,Object> openingUi(long gameId,Map<String,Object> ui,boolean xmlPublished){
+        return openingUi(gameId,ui,xmlPublished,false);
+    }
+
+    private Map<String,Object> openingUi(long gameId,Map<String,Object> ui,boolean xmlPublished,boolean withRegionalRestrictions){
         // Published common checkboxes automatically sit below region fields.
         // The XML opt-in for timeout is rendered as radio; payment remains unchanged.
-        var tail=groups.stream().filter(g->"1".equals(g.getAttribute("show"))
+        var tail=groups.stream().filter(g->!withRegionalRestrictions || !"50000083".equals(g.getAttribute("key")))
+                .filter(g->"1".equals(g.getAttribute("show"))
                 &&"0".equals(g.getAttribute("isCheckBox"))&&!g.hasAttribute("nativeOff")
                 &&!g.hasAttribute("openOptInRuleId")).toList();
         if(tail.isEmpty()||!(ui.get("fields") instanceof List<?> raw)||raw.isEmpty())return ui;
@@ -230,9 +254,10 @@ final class SharedOpeningRuleBook {
 
     private static int openingBookId(long gameId,Object code,Object play) {
         // An authored opening schema key, not a runtime id or admission alias.
-        if (ChengduMahjongIdentity.find(gameId,code,play).isPresent())
-            return ChengduMahjongIdentity.HISTORICAL.gameId();
-        return gameId==ChengduMahjongIdentity.HISTORICAL.gameId()?0:Math.toIntExact(gameId);
+        if (MahjongIdentity.find(gameId,code,play).isPresent())
+            return 1001; // Immutable schema key of the authored XML.
+        if (com.aoo.bcg.gamespi.ChengduPdkIdentity.find(gameId,code,play).isPresent()) return 2001;
+        return gameId==1001?0:Math.toIntExact(gameId);
     }
 
     private static Element compat(Element group,String gameId){

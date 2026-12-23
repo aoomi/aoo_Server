@@ -116,10 +116,14 @@ public final class PokerDispatchCommandHandler implements GameCommandHandler {
             case 2026 -> PdkBusinessCodes.YIXING;
             case 2027 -> PdkBusinessCodes.XUANCHENG;
             case 2028 -> PdkBusinessCodes.FUZHOU;
+            case 2031 -> PdkBusinessCodes.CHENGDU_TWO;
             default -> null;
         };
         if (expected == null) return null;
-        String prefix = "poker." + expected + ".";
+        // Dedicated game ID, same deployed Chengdu wire envelope. The authenticated
+        // room ID and playVersion are still checked by the authority.
+        String wire = PdkBusinessCodes.CHENGDU_TWO.equals(expected) ? PdkBusinessCodes.CHENGDU : expected;
+        String prefix = "poker." + wire + ".";
         if (PdkBusinessCodes.XML_OPENINGS.contains(expected)
                 ? msgId.equals(prefix + "dispatch") : msgId.startsWith(prefix)) return expected;
         throw new SecurityException("poker business code does not match room gameId");

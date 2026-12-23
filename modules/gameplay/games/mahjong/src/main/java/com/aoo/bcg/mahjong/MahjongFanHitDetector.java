@@ -34,7 +34,7 @@ public final class MahjongFanHitDetector {
 
     public static Set<String> detect(MahjongState state, int winnerSeat, WinContext ctx) {
         if (state == null || ctx == null || !state.hands().containsKey(winnerSeat))
-            throw new IllegalArgumentException("invalid chengdu1001 fan detection request");
+            throw new IllegalArgumentException("invalid mahjong fan detection request");
         List<Integer> hand = state.hands().get(winnerSeat);
         List<MahjongState.Meld> melds = state.melds().getOrDefault(winnerSeat, List.of());
         ArrayList<Integer> all = new ArrayList<>(hand);

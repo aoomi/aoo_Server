@@ -346,6 +346,7 @@ public final class BootstrapAPP {
         var switchGate=switchPool==null?null:new com.aoo.bcg.lobby.HallSeatCommandGate(switchPool,source,json);
         var sagaStore=new com.aoo.bcg.lobby.LobbyRoomCreateSagaStore(source,json);
         var sagaBilling=roomBillingLifecycle(source,new DistributedIdGenerator(Long.parseLong(value("hall.billing.node.id","HALL_BILLING_NODE_ID","38")),hallClock),hallClock);
+        hallRepository.installDissolutionBilling(sagaBilling);
         var saga=new com.aoo.bcg.lobby.LobbyRoomCreateSaga(sagaStore,sagaBilling,new com.aoo.bcg.lobby.LobbyRoomCreateSaga.RoomPort(){public void register(com.aoo.bcg.lobby.LobbyRoomCreateSaga.Command c){hallRepository.registerRoom(c);}public Map<String,Object>confirm(com.aoo.bcg.lobby.LobbyRoomCreateSaga.Command c,long v){return hallRepository.confirmRoom(c.accountId(),c.roomId());}public com.aoo.bcg.lobby.LobbyRoomCreateSaga.RoomConfirmation confirmCompletion(com.aoo.bcg.lobby.LobbyRoomCreateSaga.Command c,long v){return hallRepository.confirmRoomCompletion(c,v);}public void remove(com.aoo.bcg.lobby.LobbyRoomCreateSaga.Command c){hallRepository.compensateCreate(c.accountId(),c.requestId(),c.roomId());}},hallRepository::normalizeCreateCommand,roomAuthority);
         if(switchGate!=null){
             hallRepository.installSeatCommandGate(switchGate);
@@ -371,8 +372,8 @@ public final class BootstrapAPP {
         com.aoo.bcg.club.ClubDispatchService clubTemplates=new com.aoo.bcg.club.ClubDispatchService(source,json,hallClock);
         LobbyHttpRoutes.mountClubTemplates(server,hallRepository,hallAuthenticator,json,saga,clubTemplates::roomTemplateForEntry);
         com.aoo.bcg.lobby.LobbyClubPointLedgerHttpRoute.mount(server,clubTemplates::readPointLedger,hallAuthenticator,json);
-        com.aoo.bcg.lobby.ChengduRematchRuntime.mount(server,source,hallClock,json,hallRepository,saga,
-                hallAuthenticator,clubTemplates::allowsChengduRematchTemplate);
+        com.aoo.bcg.lobby.MahjongRematchRuntime.mount(server,source,hallClock,json,hallRepository,saga,
+                hallAuthenticator,clubTemplates::allowsMahjongRematchTemplate);
         String inviteKey=required("invite.signing.key","INVITE_SIGNING_KEY","hall");
         String referralUrl=required("invite.referral.url","INVITE_REFERRAL_URL","hall"),referralToken=required("invite.referral.token","INVITE_REFERRAL_TOKEN","hall");
         new InviteLinkHttpRoutes(new JdbcInviteLinkRepository(source,Clock.systemUTC()),new InviteLinkSigner(inviteKey),new InviteAccountAuthenticator(secret,Clock.systemUTC()),new HttpInviteRewardPort(java.net.URI.create(referralUrl),referralToken,json),json).mount(server);
@@ -465,7 +466,7 @@ public final class BootstrapAPP {
     }
     static GameRegistry loadRegistry(DataSource source) {
         var projection = CanonicalRuntimeMetadataManifestReader.bundled().projection();
-        var proof = Chengdu1000RetirementPreflight.requireIfNumbered(source, projection);
+        var proof = MahjongRetirementPreflight.requireIfNumbered(source, projection);
         return ProviderCatalogAssembler.production(null,
                 com.aoo.bcg.gamespi.RuntimeMetadataProjectionSource.of(projection), proof);
     }

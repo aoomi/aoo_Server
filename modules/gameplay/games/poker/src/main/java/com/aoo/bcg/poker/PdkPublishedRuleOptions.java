@@ -183,7 +183,8 @@ public final class PdkPublishedRuleOptions {
                 specialBombRanks,
                 enumeration(rules, "playedCardVisibility", base.playedCardVisibility(),
                         PaoDeKuaiConfig.PlayedCardVisibility.class),
-                advanced(rules, base.advancedRules()));
+                advanced(rules, base.advancedRules()),
+                bool(rules, "allowTerminalAirplaneFewerWings", base.allowTerminalAirplaneFewerWings()));
     }
 
     /**
@@ -301,6 +302,9 @@ public final class PdkPublishedRuleOptions {
             rules.putIfAbsent("interactionEnabled", !selected.contains("interaction_forbidden"));
             rules.putIfAbsent("textChatEnabled", !selected.contains("chat_muted"));
         }
+        if (source.get("_timeoutTrusteeV1") instanceof Number setting) {
+            rules.put("hostingMissThreshold", setting.intValue());
+        }
         return Map.copyOf(rules);
     }
 
@@ -398,6 +402,7 @@ public final class PdkPublishedRuleOptions {
         values.put("allowSpecialTripleBombWithOne", config.allowSpecialTripleBombWithOne());
         values.put("allowFourBombWithOne", config.allowFourBombWithOne());
         values.put("allowTerminalAttachmentShortage", config.allowTerminalAttachmentShortage());
+        if (config.allowTerminalAirplaneFewerWings()) values.put("allowTerminalAirplaneFewerWings", true);
         values.put("allowSingle", config.allowSingle());
         values.put("allowPair", config.allowPair());
         values.put("cardsPerPlayer", config.cardsPerPlayer());
