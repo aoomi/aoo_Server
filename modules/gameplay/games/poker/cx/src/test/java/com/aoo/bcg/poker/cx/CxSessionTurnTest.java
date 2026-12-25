@@ -255,6 +255,30 @@ class CxSessionTurnTest {
     }
 
     @Test
+    void splitDelayChargesOnlyTheVerifiedOperationAtTheFrozenRate() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-09-20T00:00:00Z"));
+        var rules=CxRules.from(Map.of("startPlayers",2,"roundCount",10,"splitExtensionRoomCards",4));
+        assertEquals(4,CxRules.restoreFrom(rules.toMap()).splitExtensionRoomCards());
+        assertEquals(0,CxRules.restoreFrom(Map.of("roundCount",10)).splitExtensionRoomCards());
+        var session=new CxSession(9299L,100L,299L,rules,new AuthoritativeTimeSource(clock),SEQUENTIAL_SEAT_SEED);
+        session.sit(0,100L,100L,"sit-0");
+        session.sit(1,101L,100L,"sit-1");
+        open(session,clock);
+        for(int i=1;i<=3;i++) followAll(session,"round-"+i);
+        String action="poker.chengdu2999.delay_split_req";
+        var request=new com.aoo.bcg.gamespi.GameCommandRequest(action,"extend",1,9299L,1,
+                CxRules.VERSION,"100",0,Map.of("splitExtensionRoomCards",0));
+        assertThrows(IllegalStateException.class,()->session.confirmedSplitDelayCost(request));
+        session.execute(request);
+        assertEquals(4,session.confirmedSplitDelayCost(request));
+        var envelope=new com.aoo.bcg.gamespi.GameCommandRequest("poker.chengdu2999.dispatch","extend",
+                1,9299L,1,CxRules.VERSION,"100",0,Map.of("action",action,"payload",Map.of()));
+        assertEquals(4,session.confirmedSplitDelayCost(envelope));
+        assertThrows(IllegalStateException.class,()->session.execute(request));
+        assertThrows(IllegalStateException.class,()->session.delaySplit(0,"again"));
+    }
+
+    @Test
     void splitIsConcurrentAndEachPlayerOwnsAnIndependentDeadline() {
         MutableClock clock = new MutableClock(Instant.parse("2026-09-20T00:00:00Z"));
         CxRules rules = CxRules.from(Map.of("startPlayers", 2, "roundCount", 10));

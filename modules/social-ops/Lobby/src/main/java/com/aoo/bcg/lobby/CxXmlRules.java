@@ -69,17 +69,19 @@ final class CxXmlRules {
             out.add(Map.of("key",group==27?"mangoScore":"openingBet","label",definitions.get(id).getAttribute("memo"),
                     "control","number","defaultValue",bounds[0],"min",bounds[1],"max",bounds[2],"order",out.size()));
         }
-        int capacity=first(groups,definitions,2)[0];
+        int capacity=selected(groups,definitions,2);
         if(capacity!=8||selected(groups,definitions,14)!=1||selected(groups,definitions,19)!=1)
             throw new IllegalArgumentException("CX requires eight seats, spectator entry and automatic readiness");
         defaults.put("maxPlayers",capacity);
         defaults.put("spectatorEntry",true);
         defaults.put("autoReady",true);
-        defaults.put("seatRetentionSeconds",first(groups,definitions,15)[0]);
-        defaults.put("seatConfirmationSeconds",first(groups,definitions,18)[0]);
-        defaults.put("supplementNextRound",first(groups,definitions,23)[0]==1);
-        defaults.put("autoOperateAfterTimeouts",first(groups,definitions,25)[0]);
-        int[] split=first(groups,definitions,17);
+        defaults.put("seatRetentionSeconds",selected(groups,definitions,15));
+        defaults.put("seatConfirmationSeconds",selected(groups,definitions,18));
+        defaults.put("supplementNextRound",selected(groups,definitions,23)==1);
+        defaults.put("autoOperateAfterTimeouts",selected(groups,definitions,25));
+        int[] split=selectedValues(groups,definitions,17);
+        if(split.length!=4 || split[1]<0) throw new IllegalArgumentException("invalid CX split extension");
+        defaults.put("splitExtensionRoomCards",split[1]);
         defaults.put("splitSeconds",split[0]);
         defaults.put("splitExtensionSeconds",split[2]);
         defaults.put("splitExtensionLimit",split[3]);
@@ -124,11 +126,13 @@ final class CxXmlRules {
         return numbers(groups.get(29990000+group).getAttribute("rule"));
     }
     private static int selected(Map<Integer,Element> groups,Map<Integer,Element> definitions,int group){
-        int index=Integer.parseInt(groups.get(29990000+group).getAttribute("defaultIndex"));
-        return array(definitions,ids(groups,group)[index])[0];
+        return selectedValues(groups,definitions,group)[0];
     }
-    private static int[] first(Map<Integer,Element> groups,Map<Integer,Element> definitions,int group){
-        return array(definitions,ids(groups,group)[0]);
+    private static int[] selectedValues(Map<Integer,Element> groups,Map<Integer,Element> definitions,int group){
+        int[] options=ids(groups,group);
+        int index=Integer.parseInt(groups.get(29990000+group).getAttribute("defaultIndex"));
+        if(index<0 || index>=options.length) throw new IllegalArgumentException("invalid CX default index "+group);
+        return array(definitions,options[index]);
     }
     private static int[] array(Map<Integer,Element> definitions,int id){
         return numbers(definitions.get(id).getAttribute("array"));

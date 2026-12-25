@@ -21,6 +21,7 @@ final class JdbcCarryParticipationPort {
     private final JdbcRoomCarryReceiptRepository receipts;
     private volatile JdbcRoomCarryRefundConsumer consumer;
     private JdbcRoomChargeCoordinator cxCharges;
+    private JdbcBillingService cxBilling;
     private final Map<Long,Gate> gates=new ConcurrentHashMap<>();
     private static final class Gate {
         final ReentrantReadWriteLock lock=new ReentrantReadWriteLock();
@@ -36,7 +37,8 @@ final class JdbcCarryParticipationPort {
     void configureCharges(LongSupplier ids,Clock clock) {
         if(consumer!=null)throw new IllegalStateException("carry consumer already configured");
         var xml=com.aoo.bcg.lobby.XmlGameConfigurationRepository.configured(json);
-        cxCharges=new JdbcRoomBillingPayerResolver(json).createCoordinator(source,new JdbcBillingService(source,ids,clock),
+        cxBilling=new JdbcBillingService(source,ids,clock);
+        cxCharges=new JdbcRoomBillingPayerResolver(json).createCoordinator(source,cxBilling,
                 new JdbcRoomCostPolicyRepository(source,false,new CxXmlPricing(xml,clock)),clock);
         consumer=new JdbcRoomCarryRefundConsumer(receipts,cxCharges);
     }
@@ -88,6 +90,11 @@ final class JdbcCarryParticipationPort {
     }
     Staged stage(Connection c,GameRoomHandle room,GameCommandRequest command,
                  RoomBillingSourceBinding.BoundIntent roomCharge)throws Exception {
+        if(room.gameId()==2999 && command!=null && com.aoo.bcg.poker.cx.CxGameProvider.isSplitDelay(command)) {
+            var session=(com.aoo.bcg.poker.cx.CxSession)room.requireAuthoritativeSession();
+            int cards=session.confirmedSplitDelayCost(command);
+            if(cards>0) CxXmlPricing.debitSplitDelay(c,cxBilling,room.runtimeIdentity(),command,cards);
+        }
         if(!(room.requireAuthoritativeSession() instanceof CarryBillingEffectSource nativeSource))return null;
         var nativeBatch=nativeSource.pendingCarryEffects();if(nativeBatch.effects().isEmpty())return null;
         var identity=Objects.requireNonNull(room.runtimeIdentity());

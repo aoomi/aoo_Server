@@ -43,5 +43,9 @@ public final class CxGameProvider implements GameProvider {
         var locked=c.immutableRules().asMap();
         return new CxSession(c.roomId(),c.ownerId(),c.roomId(),CxRules.forCreation(locked),Boolean.TRUE.equals(locked.get("mute"))).withTimeoutTrustee(locked.get("_timeoutTrusteeV1"));
     }
+    public static boolean isSplitDelay(GameCommandRequest request) {
+        return "poker.chengdu2999.delay_split_req".equals(DISPATCH.equals(request.msgId())
+                ? request.body().get("action") : request.msgId());
+    }
     private static GameCommandRequest unwrap(GameCommandRequest request){if(!DISPATCH.equals(request.msgId()))return request;Map<String,Object>body=request.body().asMap();String action=String.valueOf(body.get("action"));if(!COMMANDS.contains(action))throw new IllegalArgumentException("CX_COMMAND_NOT_ALLOWED: [CX] action="+action);Object rawPayload=body.get("payload");if(!(rawPayload instanceof Map<?,?>raw))throw new IllegalArgumentException("[CX] dispatch payload must be an object");Map<String,Object>payload=new java.util.LinkedHashMap<>();raw.forEach((key,value)->payload.put(String.valueOf(key),value));return new GameCommandRequest(action,request.requestId(),request.sequence(),request.roomId(),request.roundNo(),request.playVersion(),request.authenticatedUserId(),request.seatId(),payload);}
 }

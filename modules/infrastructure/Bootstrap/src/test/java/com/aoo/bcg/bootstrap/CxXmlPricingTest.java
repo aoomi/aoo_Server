@@ -35,10 +35,13 @@ class CxXmlPricingTest {
         }
         var price=temp.resolve("chessRoomCardCost_7999_chengdu_chexuan.xml");
         Files.writeString(price,Files.readString(price).replace("roomCardNum=\"2\"","roomCardNum=\"7\""));
+        var definitions=temp.resolve("chessRule_5299_5299_chexuan.xml");
+        Files.writeString(definitions,Files.readString(definitions).replace("30|1|30|1","30|4|30|1"));
         var groups=temp.resolve("chessAreaRule_2999_chengdu_chexuan.xml");
         Files.writeString(groups,Files.readString(groups).replace("52990105|52990107|52990113","52990107|52990113"));
         var changed=new XmlGameConfigurationRepository(temp,temp.resolve("chessGame_1_allgame.xml"),json);
         var game=changed.require(2999,"CN-51-01","cx-v1.0.0","3.8.8");
+        assertEquals(4,changed.normalize(game,Map.of()).get("splitExtensionRoomCards"));
         assertEquals(20,changed.normalize(game,Map.of()).get("roomRoundCount"));
         assertThrows(RuntimeException.class,()->changed.normalize(game,Map.of("cxCycle","PLAYER_ROUNDS:10")));
         assertEquals(7,new CxXmlPricing(changed,clock).load(create).policy().unitCost());
@@ -61,15 +64,55 @@ class CxXmlPricingTest {
                 "rounding","ceil","scorePerStep","1","roomCardNum","2")),Long.MAX_VALUE,now));
     }
 
+    private static void createLedger(java.sql.Statement s) throws Exception {
+            s.execute("CREATE TABLE aoo_currency_catalog(currency_code VARCHAR PRIMARY KEY,scope_type VARCHAR,status VARCHAR)");s.execute("INSERT INTO aoo_currency_catalog VALUES('ROOM_CARD','GLOBAL','ACTIVE')");
+            s.execute("CREATE TABLE aoo_currency_balance(player_id BIGINT,currency VARCHAR,currency_scope_id BIGINT,balance BIGINT,version BIGINT,updated_at TIMESTAMP,PRIMARY KEY(player_id,currency,currency_scope_id))");s.execute("INSERT INTO aoo_currency_balance VALUES(10,'ROOM_CARD',0,1000,0,CURRENT_TIMESTAMP)");
+            s.execute("CREATE TABLE aoo_ledger(ledger_id BIGINT PRIMARY KEY,business_id VARCHAR UNIQUE,player_id BIGINT,currency VARCHAR,currency_scope_id BIGINT,delta BIGINT,balance_after BIGINT,reason_code VARCHAR,entry_status VARCHAR,channel_code VARCHAR,created_at TIMESTAMP)");
+    }
+
+    @Test void splitDelayDebitsApplicantOnceAndRollsBackWithRoom() throws Exception {
+        var ds=new JdbcDataSource();
+        ds.setURL("jdbc:h2:mem:cx"+UUID.randomUUID()+";MODE=MySQL");
+        try(var c=ds.getConnection();var s=c.createStatement()){
+            createLedger(s);
+            var billing=new JdbcBillingService(ds,new AtomicLong(900)::incrementAndGet,clock);
+            var room=new com.aoo.bcg.gamespi.RoomRuntimeIdentity("cx-room",1,2,10);
+            var command=new com.aoo.bcg.gamespi.GameCommandRequest("poker.chengdu2999.delay_split_req",
+                    "delay-request-001",1,100,1,"cx-v1.0.0","20",1,Map.of());
+            var game=xml.require(2999,"CN-51-01","cx-v1.0.0","3.8.8");
+            int cards=(int)xml.normalize(game,Map.of()).get("splitExtensionRoomCards");
+            c.setAutoCommit(false);
+            var denied=assertThrows(com.aoo.bcg.gateway.RoomAuthorityBusinessError.class,
+                    ()->CxXmlPricing.debitSplitDelay(c,billing,room,command,cards));
+            assertEquals("CX_ROOM_CARD_INSUFFICIENT",denied.code());
+            c.rollback();
+            s.execute("INSERT INTO aoo_currency_balance VALUES(20,'ROOM_CARD',0,1,0,CURRENT_TIMESTAMP)");
+            c.commit();
+            CxXmlPricing.debitSplitDelay(c,billing,room,command,cards);
+            c.rollback();
+            CxXmlPricing.debitSplitDelay(c,billing,room,command,cards);
+            c.commit();
+            CxXmlPricing.debitSplitDelay(c,billing,room,command,cards);
+            c.commit();
+            try(var r=s.executeQuery("SELECT player_id,balance FROM aoo_currency_balance ORDER BY player_id")){
+                assertTrue(r.next());assertEquals(10,r.getLong(1));assertEquals(1000,r.getLong(2));
+                assertTrue(r.next());assertEquals(20,r.getLong(1));assertEquals(0,r.getLong(2));
+                assertFalse(r.next());
+            }
+            try(var r=s.executeQuery("SELECT player_id,delta FROM aoo_ledger")){
+                assertTrue(r.next());assertEquals(20,r.getLong(1));assertEquals(-1,r.getLong(2));
+                assertFalse(r.next());
+            }
+        }
+    }
+
     @Test void noDatabasePriceTablesAndRefundExactlyOnce() throws Exception {exercise(Stage.TERMINATED_UNUSED);}
     @Test void firstDealOnlyConfirmsTheOriginalDebit() throws Exception {exercise(Stage.USED);}
     void exercise(Stage outcome)throws Exception{
         var ds=new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:cx"+UUID.randomUUID()+";MODE=MySQL");
         try(var c=ds.getConnection();var s=c.createStatement()){
-            s.execute("CREATE TABLE aoo_currency_catalog(currency_code VARCHAR PRIMARY KEY,scope_type VARCHAR,status VARCHAR)");s.execute("INSERT INTO aoo_currency_catalog VALUES('ROOM_CARD','GLOBAL','ACTIVE')");
-            s.execute("CREATE TABLE aoo_currency_balance(player_id BIGINT,currency VARCHAR,currency_scope_id BIGINT,balance BIGINT,version BIGINT,updated_at TIMESTAMP,PRIMARY KEY(player_id,currency,currency_scope_id))");s.execute("INSERT INTO aoo_currency_balance VALUES(10,'ROOM_CARD',0,1000,0,CURRENT_TIMESTAMP)");
-            s.execute("CREATE TABLE aoo_ledger(ledger_id BIGINT PRIMARY KEY,business_id VARCHAR UNIQUE,player_id BIGINT,currency VARCHAR,currency_scope_id BIGINT,delta BIGINT,balance_after BIGINT,reason_code VARCHAR,entry_status VARCHAR,channel_code VARCHAR,created_at TIMESTAMP)");
+            createLedger(s);
             s.execute("CREATE TABLE aoo_room_billing_reservation(request_id VARCHAR PRIMARY KEY,account_id BIGINT,room_id BIGINT,currency_code VARCHAR,amount BIGINT,state VARCHAR,created_at TIMESTAMP,updated_at TIMESTAMP,billing_operation_key VARCHAR UNIQUE,command_hash VARCHAR,actor_id BIGINT,room_attempt VARCHAR,billing_kind VARCHAR,billing_unit VARCHAR,policy_publication_id BIGINT,policy_snapshot VARCHAR,debit_business_id VARCHAR,refunded_minor BIGINT DEFAULT 0,confirmation_id VARCHAR,confirmation_hash VARCHAR)");
             s.execute("CREATE TABLE aoo_room_billing_refund(refund_id VARCHAR PRIMARY KEY,request_id VARCHAR,command_hash VARCHAR,amount BIGINT,credit_business_id VARCHAR,evidence_json VARCHAR,created_at TIMESTAMP)");
             org.h2.tools.RunScript.execute(c,Files.newBufferedReader(root.resolve(

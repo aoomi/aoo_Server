@@ -8,7 +8,7 @@ import java.util.Set;
 public record CxRules(EndMode endMode, int endValue, int maxPlayers, int startPlayers,
         int operationSeconds, StandPolicy standPolicy, FlipMode flipMode, int mangoRaise,
         int mangoScore, int openingBet, int splitSeconds, int splitExtensionSeconds,
-        int splitExtensionLimit, int seatConfirmationSeconds, int seatRetentionSeconds,
+        int splitExtensionLimit, int splitExtensionRoomCards, int seatConfirmationSeconds, int seatRetentionSeconds,
         int autoOperateAfterTimeouts, boolean spectatorEntry, boolean autoReady,
         boolean supplementNextRound, boolean mute, boolean interactionDisabled,
         boolean distanceTips, boolean restMango, boolean beatMango,
@@ -53,7 +53,7 @@ public record CxRules(EndMode endMode, int endValue, int maxPlayers, int startPl
         if (!validEnd || maxPlayers != 8 || (startPlayers != 2 && startPlayers != 4 && startPlayers != 6)
                 || startPlayers > maxPlayers || (operationSeconds != 10 && operationSeconds != 15 && operationSeconds != 30)
                 || mangoRaise < 0 || mangoRaise > 5 || mangoScore < 0 || openingBet < mangoScore
-                || splitSeconds != 30 || splitExtensionSeconds != 30 || splitExtensionLimit != 1
+                || splitSeconds != 30 || splitExtensionSeconds != 30 || splitExtensionLimit != 1 || splitExtensionRoomCards < 0
                 || seatConfirmationSeconds != 30 || seatRetentionSeconds != 120
                 || !Set.of(3,4,5).contains(autoOperateAfterTimeouts))
             throw new IllegalArgumentException("invalid CX rules");
@@ -96,6 +96,7 @@ public record CxRules(EndMode endMode, int endValue, int maxPlayers, int startPl
                 enumValue(r,"mangoFlipMode",FlipMode.class,FlipMode.LADDER),number(r,"mangoRaise",3),
                 number(r,"mangoScore",3),number(r,"openingBet",3),number(r,"splitSeconds",30),
                 number(r,"splitExtensionSeconds",30),number(r,"splitExtensionLimit",1),
+                number(r,"splitExtensionRoomCards",0),
                 number(r,"seatConfirmationSeconds",30),number(r,"seatRetentionSeconds",120),
                 number(r,"autoOperateAfterTimeouts",3),bool(r,"spectatorEntry",true),
                 bool(r,"autoReady",true),bool(r,"supplementNextRound",true),bool(r,"mute",true),
@@ -106,6 +107,8 @@ public record CxRules(EndMode endMode, int endValue, int maxPlayers, int startPl
     }
     public Map<String,Object> toMap(){Map<String,Object>rules=new LinkedHashMap<>();
             if(modern())rules.put("settlementMode",endMode.name());
+        // Pre-fee snapshots keep their original rule set across recovery.
+        if(splitExtensionRoomCards>0)rules.put("splitExtensionRoomCards",splitExtensionRoomCards);
         rules.put(limitKey(endMode),endValue);
             rules.putAll(Map.ofEntries(Map.entry("maxPlayers",maxPlayers),Map.entry("startPlayers",startPlayers),Map.entry("operationSeconds",operationSeconds),
             Map.entry("standPolicy",standPolicy.name()),Map.entry("mangoFlipMode",flipMode.name()),

@@ -32,6 +32,26 @@ record CxXmlPricing(XmlGameConfigurationRepository xml,Clock clock) implements J
         return new JdbcRoomCostPolicyRepository.XmlPolicy(policy,game.sourceHash());
     }
 
+    // The requesting player pays, independently of the owner/club carry payer.
+    // Use the snapshot transaction, so a rejected write cannot consume a card.
+    static void debitSplitDelay(java.sql.Connection c, JdbcBillingService billing,
+                                com.aoo.bcg.gamespi.RoomRuntimeIdentity room,
+                                com.aoo.bcg.gamespi.GameCommandRequest command, int cards) throws java.sql.SQLException {
+        if(c.getAutoCommit() || room==null || billing==null || cards<=0)
+            throw new IllegalStateException("CX split billing requires the room transaction");
+        long actor=Long.parseLong(command.authenticatedUserId());
+        String key=room.roomInstanceId()+"|"+room.lifecycleEpoch()+"|"+command.roomId()+"|"+actor+"|"+command.requestId();
+        try {
+            String hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8)));
+            billing.debit(c,"cx-delay:"+hash,actor,"ROOM_CARD",cards,"CX_SPLIT_DELAY");
+        } catch(java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        } catch(IllegalStateException e) {
+            if(!"insufficient balance".equals(e.getMessage())) throw e;
+            throw new com.aoo.bcg.gateway.RoomAuthorityBusinessError(409,"CX_ROOM_CARD_INSUFFICIENT","房卡不足，无法延时");
+        }
+    }
+
     static long cost(Map<?,?> row,long score,Instant now){
         long step=Long.parseLong(row.get("scorePerStep").toString());
         long cards=Long.parseLong(row.get("roomCardNum").toString());

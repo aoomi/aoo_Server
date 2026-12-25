@@ -386,6 +386,20 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
     public synchronized void addCard(int seat,String op){mutating(op);requireTurn(seat,Phase.ADD_CARD);List<Integer> hand=new ArrayList<>(hands.get(seat));hand.add(drawCard());hands.put(seat,List.copyOf(hand));if(hand.size()==3&&evaluator.isThreeFlower(hand))threeFlowerSeats.add(seat);changed(op,"addCard",seat);if(activeSeats().size()<=1){phase=Phase.REVEAL;settle();return;}advanceOr(seat,hand.size()>=4?Phase.SPLITTING:Phase.BETTING);if(phase==Phase.BETTING)beginBettingPhase();else if(phase==Phase.SPLITTING)currentSeat=activeSeats().stream().filter(s->!split.contains(s)).findFirst().orElse(-1);openOperationWindow();}
     public synchronized void split(int seat,List<Integer> ordered,String op){mutating(op);requireSeat(seat);if(phase!=Phase.SPLITTING||dropped.contains(seat)||threeFlowerSeats.contains(seat)||split.contains(seat)||!splitDeadlineEpochMillis.containsKey(seat)||!sameCards(hands.get(seat),ordered))throw new IllegalArgumentException("invalid CX split");List<Integer>canonical=evaluator.bigLeftOrder(ordered,rules.earthNineKing());splitDealOrder.put(seat,List.copyOf(hands.get(seat)));hands.put(seat,canonical);split.add(seat);splitDeadlineEpochMillis.remove(seat);changed(op,"split",seat);LOG.info("[CX] split canonicalized big-left roomId={} playerId={} seatId={} operationId={} stateVersion={} bigCards={} smallCards={}",roomId,players.get(seat),seat,op,stateVersion,canonical.subList(0,2),canonical.subList(2,4));if(split.containsAll(activeSeats())){phase=Phase.REVEAL;settle();return;}currentSeat=activeSeats().stream().filter(s->!split.contains(s)).findFirst().orElse(-1);}
     /** XQP delay-split equivalent: extend only the caller's live split window and enforce the configured limit. */
+    /** Only a successful mutation in this exact turn may bill a split extension. */
+    public synchronized int confirmedSplitDelayCost(GameCommandRequest request) {
+        if (!CxGameProvider.isSplitDelay(request) || request.roomId()!=roomId
+                || !CxRules.VERSION.equals(request.playVersion()) || events.isEmpty()
+                || !(events.getLast() instanceof Map<?,?> event)
+                || !"delaySplit".equals(event.get("type"))
+                || !request.requestId().equals(event.get("operationId"))
+                || !Integer.valueOf(request.seatId()).equals(event.get("seat"))
+                || !Long.valueOf(stateVersion).equals(event.get("stateVersion"))) {
+            throw new IllegalStateException("CX split extension not accepted");
+        }
+        requireAuthenticatedSeat(request,Long.parseLong(request.authenticatedUserId()));
+        return rules.splitExtensionRoomCards();
+    }
     public synchronized void delaySplit(int seat,String op){mutating(op);requireSeat(seat);long deadline=splitDeadlineEpochMillis.getOrDefault(seat,0L);if(phase!=Phase.SPLITTING||split.contains(seat)||threeFlowerSeats.contains(seat)||deadline<=time.epochMillis())throw new IllegalStateException("CX split delay unavailable");int used=splitDelayCounts.getOrDefault(seat,0);if(used>=rules.splitExtensionLimit())throw new IllegalStateException("CX split delay limit reached");splitDelayCounts.put(seat,used+1);splitDeadlineEpochMillis.put(seat,Math.addExact(deadline,Duration.ofSeconds(rules.splitExtensionSeconds()).toMillis()));changed(op,"delaySplit",seat);}
     private boolean timeoutTrustee;
     CxSession withTimeoutTrustee(Object value){

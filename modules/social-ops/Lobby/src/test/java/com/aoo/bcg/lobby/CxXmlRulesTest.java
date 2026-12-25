@@ -36,6 +36,8 @@ class CxXmlRulesTest {
         assertFalse(XmlGameConfigurationRepository.xmlOpening(null,1001,"mahjong1001-v1.0.0"));
         assertTrue(XmlRoomConfigurationSnapshot.roomVersionSql("h").contains("h.game_id=2999"));
         assertEquals("ROOM_ROUNDS",repo.normalize(game,Map.of()).get("settlementMode"));
+        assertEquals(1,repo.normalize(game,Map.of()).get("splitExtensionRoomCards"));
+        assertThrows(RuntimeException.class,()->repo.normalize(game,Map.of("splitExtensionRoomCards",0)));
         assertEquals(45,repo.normalize(game,Map.of("cxCycle","PLAYER_TIME:45")).get("playerDurationMinutes"));
         assertEquals(20,repo.normalize(game,Map.of("cxCycle","PLAYER_ROUNDS:20")).get("playerRoundCount"));
         assertThrows(RuntimeException.class,()->repo.normalize(game,Map.of("cxCycle","PLAYER_ROUNDS:60")));
