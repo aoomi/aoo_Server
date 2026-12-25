@@ -103,7 +103,7 @@ class CxSessionTurnTest {
         session.bet(4, CxSession.BetAction.FOLLOW, 0, "bet-4");
         assertTurn(session, "BETTING", 5);
         session.bet(5, CxSession.BetAction.FOLLOW, 0, "bet-5");
-        assertTurn(session, "BETTING", 0);
+        assertTurn(session, "BETTING", 3);
         assertHandSizes(session, 3, 2, 2, 3, 3, 3);
     }
 
@@ -180,7 +180,7 @@ class CxSessionTurnTest {
     }
 
     @Test
-    void firstBankerIsAuthoritativeAndFollowingRoundRotatesCounterclockwise() {
+    void firstBankerIsAuthoritativeAndFollowingRoundRotatesToNextOccupiedSeat() {
         CxSession session = bettingSession(4, 47L);
         int first = ((Number) state(session).get("bankerSeat")).intValue();
         assertTrue(first >= 0 && first <= 3);
@@ -188,8 +188,8 @@ class CxSessionTurnTest {
             session.bet(seat, CxSession.BetAction.REST, 0, "banker-rest-" + seat);
         }
         execute(session, "poker.chengdu2999.continue_req", "banker-continue", 0, 100L, Map.of());
-        assertEquals(first == 0 ? 3 : first - 1, state(session).get("bankerSeat"));
-        assertEquals(10, state(session).get("schemaVersion"));
+        assertEquals((first + 1) % 4, state(session).get("bankerSeat"));
+        assertEquals(11, state(session).get("schemaVersion"));
         assertEquals(state(session), CxSession.restore(state(session)).authoritativeState());
     }
 
@@ -261,6 +261,7 @@ class CxSessionTurnTest {
         CxSession session = new CxSession(9299L, 100L, 299L, rules,
                 new AuthoritativeTimeSource(clock), SEQUENTIAL_SEAT_SEED);
         session.sit(0, 100L, 100L, "sit-0"); session.sit(1, 101L, 100L, "sit-1");
+        open(session, clock);
 
         followAll(session, "round-1"); followAll(session, "round-2"); followAll(session, "round-3");
         assertEquals("SPLITTING", state(session).get("phase"));
@@ -269,12 +270,13 @@ class CxSessionTurnTest {
         assertEquals(Set.of(0, 1), deadlines.keySet());
 
         // Seat 1 may finish before seat 0; splitting is not a turn queue.
-        session.split(1, legalSplit(hand(session, 1)), "split-1-first");
+        var dealt = List.copyOf(hand(session, 1));
+        session.split(1, legalSplit(dealt), "split-1-first");
         assertEquals("SPLITTING", state(session).get("phase"));
         assertEquals(List.of(1), state(session).get("splitSeats"));
         @SuppressWarnings("unchecked") List<Integer> hiddenOpponentSplit =
                 (List<Integer>) ((Map<?, ?>) session.viewFor(100L).get("hands")).get(1);
-        assertEquals(List.of(0, 0, 0, 0), hiddenOpponentSplit);
+        assertEquals(List.of(0, 0, dealt.get(2), dealt.get(3)), hiddenOpponentSplit);
         assertEquals(hand(session, 1), ((Map<?, ?>) session.viewFor(101L).get("hands")).get(1));
         session.delaySplit(0, "delay-seat-0");
         @SuppressWarnings("unchecked") Map<Integer, Long> extended =
@@ -307,35 +309,39 @@ class CxSessionTurnTest {
     }
 
     @Test
-    void opponentsSeeOnlyCardBacksUntilTheRoundReveal() {
+    void opponentsSeeOnlyFaceUpCardsBeforeTheRoundReveal() {
         CxSession session = bettingSession(2, 303L);
         followAll(session, "first-round");
         @SuppressWarnings("unchecked") List<Integer> opponent =
                 (List<Integer>) ((Map<?, ?>) session.viewFor(100L).get("hands")).get(1);
         assertEquals(3, opponent.size());
-        assertEquals(List.of(0, 0, 0), opponent);
+        assertEquals(List.of(0, 0, hand(session, 1).get(2)), opponent);
     }
 
     @Test
-    void nextRoundFinishesWhenOnlyOnePlayerCanAffordBaseAndMango() {
+    void nextRoundIsBlockedWhenOnlyOnePlayerCanAffordBaseAndMango() {
         CxSession settled = bettingSessionWithCarry(2, 150L, 100L);
         settled.bet(0, CxSession.BetAction.REST, 0, "rest-0");
         settled.bet(1, CxSession.BetAction.REST, 0, "rest-1");
         Map<String, Object> saved = new java.util.LinkedHashMap<>(settled.authoritativeState());
         saved.put("scores", Map.of(0, 100L, 1, 4L));
         CxSession restored = CxSession.restore(saved);
-        execute(restored, "poker.chengdu2999.continue_req", "continue-last-funded", 0, 100L, Map.of());
-        assertEquals("FINISHED", state(restored).get("phase"));
-        assertEquals(List.of(0), state(restored).get("roundSeats"));
+        var before = state(restored);
+        assertThrows(IllegalStateException.class, () -> execute(restored, "poker.chengdu2999.continue_req",
+                "continue-last-funded", 0, 100L, Map.of()));
+        assertEquals(before, state(restored));
+        assertTrue(restored.automaticNextRound().orElseThrow().settledRoundForAutomaticReadiness(Instant.now()).isEmpty());
     }
 
     @Test
     void seatedPlayerCanAdvanceSettlementWhenRoomOwnerIsOnlySpectating() {
         CxRules rules = CxRules.from(Map.of("startPlayers", 2, "roundCount", 10));
+        MutableClock clock = new MutableClock(Instant.parse("2026-09-20T00:00:00Z"));
         CxSession session = new CxSession(92990L, 999L, 299L, rules,
-                AuthoritativeTimeSource.systemUtc(), SEQUENTIAL_SEAT_SEED);
+                new AuthoritativeTimeSource(clock), SEQUENTIAL_SEAT_SEED);
         session.sit(0, 100L, 100L, "sit-0");
         session.sit(1, 101L, 100L, "sit-1");
+        open(session, clock);
         session.bet(0, CxSession.BetAction.REST, 0, "rest-0");
         session.bet(1, CxSession.BetAction.REST, 0, "rest-1");
         assertEquals("ROUND_SETTLEMENT", state(session).get("phase"));
@@ -381,21 +387,23 @@ class CxSessionTurnTest {
                 new AuthoritativeTimeSource(clock), SEQUENTIAL_SEAT_SEED);
         session.sit(0, 100L, 600L, "sit-0");
         session.sit(1, 101L, 600L, "sit-1");
+        open(session, clock);
         for (int completed = 1; completed < 10; completed++) {
-            session.bet(0, CxSession.BetAction.DROP, 0, "pre-final-drop-" + completed);
+            session.bet((completed - 1) % 2, CxSession.BetAction.DROP, 0, "pre-final-drop-" + completed);
             execute(session, "poker.chengdu2999.continue_req", "pre-final-continue-" + completed,
                     0, 100L, Map.of());
         }
         long beforeFinalAction = session.stateVersion();
 
-        session.bet(0, CxSession.BetAction.DROP, 0, "final-drop");
+        session.bet(1, CxSession.BetAction.DROP, 0, "final-drop");
 
         Map<String, Object> terminal = state(session);
         assertEquals("FINISHED", terminal.get("phase"));
-        assertEquals(now.plusSeconds(120).toEpochMilli(), terminal.get("terminalDeadlineEpochMillis"));
-        // One version for the player's bet and one for the settlement; entering
-        // terminal retention must not add a second settlement transition.
-        assertEquals(beforeFinalAction + 2, session.stateVersion());
+        assertEquals(clock.instant().plusSeconds(120).toEpochMilli(), terminal.get("terminalDeadlineEpochMillis"));
+        // A bet and its synchronous settlement form one authoritative mutation.
+        assertEquals(beforeFinalAction + 1, session.stateVersion());
+        assertEquals(2, ((Map<?, ?>) terminal.get("lastDelta")).size());
+        assertEquals(10, terminal.get("round"));
         execute(session, "poker.chengdu2999.restart_req", "restart-before-expiry", 0, 100L,
                 Map.of("carryScore", 200L));
         assertEquals(Map.of(0, 200L), state(session).get("restartCarryScores"));
@@ -417,24 +425,27 @@ class CxSessionTurnTest {
     }
 
     @Test
-    void settlementDeadlineElectsOnePlayerAndAutomaticallyStartsNextRound() {
+    void commonRoomCanAutomaticallyStartNextRoundExactlyOnce() {
         MutableClock clock = new MutableClock(Instant.parse("2026-09-23T13:00:00Z"));
         CxSession session = new CxSession(92992L, 100L, 300L,
                 CxRules.from(Map.of("startPlayers", 2, "roundCount", 10)),
                 new AuthoritativeTimeSource(clock), SEQUENTIAL_SEAT_SEED);
         session.sit(0, 100L, 600L, "sit-0");
         session.sit(1, 101L, 600L, "sit-1");
+        open(session, clock);
         session.bet(0, CxSession.BetAction.REST, 0, "rest-0");
         session.bet(1, CxSession.BetAction.REST, 0, "rest-1");
 
         Map<String, Object> settlement = state(session);
         assertEquals("ROUND_SETTLEMENT", settlement.get("phase"));
-        assertEquals(0, settlement.get("roundSettlementTriggerSeat"));
-        assertEquals(clock.instant().plusSeconds(2).toEpochMilli(),
-                settlement.get("roundSettlementDeadlineEpochMillis"));
-
+        assertEquals(-1, settlement.get("roundSettlementTriggerSeat"));
+        assertEquals(0L, settlement.get("roundSettlementDeadlineEpochMillis"));
+        var authority = session.automaticNextRound().orElseThrow();
+        var offer = authority.settledRoundForAutomaticReadiness(clock.instant()).orElseThrow();
+        assertEquals(Map.of(0,100L,1,101L), offer.originalSeats());
         clock.advance(Duration.ofSeconds(2));
-        execute(session, "poker.chengdu2999.timeout_req", "auto-next", 0, 100L, Map.of());
+        assertEquals(2, authority.advanceAfterAutomaticReadiness(offer, clock.instant()).orElseThrow().nextRound());
+        assertTrue(authority.advanceAfterAutomaticReadiness(offer, clock.instant()).isEmpty());
         assertEquals("BETTING", state(session).get("phase"));
         assertEquals(2, state(session).get("round"));
         assertEquals(0L, state(session).get("roundSettlementDeadlineEpochMillis"));
@@ -460,9 +471,9 @@ class CxSessionTurnTest {
         assertEquals(250L, ((Map<?, ?>) state(restored).get("scores")).get(1));
         assertEquals(250L, ((Map<?, ?>) state(restored).get("carryScores")).get(1));
         assertEquals(Map.of(), state(restored).get("seatRetentionDeadlineEpochMillis"));
-        assertEquals(0, state(restored).get("roundSettlementTriggerSeat"));
-        assertTrue(((Number) state(restored).get("roundSettlementDeadlineEpochMillis")).longValue()
-                > System.currentTimeMillis());
+        assertEquals(-1, state(restored).get("roundSettlementTriggerSeat"));
+        assertEquals(0L, state(restored).get("roundSettlementDeadlineEpochMillis"));
+        assertTrue(restored.automaticNextRound().orElseThrow().settledRoundForAutomaticReadiness(Instant.now()).isPresent());
     }
 
     @Test
@@ -502,7 +513,7 @@ class CxSessionTurnTest {
         clock.advance(Duration.ofSeconds(120));
         session.timeout(0, "expire-before-next-round");
         clock.advance(Duration.ofSeconds(2));
-        session.timeout(1, "start-next-round");
+        execute(session, "poker.chengdu2999.continue_req", "start-next-round", 1, 101L, Map.of());
 
         Map<String, Object> nextRound = state(session);
         assertEquals("BETTING", nextRound.get("phase"));
@@ -518,13 +529,14 @@ class CxSessionTurnTest {
     }
 
     @Test
-    void fundedSpectatorSittingDuringSettlementRestoresNextRoundSchedule() {
-        MutableClock clock = new MutableClock(Instant.parse("2026-09-24T08:00:00Z"));
+    void fundedSpectatorSittingDuringSettlementRequiresExplicitContinue() {
+        MutableClock clock = new MutableClock(Instant.now());
         CxSession live = new CxSession(93312L, 100L, 312L,
                 CxRules.from(Map.of("startPlayers", 2, "roomDurationMinutes", 30)),
                 new AuthoritativeTimeSource(clock), SEQUENTIAL_SEAT_SEED);
         live.sit(0, 100L, 600L, "sit-0");
         live.sit(1, 101L, 600L, "sit-1");
+        open(live, clock);
         live.bet(0, CxSession.BetAction.REST, 0, "rest-0");
         live.bet(1, CxSession.BetAction.REST, 0, "rest-1");
         execute(live, "poker.chengdu2999.stand_req", "stand-1", 1, 101L, Map.of());
@@ -533,14 +545,16 @@ class CxSessionTurnTest {
         saved.put("roundSettlementDeadlineEpochMillis", 0L);
         saved.put("roundSettlementTriggerSeat", -1);
         CxSession restored = CxSession.restore(saved);
-        long beforeSit = System.currentTimeMillis();
         restored.sit(2, 102L, 600L, "sit-2");
 
         assertEquals("ROUND_SETTLEMENT", state(restored).get("phase"));
-        assertEquals(0, state(restored).get("roundSettlementTriggerSeat"));
-        long deadline = ((Number) state(restored).get("roundSettlementDeadlineEpochMillis")).longValue();
-        assertTrue(deadline >= beforeSit + 2_000L);
-        assertTrue(deadline <= System.currentTimeMillis() + 2_000L);
+        assertEquals(-1, state(restored).get("roundSettlementTriggerSeat"));
+        assertEquals(0L, state(restored).get("roundSettlementDeadlineEpochMillis"));
+        assertTrue(restored.automaticNextRound().orElseThrow().settledRoundForAutomaticReadiness(Instant.now()).isEmpty());
+        execute(restored, "poker.chengdu2999.continue_req", "next-with-new-player", 0, 100L, Map.of());
+        int assigned = (int) restored.viewFor(102L).get("viewerSeat");
+        assertEquals(Set.of(0, assigned), Set.copyOf((List<?>) state(restored).get("roundSeats")));
+        assertEquals(Map.of(0, 100L, assigned, 102L), state(restored).get("players"));
     }
 
     @Test
@@ -551,6 +565,7 @@ class CxSessionTurnTest {
                 new AuthoritativeTimeSource(clock), SEQUENTIAL_SEAT_SEED);
         live.sit(0, 100L, 8L, "sit-0");
         live.sit(1, 101L, 8L, "sit-1");
+        open(live, clock);
         live.bet(0, CxSession.BetAction.REST, 0, "rest-0");
         live.bet(1, CxSession.BetAction.REST, 0, "rest-1");
 
@@ -565,7 +580,8 @@ class CxSessionTurnTest {
         execute(live, "poker.chengdu2999.rebuy_req", "rebuy-0", 0, 100L, Map.of("carryScore", 100L));
         execute(live, "poker.chengdu2999.rebuy_req", "rebuy-1", 1, 101L, Map.of("carryScore", 100L));
         assertEquals(Map.of(), state(live).get("seatRetentionDeadlineEpochMillis"));
-        assertEquals(0, state(live).get("roundSettlementTriggerSeat"));
+        assertEquals(-1, state(live).get("roundSettlementTriggerSeat"));
+        assertTrue(live.automaticNextRound().orElseThrow().settledRoundForAutomaticReadiness(clock.instant()).isPresent());
     }
 
     @Test
@@ -622,25 +638,29 @@ class CxSessionTurnTest {
     }
 
     @Test
-    void fivePlayerDropRaiseAndAllInAutoDealsFourthCardThenSplits() {
+    void sixPlayerDropRaiseAndAllInAutoDealsFourthCardThenSplits() {
         CxSession session = bettingSessionWithCarry(6, 49L, 100L);
         for (int seat = 0; seat < 6; seat++) session.bet(seat, CxSession.BetAction.FOLLOW, 0, "first-follow-" + seat);
         assertHandSizes(session, 3, 3, 3, 3, 3, 3);
 
-        session.bet(0, CxSession.BetAction.DROP, 0, "drop-0");
-        session.bet(1, CxSession.BetAction.RAISE, 6, "raise-1");
-        session.bet(2, CxSession.BetAction.DROP, 0, "drop-2");
-        session.bet(3, CxSession.BetAction.ALL_IN, 0, "all-in-3");
-        session.bet(4, CxSession.BetAction.ALL_IN, 0, "all-in-4");
-        session.bet(5, CxSession.BetAction.DROP, 0, "drop-5");
-        session.bet(1, CxSession.BetAction.ALL_IN, 0, "all-in-1");
+        int first = (int) state(session).get("currentSeat");
+        int raiser = (first + 1) % 6, third = (first + 3) % 6, fourth = (first + 4) % 6;
+        session.bet(first, CxSession.BetAction.DROP, 0, "drop-first");
+        session.bet(raiser, CxSession.BetAction.RAISE, 6, "raise");
+        session.bet((first + 2) % 6, CxSession.BetAction.DROP, 0, "drop-second");
+        session.bet(third, CxSession.BetAction.ALL_IN, 0, "all-in-third");
+        session.bet(fourth, CxSession.BetAction.ALL_IN, 0, "all-in-fourth");
+        session.bet((first + 5) % 6, CxSession.BetAction.DROP, 0, "drop-last");
+        session.bet(raiser, CxSession.BetAction.ALL_IN, 0, "all-in-raiser");
 
-        assertTurn(session, "SPLITTING", 1);
-        assertHandSizes(session, 3, 4, 3, 4, 4);
-        assertEquals(Set.of(1, 3, 4), Set.copyOf((List<Integer>) state(session).get("allInSeats")));
-        assertEquals(96, ((Map<?, ?>) state(session).get("bets")).get(1));
-        assertEquals(96, ((Map<?, ?>) state(session).get("bets")).get(3));
-        assertEquals(96, ((Map<?, ?>) state(session).get("bets")).get(4));
+        Set<Integer> survivors = Set.of(raiser, third, fourth);
+        assertEquals("SPLITTING", state(session).get("phase"));
+        assertTrue(survivors.contains(state(session).get("currentSeat")));
+        assertEquals(survivors, Set.copyOf((List<Integer>) state(session).get("allInSeats")));
+        for (int seat = 0; seat < 6; seat++) {
+            assertEquals(survivors.contains(seat) ? 4 : 3, hand(session, seat).size());
+            if (survivors.contains(seat)) assertEquals(96, ((Map<?, ?>) state(session).get("bets")).get(seat));
+        }
     }
 
     @Test
@@ -651,6 +671,7 @@ class CxSessionTurnTest {
                 new AuthoritativeTimeSource(clock), SEQUENTIAL_SEAT_SEED);
         session.sit(0, 100L, 100L, "sit-0");
         session.sit(1, 101L, 100L, "sit-1");
+        open(session, clock);
         Map<String, Object> before = state(session);
         assertThrows(IllegalStateException.class,
                 () -> execute(session, "poker.chengdu2999.timeout_req", "early", 0, 100L, Map.of()));
@@ -701,6 +722,7 @@ class CxSessionTurnTest {
         CxSession session = new CxSession(9299L, 100L, 299L, rules,
                 new AuthoritativeTimeSource(clock), SEQUENTIAL_SEAT_SEED);
         session.sit(0, 100L, 100L, "sit-0"); session.sit(1, 101L, 100L, "sit-1");
+        open(session, clock);
         followAll(session, "bet-1"); followAll(session, "bet-2"); followAll(session, "bet-3");
         assertTurn(session, "SPLITTING", 0);
         Map<String, Object> before = state(session);
@@ -731,6 +753,7 @@ class CxSessionTurnTest {
                 new AuthoritativeTimeSource(clock), SEQUENTIAL_SEAT_SEED);
         session.sit(0, 100L, 8L, "sit-0");
         session.sit(1, 101L, 8L, "sit-1");
+        open(session, clock);
         session.bet(0, CxSession.BetAction.REST, 0, "rest-0");
         session.bet(1, CxSession.BetAction.REST, 0, "rest-1");
         assertEquals("ROUND_SETTLEMENT", state(session).get("phase"));
@@ -739,12 +762,28 @@ class CxSessionTurnTest {
     }
 
     private static CxSession bettingSessionWithCarry(int players, long seed, long carryScore) {
-        CxRules rules = CxRules.from(Map.of("startPlayers", players, "roundCount", 10));
+        CxRules rules = CxRules.from(Map.of("startPlayers", players - players % 2, "roundCount", 10));
+        MutableClock clock = new MutableClock(Instant.parse("2026-09-20T00:00:00Z"));
         CxSession session = new CxSession(9000L + seed, 100L, seed, rules,
-                AuthoritativeTimeSource.systemUtc(), SEQUENTIAL_SEAT_SEED);
+                new AuthoritativeTimeSource(clock), SEQUENTIAL_SEAT_SEED);
         for (int seat = 0; seat < players; seat++) session.sit(seat, 100L + seat, carryScore, "sit-" + seat);
+        open(session, clock);
         assertTurn(session, "BETTING", 0);
         return session;
+    }
+
+    // Choose a deterministic opening banker so that the first actor is seat zero.
+    private static void open(CxSession session, MutableClock clock) {
+        var state = state(session);
+        long seed = ((Number) state.get("seed")).longValue();
+        int count = ((Map<?, ?>) state.get("players")).size();
+        long limit = clock.millis() + 60_000;
+        while (new java.util.Random(seed ^ clock.millis()).nextInt(count) != count - 1) {
+            assertTrue(clock.millis() < limit, "no matching banker for test table");
+            clock.advance(Duration.ofMillis(1));
+        }
+        CxTestTable.readyAll(session);
+        assertTurn(session, "BETTING", 0);
     }
 
     private static void assertTurn(CxSession session, String phase, int seat) {
@@ -754,8 +793,9 @@ class CxSessionTurnTest {
     }
 
     private static void followAll(CxSession session, String stage) {
-        session.bet(0, CxSession.BetAction.FOLLOW, 0, stage + "-follow-0");
-        session.bet(1, CxSession.BetAction.FOLLOW, 0, stage + "-follow-1");
+        int first = (int) state(session).get("currentSeat");
+        session.bet(first, CxSession.BetAction.FOLLOW, 0, stage + "-follow-" + first);
+        session.bet(1-first, CxSession.BetAction.FOLLOW, 0, stage + "-follow-" + (1-first));
     }
 
     private static void assertHandSizes(CxSession session, int... expected) {

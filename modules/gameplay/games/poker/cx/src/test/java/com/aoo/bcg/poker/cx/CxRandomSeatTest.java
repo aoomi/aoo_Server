@@ -100,6 +100,7 @@ class CxRandomSeatTest {
         right.sit(7, 102L, 100L, "second");
         differentDeck.sit(7, 101L, 100L, "first");
         differentDeck.sit(7, 102L, 100L, "second");
+        for (var table : List.of(left, right, differentDeck)) CxTestTable.readyAll(table);
         assertEquals("BETTING", left.authoritativeState().get("phase"));
         assertEquals("BETTING", right.authoritativeState().get("phase"));
         assertEquals(left.authoritativeState().get("deck"), right.authoritativeState().get("deck"));
@@ -118,12 +119,14 @@ class CxRandomSeatTest {
         for (long player = 101L; player < 105L; player++) {
             original.sit(0, player, 100L, "sit-" + player);
         }
+        CxTestTable.readyAll(original);
         Map<String, Object> live = original.authoritativeState();
         @SuppressWarnings("unchecked")
         List<Integer> joinOrder = (List<Integer>) live.get("seatJoinOrder");
         assertEquals(4, joinOrder.size());
         List<Integer> turnOrder = new ArrayList<>(joinOrder);
         turnOrder.sort(Integer::compareTo);
+        java.util.Collections.rotate(turnOrder, -turnOrder.indexOf(live.get("currentSeat")));
         for (int seat : turnOrder) {
             original.bet(seat, CxSession.BetAction.REST, 0, "rest-" + seat);
         }
@@ -140,7 +143,7 @@ class CxRandomSeatTest {
         CxSession recovered = CxSession.restore(shuffled);
         assertEquals(joinOrder, recovered.authoritativeState().get("seatJoinOrder"));
 
-        int trigger = ((Number) settled.get("roundSettlementTriggerSeat")).intValue();
+        int trigger = joinOrder.getFirst();
         long player = ((Number) originalPlayers.get(trigger)).longValue();
         GameCommandRequest next = new GameCommandRequest("poker.chengdu2999.continue_req", "next-round",
                 original.stateVersion() + 1, 9105L, 0, CxRules.VERSION,
