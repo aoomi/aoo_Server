@@ -36,6 +36,7 @@ public final class XmlRoomConfigurationSnapshot {
                 + " OR " + com.aoo.bcg.gamespi.ChengduPdkIdentity.VARIANTS.stream()
                     .map(id->at(alias,id.gameId(),id.version())).collect(java.util.stream.Collectors.joining(" OR "))
                 + " OR " + at(alias, 2001, "chengdu2001-v1.0.0") + " OR " + at(alias, 2003, "liangshan2003-v1.0.0")
+                + " OR " + at(alias, 2999, "cx-v1.0.0")
                 + " OR " + at(alias, 3000, "jintang3000-v1.0.0") + ")";
     }
     private static String at(String alias, int id, String version) {

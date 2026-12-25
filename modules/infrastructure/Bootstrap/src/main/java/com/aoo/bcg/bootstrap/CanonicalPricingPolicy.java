@@ -189,13 +189,8 @@ final class CanonicalPricingPolicy {
         }
 
         Selection select(Map<String, Object> rules, Map<String, Object> defaults) {
-            if ("chengdu2999".equals(gameCode) && rules.containsKey("settlementMode")) {
-                var config=com.aoo.bcg.poker.cx.CxRules.forCreation(rules);
-                var projected=new java.util.LinkedHashMap<>(rules);
-                projected.put(config.endMode()==com.aoo.bcg.poker.cx.CxRules.EndMode.PLAYER_TIME
-                        ?"roomDurationMinutes":"roundCount",config.endValue());
-                rules=projected;
-            }
+            if ("chengdu2999".equals(gameCode))
+                throw new IllegalStateException("CX prices are available only from XML table 7999");
             boolean hasRounds = rules.containsKey("roundCount");
             boolean hasDuration = rules.containsKey("roomDurationMinutes");
             if (hasRounds == hasDuration) throw new IllegalArgumentException("exactly one room end dimension is required");

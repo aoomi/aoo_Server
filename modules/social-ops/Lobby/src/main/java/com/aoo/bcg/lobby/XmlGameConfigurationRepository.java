@@ -170,6 +170,12 @@ public final class XmlGameConfigurationRepository {
                 .filter(g->compatible(clientVersion,g.compatibilityFloor())).map(Game::catalog).toList();
     }
     /** A create-route selection comes from the configured workbook, not a reserved numeric range. */
+    public static boolean xmlOpening(XmlGameConfigurationRepository xml,long id,String version){
+        boolean active=xml!=null&&xml.selects(id,version);
+        if(id==2999 && (!active || !CxXmlRules.matches(id,xml.games.get(id).catalog().get("gameCode"),version)))
+            throw new HallError(503,"CX_XML_RULES_UNAVAILABLE","扯旋玩法配置未启用或版本不匹配");
+        return active;
+    }
     public boolean selects(long gameId, String playVersion) {
         Game game = games.get(gameId);
         return game != null && game.playVersion().equals(playVersion);
@@ -266,6 +272,10 @@ public final class XmlGameConfigurationRepository {
                     ||integer(policy,"scorePerStep")<=0||integer(policy,"roomCardNum")<0
                     ||!Set.of("0","1").contains(required(policy,"freePeriodExempt")))
                 throw invalid("invalid CX carry policy");
+            if(policy.hasAttribute("freeStart")||policy.hasAttribute("freeEnd")){
+                var start=java.time.Instant.parse(required(policy,"freeStart"));
+                if(!start.isBefore(java.time.Instant.parse(required(policy,"freeEnd"))))throw invalid("invalid CX free period");
+            }
             return loadNative(mapping,old,groups,rules,sharedOpening,new TreeMap<>(attributes(policy)));
         }
         if(ChessGroupConfiguration.FORMAT.equals(mapping.getAttribute("format")))return ChessGroupConfiguration.load(root,mapping,groups,rules,json,sharedOpening);
@@ -440,7 +450,7 @@ public final class XmlGameConfigurationRepository {
         Map<String,Object> ui=new LinkedHashMap<>();ui.put("fields",fields);ui.put("roomRuleSourceHash",sourceHash);ui.put("configurationSource","NEWSERVER_XML");ui.put("unavailableRules",unavailable);
         for(String key:List.of("bundle","scene","smallSettleTemplate","bigSettleTemplate"))ui.put(key,required(mapping,key));
         Map<String,Object> config=new LinkedHashMap<>(catalog);config.put("rules",schema);config.put("ui",ui);config.put("sourceHash",sourceHash);config.put("runtimeDefaults",runtimeDefaults);
-        if(cx)config.put("carryPolicy",carryPolicy);
+        if(cx){config.put("carryPolicy",carryPolicy);ui.put("carryPolicy",carryPolicy);}
         config.put("components",json.readValue(required(mapping,"componentsJson"),Object.class));
         if(!(config.get("components") instanceof List<?>))throw invalid("componentsJson must be an array");
         String bundleHash=required(mapping,"bundleHash");if(!bundleHash.matches("[0-9a-f]{64}"))throw invalid("bundleHash must be SHA-256");

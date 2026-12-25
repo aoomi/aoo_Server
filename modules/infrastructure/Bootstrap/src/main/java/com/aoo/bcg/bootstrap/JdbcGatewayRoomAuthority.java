@@ -3313,7 +3313,7 @@ public Map<String, Object> join(Map<String, Object> command) {
             long roomId, int expectedGameId, String expectedPlayVersion, String providerGameCode) {
         Objects.requireNonNull(dataSource, "dataSource");
         Objects.requireNonNull(json, "json");
-        if(com.aoo.bcg.lobby.XmlGameConfigurationRepository.enabled()&&com.aoo.bcg.lobby.XmlGameConfigurationRepository.isPinnedXmlIdentity(expectedGameId,providerGameCode,expectedPlayVersion))return loadXmlHallRuleProjection(dataSource,json,roomId,expectedGameId,expectedPlayVersion,providerGameCode);
+        if((expectedGameId==2999||com.aoo.bcg.lobby.XmlGameConfigurationRepository.enabled())&&com.aoo.bcg.lobby.XmlGameConfigurationRepository.isPinnedXmlIdentity(expectedGameId,providerGameCode,expectedPlayVersion))return loadXmlHallRuleProjection(dataSource,json,roomId,expectedGameId,expectedPlayVersion,providerGameCode);
         String sql = """
                 SELECT h.game_id,h.play_version,h.release_id,h.index_generation,
                        h.classification_region_code,h.rules_json,g.game_code,

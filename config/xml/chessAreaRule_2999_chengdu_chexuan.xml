@@ -1,7 +1,7 @@
 ﻿<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <objects>
   <sample sid="29990001" key="29990001" rule="52990105|52990107|52990113" isCheckBox="0" defaultIndex="0" show="1" text="全桌统一结算局数" />
-  <sample sid="29990002" key="29990002" rule="52990201|52990202|52990203|52990204|52990205|52990206" isCheckBox="0" defaultIndex="0" show="1" text="8人房2人开始|8人房4人开始|8人房6人开始|10人房2人开始|10人房4人开始|10人房6人开始" />
+  <sample sid="29990002" key="29990002" rule="52990201|52990202|52990203" isCheckBox="0" defaultIndex="0" show="1" text="8人房2人开始|8人房4人开始|8人房6人开始" />
   <sample sid="29990003" key="29990003" rule="52991001|52991002|52991003" isCheckBox="0" defaultIndex="0" show="1" text="个人结算时间(30/45/60分钟)" />
   <sample sid="29990004" key="29990004" rule="52997401|52997402|52997403" isCheckBox="0" defaultIndex="0" show="1" text="最大操作时间(10/15/30秒)" />
   <sample sid="29990005" key="29990005" rule="52991102|52991101|52991103" isCheckBox="0" defaultIndex="0" show="1" text="输可站起|都可站起|都不可站起" />
@@ -25,4 +25,6 @@
   <sample sid="29990024" key="29990024" rule="52992801|52992802" isCheckBox="0" defaultIndex="0" show="1" text="梯番|滚番" />
   <sample sid="29990025" key="29990025" rule="52997901" isCheckBox="0" defaultIndex="0" show="1" text="自动化流程" />
   <sample sid="29990026" key="29990026" rule="52990105|52990107|52990113" isCheckBox="0" defaultIndex="0" show="1" text="个人结算局数" />
+  <sample sid="29990027" key="29990027" rule="52999801" isCheckBox="0" defaultIndex="0" show="1" text="芒果分数" />
+  <sample sid="29990028" key="29990028" rule="52999802" isCheckBox="0" defaultIndex="0" show="1" text="发招分数" />
 </objects>

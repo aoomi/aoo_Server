@@ -118,7 +118,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
                         throw new com.aoo.bcg.gateway.RoomAuthorityBusinessError(denied.status(),denied.code(),denied.getMessage());
                     }
                 }
-                var carryBatch=carryPort.stage(connection,room,request);
+                var carryBatch=carryPort.stage(connection,room,request,billingBound);
                 state=authority.authoritativeState();
                 if (expectedIdentity != null) {
                     if (stateVersion != Math.addExact(expectedIdentity.stateVersion(), 1L)

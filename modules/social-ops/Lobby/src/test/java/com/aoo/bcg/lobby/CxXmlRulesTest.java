@@ -30,6 +30,11 @@ class CxXmlRulesTest {
     @Test void activeCatalogNormalizesAllThreeModesAlongsideMahjongAndPdk() {
         var repo=new XmlGameConfigurationRepository(xml(),xml().resolve("chessGame_1_allgame.xml"),new ObjectMapper());
         var game=repo.require(2999,"CN-51-01","cx-v1.0.0","3.8.8");
+        assertTrue(XmlGameConfigurationRepository.xmlOpening(repo,2999,"cx-v1.0.0"));
+        assertThrows(RuntimeException.class,()->XmlGameConfigurationRepository.xmlOpening(null,2999,"cx-v1.0.0"));
+        assertThrows(RuntimeException.class,()->XmlGameConfigurationRepository.xmlOpening(repo,2999,"stale"));
+        assertFalse(XmlGameConfigurationRepository.xmlOpening(null,1001,"mahjong1001-v1.0.0"));
+        assertTrue(XmlRoomConfigurationSnapshot.roomVersionSql("h").contains("h.game_id=2999"));
         assertEquals("ROOM_ROUNDS",repo.normalize(game,Map.of()).get("settlementMode"));
         assertEquals(45,repo.normalize(game,Map.of("cxCycle","PLAYER_TIME:45")).get("playerDurationMinutes"));
         assertEquals(20,repo.normalize(game,Map.of("cxCycle","PLAYER_ROUNDS:20")).get("playerRoundCount"));

@@ -61,10 +61,18 @@ final class CxXmlRules {
         int checked=Integer.parseInt(groups.get(29990007).getAttribute("defaultIndex"));
         out.add(Map.of("key","cxFeatures","label","玩法","control","checkbox","options",features,
                 "defaultValue",checked<0?List.of():List.of(features.get(checked).get("value")),"order",out.size()));
-        for(var key:List.of("mangoScore","openingBet"))
-            out.add(Map.of("key",key,"label",key.equals("mangoScore")?"芒果分数":"发招分数",
-                "control","number","defaultValue",3,"min",0,"max",100000,"order",out.size()));
-        defaults.put("maxPlayers",8);
+        for(int group:List.of(27,28)){
+            int id=ids(groups,group)[0];
+            var bounds=array(definitions,id);
+            if(bounds.length!=3 || bounds[1]<0 || bounds[0]<bounds[1] || bounds[0]>bounds[2])
+                throw new IllegalArgumentException("invalid CX score bounds");
+            out.add(Map.of("key",group==27?"mangoScore":"openingBet","label",definitions.get(id).getAttribute("memo"),
+                    "control","number","defaultValue",bounds[0],"min",bounds[1],"max",bounds[2],"order",out.size()));
+        }
+        int capacity=first(groups,definitions,2)[0];
+        if(capacity!=8||selected(groups,definitions,14)!=1||selected(groups,definitions,19)!=1)
+            throw new IllegalArgumentException("CX requires eight seats, spectator entry and automatic readiness");
+        defaults.put("maxPlayers",capacity);
         defaults.put("spectatorEntry",true);
         defaults.put("autoReady",true);
         defaults.put("seatRetentionSeconds",first(groups,definitions,15)[0]);
@@ -114,6 +122,10 @@ final class CxXmlRules {
     private static Map<String,Object> option(Object value,String label){return Map.of("value",value,"label",label);}
     private static int[] ids(Map<Integer,Element> groups,int group){
         return numbers(groups.get(29990000+group).getAttribute("rule"));
+    }
+    private static int selected(Map<Integer,Element> groups,Map<Integer,Element> definitions,int group){
+        int index=Integer.parseInt(groups.get(29990000+group).getAttribute("defaultIndex"));
+        return array(definitions,ids(groups,group)[index])[0];
     }
     private static int[] first(Map<Integer,Element> groups,Map<Integer,Element> definitions,int group){
         return array(definitions,ids(groups,group)[0]);

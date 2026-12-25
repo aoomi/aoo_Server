@@ -32,6 +32,7 @@ final class JdbcRoomBillingLifecyclePort implements LobbyRoomCreateSaga.BillingP
         charges=payer.createCoordinator(source,new JdbcBillingService(source,ids,clock),new JdbcRoomCostPolicyRepository(source,false,this::xmlPrice),clock);
     }
     private JdbcRoomCostPolicyRepository.XmlPolicy xmlPrice(RoomChargeOperation operation){
+        if(operation.gameId()==2999)return new CxXmlPricing(xmlConfiguration,clock).load(operation);
         if(xmlConfiguration==null||!xmlConfiguration.selects(operation.gameId(),operation.playVersion()))return null;
         var game=xmlConfiguration.require(operation.gameId(),operation.regionCode(),operation.playVersion(),"999999.0.0");
         if(!game.configuration().containsKey("xmlGroupData"))return null;
@@ -80,7 +81,7 @@ final class JdbcRoomBillingLifecyclePort implements LobbyRoomCreateSaga.BillingP
         return Base64.getUrlEncoder().withoutPadding().encodeToString(hash.digest());
     }catch(Exception e){throw new IllegalStateException(e);}}
     private Map<String,Object> publishedSchema(Connection c,LobbyRoomCreateSaga.Command command,AuthorityReference a)throws Exception{
-        if(xmlConfiguration!=null&&xmlConfiguration.selects(command.gameId(),command.playVersion())){
+        if(XmlGameConfigurationRepository.xmlOpening(xmlConfiguration,command.gameId(),command.playVersion())){
             var game=xmlConfiguration.require(command.gameId(),a.classificationRegionCode(),command.playVersion(),command.clientVersion());
             var config=game.configuration();
             if(((Number)config.get("releaseId")).longValue()!=a.releaseId()||((Number)config.get("indexGeneration")).longValue()!=a.indexGeneration()

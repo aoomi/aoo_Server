@@ -49,6 +49,25 @@ public final class JdbcRoomCostPolicyRepository {
             RoomBillingSourceBinding.AuthorityReference authority)throws SQLException {
         Objects.requireNonNull(connection);Objects.requireNonNull(operation);
         if(isolatedTestProfile)requireIsolated(connection);
+        if(operation.gameId()==2999){
+            if(!"cx-v1.0.0".equals(operation.playVersion())||xmlPolicies==null)
+                throw new IllegalArgumentException("CX XML pricing required");
+            var xml=Objects.requireNonNull(xmlPolicies.load(operation),"missing CX XML price");
+            var price=Objects.requireNonNull(xml.policy());
+            if(price.publicationId()<=0||price.policyVersion()<=0||price.unitCost()<0||price.amount()<0
+                    ||price.tierMinor()<=0||!"ROOM_CARD".equals(price.currency())
+                    ||price.contentHash()==null||!price.contentHash().matches("[0-9a-f]{64}")
+                    ||xml.runtimeSourceHash()==null||!xml.runtimeSourceHash().matches("[0-9a-f]{64}")
+                    ||price.refundRef()==null||price.refundRef().isBlank()
+                    ||price.amount()==0&&(price.freeRef()==null||price.freeRef().isBlank())
+                    ||publicationId!=null&&publicationId!=price.publicationId()
+                    ||authority!=null&&(authority.releaseId()!=price.publicationId()
+                        ||authority.indexGeneration()!=price.policyVersion()
+                        ||!authority.runtimeSourceHash().equals(xml.runtimeSourceHash())
+                        ||!authority.classificationRegionCode().equals(operation.regionCode())))
+                throw new IllegalArgumentException("CX XML pricing revision mismatch");
+            return price;
+        }
         PlayRegistry registry=loadRegistry(connection,operation);
         if(publicationId!=null&&publicationId.longValue()!=registry.releaseId())
             throw new IllegalArgumentException("billing publication is not active for play code");

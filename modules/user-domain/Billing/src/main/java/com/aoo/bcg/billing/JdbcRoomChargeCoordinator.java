@@ -145,11 +145,23 @@ public final class JdbcRoomChargeCoordinator {
         }
         return null;
     }
+    /** Use the same fenced transaction as the native seat command and carry receipt. */
+    public Charge reserveCxCarry(Connection connection,RoomCarryReceipt.Original original,
+                                 RoomBillingSourceBinding.AuthorityReference authority)throws SQLException {
+        requireCallerTransaction(connection);
+        var operation=original.operation();
+        if(operation.gameId()!=2999||operation.kind()!=RoomChargeOperation.Kind.CARRY)
+            throw new IllegalArgumentException("CX carry required");
+        return reserveAt(connection,operation,original.subject(),null,Objects.requireNonNull(authority),null);
+    }
     private Charge reserveAt(Connection connection,RoomChargeOperation operation,Subject subject,
             RoomBillingSourceBinding.BoundIntent bound,RoomBillingSourceBinding.AuthorityReference authority,RoomAaCreation.PolicyIdentity creationPolicy)throws SQLException {
         Charge original=lockExistingOrVerifyPayer(connection,operation,subject,bound);
         if(original!=null)return original;
-        var policy=creationPolicy!=null?policies.loadAtPublication(connection,operation,authority,clock.instant(),creationPolicy.publicationId()):bound==null?policies.load(connection,operation):policies.load(connection,bound,clock.instant());
+        var policy=creationPolicy!=null?policies.loadAtPublication(connection,operation,authority,clock.instant(),creationPolicy.publicationId())
+                :bound!=null?policies.load(connection,bound,clock.instant())
+                :authority!=null?policies.load(connection,operation,authority,clock.instant())
+                :policies.load(connection,operation);
         if(creationPolicy!=null&&(!creationPolicy.snapshot().equals(policy)||!creationPolicy.policyKey().equals(RoomChargeOperation.hash(operation.gameId(),operation.playVersion(),operation.regionCode(),operation.kind(),operation.context(),operation.playerCount(),operation.measureKind(),operation.measureValue(),operation.payerMode(),0L))))
             throw new IllegalArgumentException("AA creation policy identity conflict");
         String debit=policy.amount()==0?null:"rcd:"+operation.operationKey();

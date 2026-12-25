@@ -14,12 +14,13 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
-/** Native facts and durable byte proofs. This port cannot create a CARRY charge. */
+/** Native carry facts, fenced XML pricing for CX and durable byte proofs. */
 final class JdbcCarryParticipationPort {
     private final DataSource source;
     private final ObjectMapper json;
     private final JdbcRoomCarryReceiptRepository receipts;
     private volatile JdbcRoomCarryRefundConsumer consumer;
+    private JdbcRoomChargeCoordinator cxCharges;
     private final Map<Long,Gate> gates=new ConcurrentHashMap<>();
     private static final class Gate {
         final ReentrantReadWriteLock lock=new ReentrantReadWriteLock();
@@ -34,8 +35,10 @@ final class JdbcCarryParticipationPort {
     }
     void configureCharges(LongSupplier ids,Clock clock) {
         if(consumer!=null)throw new IllegalStateException("carry consumer already configured");
-        consumer=new JdbcRoomCarryRefundConsumer(receipts,new JdbcRoomChargeCoordinator(source,
-                new JdbcBillingService(source,ids,clock),new JdbcRoomCostPolicyRepository(source,false),clock));
+        var xml=com.aoo.bcg.lobby.XmlGameConfigurationRepository.configured(json);
+        cxCharges=new JdbcRoomBillingPayerResolver(json).createCoordinator(source,new JdbcBillingService(source,ids,clock),
+                new JdbcRoomCostPolicyRepository(source,false,new CxXmlPricing(xml,clock)),clock);
+        consumer=new JdbcRoomCarryRefundConsumer(receipts,cxCharges);
     }
     private Gate gate(long room){return gates.computeIfAbsent(room,k->new Gate());}
     void requireAvailable(long room) {
@@ -81,6 +84,10 @@ final class JdbcCarryParticipationPort {
         }
     }
     Staged stage(Connection c,GameRoomHandle room,GameCommandRequest command)throws Exception {
+        return stage(c,room,command,null);
+    }
+    Staged stage(Connection c,GameRoomHandle room,GameCommandRequest command,
+                 RoomBillingSourceBinding.BoundIntent roomCharge)throws Exception {
         if(!(room.requireAuthoritativeSession() instanceof CarryBillingEffectSource nativeSource))return null;
         var nativeBatch=nativeSource.pendingCarryEffects();if(nativeBatch.effects().isEmpty())return null;
         var identity=Objects.requireNonNull(room.runtimeIdentity());
@@ -118,7 +125,21 @@ final class JdbcCarryParticipationPort {
                 }
             }
         }
-        if(prior==null)receipts.stageBatch(c,batch);
+        if(prior==null){
+            if(room.gameId()==2999 && room.requireAuthoritativeSession() instanceof com.aoo.bcg.poker.cx.CxSession
+                    && room.requireAuthoritativeSession().authoritativeState().containsKey("cxTable")){
+                for(var effect:effects){
+                    if(effect.stage()!=RoomCarryReceipt.Stage.REQUESTED||effect.attempt().amount()==0)continue;
+                    var attempt=effect.attempt();
+                    if(command==null||attempt.nativeActorId()!=Long.parseLong(command.authenticatedUserId())
+                            ||!commandHash(command).equals(attempt.requestHash())||roomCharge==null||cxCharges==null)
+                        throw new IllegalStateException("CX authenticated carry billing required");
+                    var original=CxXmlPricing.original(attempt,roomCharge);
+                    receipts.bindOriginal(c,attempt,original,(tx,a,o)->cxCharges.reserveCxCarry(tx,o,roomCharge.authority()));
+                }
+            }
+            receipts.stageBatch(c,batch);
+        }
         nativeSource.acknowledgeCarryEffects(nativeBatch.throughOrdinal(),nativeBatch.hash());
         return new Staged(batch,nativeBatch.hash(),command,prior);
     }
