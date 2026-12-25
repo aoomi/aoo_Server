@@ -24,12 +24,22 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Listener-free use of the exact factory consumed by the two production assemblies. */
 public final class JdbcCarryParticipationPortTest {
-    static final Path ROOT=Path.of("/Users/aoo/Code/Game/BCG/Aoo");
-    static final String PLAY="cx-v1.0.0",SOURCE="b".repeat(64);
+    static Path serverRoot() {
+        Path root=Path.of("").toAbsolutePath();
+        while(root!=null&&!Files.isDirectory(root.resolve("database/migrations"))) root=root.getParent();
+        return Objects.requireNonNull(root);
+    }
+    static final Path ROOT=serverRoot();
+    static final XmlGameConfigurationRepository XML=new XmlGameConfigurationRepository(
+            ROOT.resolve("config/xml"),ROOT.resolve("config/xml/chessGame_1_allgame.xml"),new ObjectMapper());
+    static final XmlGameConfigurationRepository.Game GAME=XML.require(2999,null,"cx-v1.0.0","3.8.8");
+    static final long RELEASE=((Number)GAME.configuration().get("releaseId")).longValue();
+    static final long INDEX=((Number)GAME.configuration().get("indexGeneration")).longValue();
+    static final String PLAY="cx-v1.0.0",SOURCE=GAME.sourceHash();
     static final Clock CLOCK=Clock.fixed(Instant.parse("2026-10-17T00:00:00Z"),ZoneOffset.UTC);
     static final ObjectMapper JSON=new ObjectMapper().findAndRegisterModules();
     static void ddl(Connection c,String name)throws Exception {
-        RunScript.execute(c,new StringReader(Files.readString(ROOT.resolve("server/database/migrations/"+name))));
+        RunScript.execute(c,new StringReader(Files.readString(ROOT.resolve("database/migrations/"+name)).replace(" JSON "," CLOB ")));
     }
     static void sql(JdbcDataSource d,String text)throws Exception {try(var c=d.getConnection();var s=c.createStatement()){s.execute(text);}}
     static long count(JdbcDataSource d,String table)throws Exception {try(var c=d.getConnection();var q=c.createStatement();var row=q.executeQuery("SELECT COUNT(*) FROM "+table)){assertTrue(row.next());return row.getLong(1);}}
@@ -38,27 +48,20 @@ public final class JdbcCarryParticipationPortTest {
         var d=new JdbcDataSource();d.setURL("jdbc:h2:mem:carry_frame_"+UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=1000");
         try(var c=d.getConnection();var s=c.createStatement()) {
             // The old application resource omits columns consumed by the current SagaStore.
-            String schema=Files.readString(ROOT.resolve("server/database/bootstrap/current-schema.sql"));
+            String schema=Files.readString(ROOT.resolve("database/bootstrap/current-schema.sql"));
             var match=java.util.regex.Pattern.compile("CREATE TABLE `aoo_room_create_saga` \\([\\s\\S]*?;").matcher(schema);assertTrue(match.find());
-            String block=match.group();RunScript.execute(c,new StringReader(block.substring(0,block.indexOf(" ENGINE="))+";"));
+            // H2 treats a bound JSON string as a quoted scalar. Preserve the JSON document as text.
+            String block=match.group().replace(" JSON "," CLOB ");RunScript.execute(c,new StringReader(block.substring(0,block.indexOf(" ENGINE="))+";"));
             for(String migration:List.of("V20261017_01__room_card_billing_intent_journal.sql","V20261017_02__room_billing_subject_source_binding.sql","V20261017_03__room_billing_business_outcome_receipt.sql"))ddl(c,migration);
             s.execute("CREATE TABLE aoo_currency_catalog(currency_code VARCHAR PRIMARY KEY,scope_type VARCHAR,status VARCHAR)");
             s.execute("INSERT INTO aoo_currency_catalog VALUES('ROOM_CARD','GLOBAL','ACTIVE')");
             s.execute("CREATE TABLE aoo_currency_balance(player_id BIGINT,currency VARCHAR,currency_scope_id BIGINT,balance BIGINT,version BIGINT,updated_at TIMESTAMP,PRIMARY KEY(player_id,currency,currency_scope_id))");
             for(long actor:new long[]{107,108,117,118})s.execute("INSERT INTO aoo_currency_balance VALUES("+actor+",'ROOM_CARD',0,500,0,CURRENT_TIMESTAMP)");
             s.execute("CREATE TABLE aoo_ledger(ledger_id BIGINT PRIMARY KEY,business_id VARCHAR UNIQUE,player_id BIGINT,currency VARCHAR,currency_scope_id BIGINT,delta BIGINT,balance_after BIGINT,reason_code VARCHAR,entry_status VARCHAR,channel_code VARCHAR,created_at TIMESTAMP)");
-            s.execute("CREATE TABLE aoo_room_cost_publication(publication_id BIGINT PRIMARY KEY,environment VARCHAR)");s.execute("INSERT INTO aoo_room_cost_publication VALUES(1,'PRODUCTION')");
-            ddl(c,"V20261016_91__room_card_pricing_publication_provenance.sql");
-            s.execute("CREATE TABLE aoo_room_cost_active(pointer_name VARCHAR PRIMARY KEY,publication_id BIGINT)");s.execute("INSERT INTO aoo_room_cost_active VALUES('roomcard',1)");
-            s.execute("CREATE TABLE aoo_room_cost_policy(publication_id BIGINT,policy_version BIGINT,content_hash VARCHAR,cost_minor BIGINT,currency_code VARCHAR,free_policy_ref VARCHAR,refund_policy_ref VARCHAR,tier_minor BIGINT,round_count BIGINT,game_id BIGINT,play_version VARCHAR,region_code VARCHAR,measure_kind VARCHAR,measure_value INT,player_count INT,payer_mode VARCHAR,billing_kind VARCHAR,billing_context VARCHAR,status VARCHAR,confirmation_status VARCHAR)");
+
             s.execute("CREATE TABLE aoo_room_billing_reservation(request_id VARCHAR PRIMARY KEY,account_id BIGINT,room_id BIGINT,currency_code VARCHAR,amount BIGINT,state VARCHAR,created_at TIMESTAMP,updated_at TIMESTAMP,billing_operation_key VARCHAR UNIQUE,command_hash VARCHAR,actor_id BIGINT,room_attempt VARCHAR,billing_kind VARCHAR,billing_unit VARCHAR,policy_publication_id BIGINT,policy_snapshot VARCHAR,debit_business_id VARCHAR,refunded_minor BIGINT DEFAULT 0,confirmation_id VARCHAR,confirmation_hash VARCHAR)");
             s.execute("CREATE TABLE aoo_room_billing_refund(refund_id VARCHAR PRIMARY KEY,request_id VARCHAR,command_hash VARCHAR,amount BIGINT,credit_business_id VARCHAR,evidence_json VARCHAR,created_at TIMESTAMP)");
-            s.execute("CREATE TABLE aoo_game_release(release_id BIGINT PRIMARY KEY,game_id BIGINT,play_version VARCHAR,source_hash VARCHAR,status VARCHAR)");
-            s.execute("CREATE TABLE aoo_compiled_index_active(game_id BIGINT,region_code VARCHAR,play_version VARCHAR,index_generation BIGINT,release_id BIGINT)");
-            s.execute("CREATE TABLE aoo_compiled_room_create_index(game_id BIGINT,region_code VARCHAR,play_version VARCHAR,index_generation BIGINT,release_id BIGINT,rule_validator CLOB,lifecycle_state VARCHAR)");
-            s.execute("INSERT INTO aoo_game_release VALUES(11,2999,'"+PLAY+"','"+SOURCE+"','ACTIVE')");s.execute("INSERT INTO aoo_compiled_index_active VALUES(2999,'CN-51-01','"+PLAY+"',12,11)");
-            String validator=JSON.writeValueAsString(Map.of("roomMeasureKind","ROUND_COUNT","fields",List.of(Map.of("key","roundCount","defaultValue",10),Map.of("key","maxPlayers","defaultValue",4),Map.of("key","payerMode","defaultValue","OWNER"))));
-            try(var q=c.prepareStatement("INSERT INTO aoo_compiled_room_create_index VALUES(2999,'CN-51-01',?,12,11,?,'ACTIVE')")){q.setString(1,PLAY);q.setString(2,validator);q.executeUpdate();}
+
             s.execute("CREATE TABLE aoo_club_member(club_id BIGINT,player_id BIGINT,member_role VARCHAR,member_status VARCHAR)");
             s.execute("INSERT INTO aoo_club_member VALUES(1,117,'MEMBER','ACTIVE'),(1,107,'OWNER','ACTIVE'),(2,108,'OWNER','ACTIVE')");
             s.execute("CREATE TABLE aoo_club_state(club_id BIGINT PRIMARY KEY,state_json CLOB)");
@@ -66,30 +69,22 @@ public final class JdbcCarryParticipationPortTest {
             Map<String,Object> club=Map.of("id",1,"name","synthetic source","status","ACTIVE","members",Map.of("107","OWNER","117","MEMBER"),"templates",List.of(template),"settings",Map.of("templateScope.1",templateScope,"unionId",5,"unionOwnerClubId",2,"unionOwnerId",108));
             Map<String,Object> unionOwner=Map.of("id",2,"name","synthetic owner","status","ACTIVE","members",Map.of("108","OWNER"),"settings",Map.of("unionId",5,"unionOwnerClubId",2,"unionOwnerId",108));
             try(var q=c.prepareStatement("INSERT INTO aoo_club_state VALUES(?,?)")){q.setLong(1,1);q.setString(2,JSON.writeValueAsString(club));q.executeUpdate();q.setLong(1,2);q.setString(2,JSON.writeValueAsString(unionOwner));q.executeUpdate();}
-            for(String context:List.of("HALL","CLUB","UNION")) {
-                String payer=context.equals("HALL")?"OWNER":context;
-                s.execute("INSERT INTO aoo_room_cost_policy VALUES(1,1,'"+"a".repeat(64)+"',100,'ROOM_CARD',NULL,'refund-proof',0,0,2999,'"+PLAY+"','CN-51-01','ROUND_COUNT',10,4,'"+payer+"','FIXED','"+context+"','ACTIVE','CONFIRMED')");
-                var identity=new RoomCardPricingImportValidator.IdentityKey(2999,"chengdu2999",PLAY,"CN-51-01");
-                var priceKey=new RoomCardPricingImportValidator.PriceKey(identity,"FIXED",context,4,"ROUND_COUNT",10,payer,0);
-                c.setAutoCommit(false);
-                new JdbcRoomCardPricingProvenanceRepository().save(c,new RoomCardPricingProvenance(1,RoomCardPricingProvenance.policyKey(priceKey),"fixture-v1","a".repeat(64),"c".repeat(64),new RoomCardPricingImportValidator.SourceBinding(RoomCardPricingImportValidator.SourceClass.CURRENT_PUBLISHED,11,12,SOURCE),null,null,null,false));
-                c.commit();c.setAutoCommit(true);
-            }
+
         }
         for(String t:List.of("aoo_ledger","aoo_room_billing_reservation","aoo_room_billing_intent_journal","aoo_room_billing_source_binding","aoo_room_billing_business_receipt"))assertEquals(0,count(d,t));
         return d;
     }
-    static LobbyRoomCreateSaga.Command command(JdbcDataSource d,long authenticated,boolean club,boolean trusted,String payer)throws Exception {
+    static LobbyRoomCreateSaga.Command command(JdbcDataSource d,long authenticated,boolean club,boolean trusted)throws Exception {
         Map<String,Object> body=new LinkedHashMap<>();body.put("roomId",9001);body.put("gameId",2999);body.put("playVersion",PLAY);body.put("clientVersion","3.8.8");body.put("stateVersion",1);
-        body.put("ruleRevision",Map.of("classificationRegionCode","CN-51-01","releaseId",11L,"indexGeneration",12L,"sourceHash",SOURCE));
-        body.put("rules",Map.of("roundCount",10,"maxPlayers",4,"payerMode",payer));body.put("scope",club?Map.of("type","CLUB","clubId",1,"templateCode","test-template-1"):Map.of("type","PERSONAL"));
+        body.put("ruleRevision",Map.of("classificationRegionCode","CN-51-01","releaseId",RELEASE,"indexGeneration",INDEX,"sourceHash",SOURCE));
+        body.put("rules",Map.of("cxCycle","ROOM_ROUNDS:10"));body.put("scope",club?Map.of("type","CLUB","clubId",1,"templateCode","test-template-1"):Map.of("type","PERSONAL"));
         body.put("ownerId",9999);body.put("payerId",9999); // untrusted fields cannot select the charging identity
         var parsed=LobbyRoomCreateSaga.Command.parse(authenticated,"entry-authenticated-request-0001",body,trusted?LobbyRoomCreateSaga.CreationOrigin.CLUB_TEMPLATE_ENTRY:LobbyRoomCreateSaga.CreationOrigin.PUBLIC);
-        LobbyMembershipAuthorityPort noNetwork=new LobbyMembershipAuthorityPort(){public Map<String,Object>join(long r,long a,int s,String p,String q,String t,Map<String,Object>x){throw new AssertionError("no listener");}public Map<String,Object>leave(long r,long a,String p,String q,String t,Map<String,Object>x){throw new AssertionError("no listener");}};
-        var normalized=new JdbcLobbyRepository(d,JSON,CLOCK,noNetwork).normalizeCreateCommand(parsed);
+
+        var normalized=parsed.withValidatedRules(XML.normalize(GAME,Map.of("cxCycle","ROOM_ROUNDS:10")));
         new LobbyRoomCreateSagaStore(d,JSON).begin(normalized);return normalized;
     }
-    static JdbcRoomBillingLifecyclePort factory(JdbcDataSource d){return BootstrapAPP.roomBillingLifecycle(d,new AtomicLong(1000)::incrementAndGet,CLOCK);}
+    static JdbcRoomBillingLifecyclePort factory(JdbcDataSource d){return new JdbcRoomBillingLifecyclePort(d,new AtomicLong(1000)::incrementAndGet,CLOCK,XML);}
 
     @org.junit.jupiter.api.BeforeAll
     static void verifyWholeFixtureSqlClosure() throws Exception {
@@ -110,7 +105,10 @@ public final class JdbcCarryParticipationPortTest {
 
     static final String ATOMIC_FIXTURE = """
 
+CREATE TABLE aoo_hall_room_member(room_id BIGINT,account_id BIGINT,status VARCHAR(16),PRIMARY KEY(room_id,account_id));
+INSERT INTO aoo_hall_room_member VALUES(9001,117,'JOINED');
 CREATE TABLE `aoo_room_runtime_identity_authority` (
+    recovery_commit_proof CHAR(64) NULL,
     room_id BIGINT  NOT NULL,
     room_instance_id VARCHAR(128) NOT NULL,
     lifecycle_epoch BIGINT  NOT NULL,
@@ -237,16 +235,17 @@ CREATE ALIAS SHA2 FOR "com.aoo.bcg.bootstrap.JdbcCarryParticipationPortTest.sha2
         final java.util.concurrent.atomic.AtomicInteger faults=new java.util.concurrent.atomic.AtomicInteger();
         final java.util.concurrent.atomic.AtomicInteger restores=new java.util.concurrent.atomic.AtomicInteger();
         CommittedCommandBinding seatedBinding;
-        Setup(String failure,boolean restoreFailure)throws Exception {
-            db=fixture("CLUB");var command=command(db,117,false,false,"OWNER");factory(db).reserve(command);
+        Setup(String failure,boolean restoreFailure)throws Exception {this(failure,restoreFailure,false);}
+        Setup(String failure,boolean restoreFailure,boolean modern)throws Exception {
+            db=fixture("CLUB");var command=command(db,117,false,false);factory(db).reserve(command);
             try(var c=db.getConnection()){RunScript.execute(c,new StringReader(ATOMIC_FIXTURE));ddl(c,"V20261017_06__room_card_carry_effect_receipt.sql");}
             sql(db,"CREATE TABLE perspective_replay_event(room_id BIGINT,set_id INT,event_sequence BIGINT,visibility VARCHAR,owner_player_id BIGINT,message_id VARCHAR,schema_version INT,play_version VARCHAR,release_id BIGINT,card_codec_version VARCHAR,event_interpreter_version VARCHAR,protocol_version VARCHAR,payload BLOB,content_hash VARCHAR DEFAULT '"+"a".repeat(64)+"',PRIMARY KEY(room_id,set_id,event_sequence,visibility,owner_player_id))");
             sql(db,"CREATE TABLE replay_participant(room_id BIGINT,set_id INT,player_id BIGINT,seat_id INT,granted_at TIMESTAMP,PRIMARY KEY(room_id,set_id,player_id))");
             sql(db,"CREATE TABLE replay_set_manifest(room_id BIGINT,set_id INT,play_version VARCHAR,schema_version INT,event_count BIGINT,content_hash VARCHAR,closed_at TIMESTAMP,archive_after TIMESTAMP,delete_after TIMESTAMP,legal_hold BOOLEAN,PRIMARY KEY(room_id,set_id))");
             sql(db,"INSERT INTO aoo_game_catalog VALUES(2999,'chengdu2999')");
-            sql(db,"INSERT INTO aoo_hall_room(room_id,game_id,play_version,classification_region_code,release_id,index_generation,owner_account_id,rules_json,state,route_endpoint,created_at,updated_at) VALUES(9001,2999,'"+PLAY+"','CN-51-01',11,12,117,'{}','CREATING','unit-test://no-network',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3))");
-            sql(db,"INSERT INTO aoo_room_authority_route(room_id,game_id,play_version,node_id,authority_endpoint,last_request_id,trace_id,lifecycle_state,lease_expires_at,fencing_token) VALUES(9001,2999,'"+PLAY+"','synthetic-node','unit-test://no-network','synthetic-route-create','synthetic-route-trace','ACTIVE',DATEADD('HOUR',24,CURRENT_TIMESTAMP),11)");
-            sql(db,"INSERT INTO aoo_room_rule_lock(room_id,game_id,region_code,play_version,index_generation,release_id,rule_hash,component_hash,card_codec_version,event_interpreter_version,protocol_version,snapshot_schema_version,source_hash,immutable_rules,component_chain,bundle_hash) VALUES(9001,2999,'CN-51-01','"+PLAY+"',12,11,'"+"a".repeat(64)+"','"+"b".repeat(64)+"','codec-v1','events-v1','protocol-v1','snapshot-v1','"+SOURCE+"','{}','[]','"+"c".repeat(64)+"')");
+            sql(db,"INSERT INTO aoo_hall_room(room_id,game_id,play_version,classification_region_code,release_id,index_generation,owner_account_id,rules_json,state,route_endpoint,created_at,updated_at) VALUES(9001,2999,'"+PLAY+"','CN-51-01',"+RELEASE+","+INDEX+",117,'{}','CREATING','unit-test://no-network',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3))");
+            sql(db,"INSERT INTO aoo_room_authority_route(room_id,game_id,play_version,node_id,authority_endpoint,last_request_id,trace_id,lifecycle_state,lease_expires_at,fencing_token) VALUES(9001,2999,'"+PLAY+"','synthetic-node','unit-test://no-network','entry-authenticated-request-0001','synthetic-route-trace','ACTIVE',DATEADD('HOUR',24,CURRENT_TIMESTAMP),11)");
+            sql(db,"INSERT INTO aoo_room_rule_lock(room_id,game_id,region_code,play_version,index_generation,release_id,rule_hash,component_hash,card_codec_version,event_interpreter_version,protocol_version,snapshot_schema_version,source_hash,immutable_rules,component_chain,bundle_hash) VALUES(9001,2999,'CN-51-01','"+PLAY+"',"+INDEX+","+RELEASE+",'"+"a".repeat(64)+"','"+"b".repeat(64)+"','codec-v1','events-v1','protocol-v1','snapshot-v1','"+SOURCE+"','{}','[]','"+"c".repeat(64)+"')");
             new RoomRuntimeIdentityStore(db).create(9001,identity(0));
             GameProvider original=provider();
             provider=(GameProvider)Proxy.newProxyInstance(getClass().getClassLoader(),new Class[]{GameProvider.class},(p,m,a)->{
@@ -262,9 +261,14 @@ CREATE ALIAS SHA2 FOR "com.aoo.bcg.bootstrap.JdbcCarryParticipationPortTest.sha2
             });
             var settle=new SettlementExecutor(new SettlementRepository(){public SettlementResult save(String key,SettlementResult value){throw new AssertionError("no settlement");}public Optional<SettlementResult>find(String key){return Optional.empty();}});
             committer=new JdbcGatewayGameCommandCommitter(persistence,JSON,CLOCK,Duration.ofHours(24),new DurableGameSettlementService(games,settle));
-            committer.carryPort().configureCharges(new AtomicLong(5000)::incrementAndGet,CLOCK);
-            var session=provider.createAuthoritativeSession(new RoomCreationContext(9001,117,Map.of("startPlayers",4,"roundCount",10))).orElseThrow();
-            var metadata=new RoomSnapshotMetadataSource(11L,"a".repeat(64),"b".repeat(64),"codec-v1","events-v1","protocol-v1","snapshot-v1",12L,"CN-51-01",SOURCE);
+            configureCharges(committer,modern);
+            // Legacy rooms retain their historical no-debit carry receipts.
+            var old=new com.aoo.bcg.poker.cx.CxSession(9001,117,77,
+                    com.aoo.bcg.poker.cx.CxRules.from(Map.of("startPlayers",4,"roundCount",10)));
+            var session=modern ? original.createAuthoritativeSession(new RoomCreationContext(9001,117,
+                    XML.normalize(GAME,Map.of("cxCycle","ROOM_ROUNDS:10")))).orElseThrow()
+                    : original.restoreAuthoritativeSession(old.authoritativeState()).orElseThrow();
+            var metadata=new RoomSnapshotMetadataSource(RELEASE,"a".repeat(64),"b".repeat(64),"codec-v1","events-v1","protocol-v1","snapshot-v1",INDEX,"CN-51-01",SOURCE);
             var room=new GameRoomHandle(9001,2999,PLAY,session,null,metadata,identity(0));rooms.bindRuntime(room);
             committer.saveCreateSnapshot(room,11,command.requestId(),117);
             authority=new JdbcGatewayRoomAuthority(persistence,games,rooms,CLOCK,"synthetic-node","unit-test://no-network",JSON,committer,
@@ -272,8 +276,9 @@ CREATE ALIAS SHA2 FOR "com.aoo.bcg.bootstrap.JdbcCarryParticipationPortTest.sha2
                     new HallRoomLifecycleClient(URI.create("unit-test://no-network"),"synthetic-only-not-live-token-xxxxxxxx",JSON));authority.close();
         }
         GameCommandRequest request(String msg,String id,long actor,int seat,Map<String,Object> payload){var room=rooms.requireRuntime(9001);return new GameCommandRequest(msg,id,room.requireAuthoritativeSession().stateVersion()+1,9001,0,PLAY,Long.toString(actor),seat,payload);}
-        GameCommandResult directSit(String requestId,long actor)throws Exception {
-            var room=rooms.requireRuntime(9001);var session=room.requireAuthoritativeSession();var request=request("poker.chengdu2999.sit_req",requestId,actor,-1,Map.of("carryScore",100L));
+        GameCommandResult directSit(String requestId,long actor)throws Exception {return directSit(requestId,actor,100L);}
+        GameCommandResult directSit(String requestId,long actor,long carry)throws Exception {
+            var room=rooms.requireRuntime(9001);var session=room.requireAuthoritativeSession();var request=request("poker.chengdu2999.sit_req",requestId,actor,(int)session.viewFor(actor).get("viewerSeat"),Map.of("carryScore",carry));
             ((CarryBillingEffectSource)session).proposeCarry(request);
             new JdbcIdempotencyStore<GameCommandResult>(persistence,JSON,GameCommandResult.class,CLOCK).acquire(new IdempotencyKey(request.authenticatedUserId(),request.msgId(),9001,0,requestId),Duration.ofHours(24));
             var checkpoint=committer.carryPort().begin(room,committer.latest(9001).orElseThrow());
@@ -318,6 +323,36 @@ CREATE ALIAS SHA2 FOR "com.aoo.bcg.bootstrap.JdbcCarryParticipationPortTest.sha2
             assertTrue(matched,"expected exact injected commit cause");assertEquals(1,faults.get());assertEquals(1,restores.get());
         }
         @Override public void close()throws Exception{authority.close();sql(db,"SHUTDOWN");}
+    }
+    @Test
+    @org.junit.jupiter.api.parallel.ResourceLock(org.junit.jupiter.api.parallel.Resources.SYSTEM_PROPERTIES)
+    void cxModernReservationConfirmationAndUnusedRefundUseXml() throws Exception {
+        try(var s=new Setup("none",false,true)) {
+            assertEquals(500L,balance(s.db,117));
+            s.directSit("cx-seat-reservation-001",117,0);
+            assertEquals(500L,balance(s.db,117));
+            s.directSit("cx-seat-confirmation-001",117,101);
+            assertEquals(496L,balance(s.db,117));
+            assertNotNull(s.authority.execute(s.stand()).commandResult().committedBinding());
+            assertEquals(500L,balance(s.db,117));
+            assertEquals(2,count(s.db,"aoo_ledger"));
+        }
+    }
+
+    static void configureCharges(JdbcGatewayGameCommandCommitter committer,boolean modern) {
+        var prior=System.getProperties();
+        var settings=new java.util.Properties();
+        settings.putAll(prior);
+        settings.setProperty("aoo.hall.configuration.source","xml");
+        settings.setProperty("aoo.hall.xml.samples",ROOT.resolve("config/xml").toString());
+        settings.setProperty("aoo.hall.xml.mapping",ROOT.resolve("config/xml/chessGame_1_allgame.xml").toString());
+        // Scope XML configuration to the charge coordinator, leaving the offline gateway fixture isolated.
+        if(modern) System.setProperties(settings);
+        try {
+            committer.carryPort().configureCharges(new AtomicLong(5000)::incrementAndGet,CLOCK);
+        } finally {
+            if(modern) System.setProperties(prior);
+        }
     }
     @Test void realNativeRequestAndActualCommitterStoreFinalAckBytesWithoutNewCarryMoney()throws Exception {
         try(var s=new Setup("none",false)){
