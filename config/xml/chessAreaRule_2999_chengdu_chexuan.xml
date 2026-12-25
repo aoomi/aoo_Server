@@ -1,10 +1,10 @@
 ﻿<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <objects>
-  <sample sid="29990001" key="29990001" rule="52990104" isCheckBox="0" defaultIndex="0" show="1" text="无限局" />
+  <sample sid="29990001" key="29990001" rule="52990105|52990107|52990113" isCheckBox="0" defaultIndex="0" show="1" text="全桌统一结算局数" />
   <sample sid="29990002" key="29990002" rule="52990201|52990202|52990203|52990204|52990205|52990206" isCheckBox="0" defaultIndex="0" show="1" text="8人房2人开始|8人房4人开始|8人房6人开始|10人房2人开始|10人房4人开始|10人房6人开始" />
-  <sample sid="29990003" key="29990003" rule="52991001|52991002|52991003" isCheckBox="0" defaultIndex="0" show="1" text="房间结算时间(30/45/60分钟)" />
+  <sample sid="29990003" key="29990003" rule="52991001|52991002|52991003" isCheckBox="0" defaultIndex="0" show="1" text="个人结算时间(30/45/60分钟)" />
   <sample sid="29990004" key="29990004" rule="52997401|52997402|52997403" isCheckBox="0" defaultIndex="0" show="1" text="最大操作时间(10/15/30秒)" />
-  <sample sid="29990005" key="29990005" rule="52991102|52991101|52991103" isCheckBox="0" defaultIndex="0" show="1" text="输可站起|都可站起" />
+  <sample sid="29990005" key="29990005" rule="52991102|52991101|52991103" isCheckBox="0" defaultIndex="0" show="1" text="输可站起|都可站起|都不可站起" />
   <sample sid="29990006" key="29990006" rule="52991201|52991202|52991203|52991204|52991205|52991206" isCheckBox="0" defaultIndex="4" show="1" text="不升芒|升1芒|升2芒|升3芒|升4芒|升5芒" />
   <sample sid="29990007" key="29990007" rule="52991301|52991401|52991501|52991601|52991701|52991801|52991901|52992001" isCheckBox="1" defaultIndex="-1" show="1" text="地九王|手手芒|防火牌|休芒|揍芒|首轮可休|挨家必挨|头大不输底" />
   <sample sid="29990009" key="29990009" rule="52990402|52990401|52990403" isCheckBox="0" defaultIndex="2" show="1" text="房主支付|平摊支付(值)|每人支付(比例)" />
@@ -24,4 +24,5 @@
   <sample sid="29990023" key="29990023" rule="52992701" isCheckBox="0" defaultIndex="0" show="1" text="补充积分生效时间(0|立即生效  1|下局生效)" />
   <sample sid="29990024" key="29990024" rule="52992801|52992802" isCheckBox="0" defaultIndex="0" show="1" text="梯番|滚番" />
   <sample sid="29990025" key="29990025" rule="52997901" isCheckBox="0" defaultIndex="0" show="1" text="自动化流程" />
+  <sample sid="29990026" key="29990026" rule="52990105|52990107|52990113" isCheckBox="0" defaultIndex="0" show="1" text="个人结算局数" />
 </objects>

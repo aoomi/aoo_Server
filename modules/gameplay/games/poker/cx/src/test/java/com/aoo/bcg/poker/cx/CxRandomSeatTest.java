@@ -63,10 +63,11 @@ class CxRandomSeatTest {
         CxSession first = CxSession.restore(legacy);
         CxSession second = CxSession.restore(legacy);
         assertEquals(first.authoritativeState(), second.authoritativeState());
-        assertEquals(10, first.authoritativeState().get("schemaVersion"));
+        assertEquals(11, first.authoritativeState().get("schemaVersion"));
         assertEquals(1L, first.authoritativeState().get("seatRandomSequence"));
-        first.sit(0, 102L, 0L, "next");
-        second.sit(7, 102L, 0L, "next");
+        // Fund the new seat so this RNG comparison does not create two wall-clock retention deadlines.
+        first.sit(0, 102L, 100L, "next");
+        second.sit(7, 102L, 100L, "next");
         assertEquals(first.authoritativeState(), second.authoritativeState());
         assertNotEquals(first.viewFor(101L).get("viewerSeat"), first.viewFor(102L).get("viewerSeat"));
     }

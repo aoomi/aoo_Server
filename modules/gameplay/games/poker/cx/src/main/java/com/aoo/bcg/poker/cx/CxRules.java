@@ -17,13 +17,39 @@ public record CxRules(EndMode endMode, int endValue, int maxPlayers, int startPl
     public static final String GAME_CODE = "chengdu2999";
     public static final String FAMILY = "poker:cx";
     public static final String VERSION = "cx-v1.0.0";
-    public enum EndMode { ROUND_COUNT, DURATION_MINUTES }
+    public enum EndMode { ROUND_COUNT, DURATION_MINUTES, ROOM_ROUNDS, PLAYER_TIME, PLAYER_ROUNDS }
+    public boolean modern() { return endMode != EndMode.ROUND_COUNT && endMode != EndMode.DURATION_MINUTES; }
+    public boolean loop() { return endMode == EndMode.PLAYER_TIME || endMode == EndMode.PLAYER_ROUNDS; }
+    public static String limitKey(EndMode mode) {
+        return switch (mode) {
+            case ROOM_ROUNDS -> "roomRoundCount";
+            case PLAYER_ROUNDS -> "playerRoundCount";
+            case PLAYER_TIME -> "playerDurationMinutes";
+            case ROUND_COUNT -> "roundCount";
+            case DURATION_MINUTES -> "roomDurationMinutes";
+        };
+    }
+    // Translate the old creation form once. Never reinterpret a running room on restore.
+    public static CxRules forCreation(Map<String, ?> raw) {
+        if (raw.containsKey("settlementMode")) return from(raw);
+        Map<String,Object> data=new LinkedHashMap<>(raw);
+        if(data.containsKey("roomDurationMinutes")) {
+            data.put("settlementMode","PLAYER_TIME");
+            data.put("playerDurationMinutes",data.remove("roomDurationMinutes"));
+        } else {
+            data.put("settlementMode","ROOM_ROUNDS");
+            data.put("roomRoundCount",data.containsKey("roundCount") ? data.remove("roundCount") : 10);
+        }
+        return from(data);
+    }
     public enum StandPolicy { LOSER_ONLY, EVERYONE, NOBODY }
     public enum FlipMode { LADDER, ROLLING }
 
     public CxRules {
-        boolean validEnd=endMode==EndMode.ROUND_COUNT?Set.of(10,20,30).contains(endValue)
-                :endMode==EndMode.DURATION_MINUTES&&Set.of(30,45,60).contains(endValue);
+        boolean validEnd=switch(endMode) {
+            case ROUND_COUNT, ROOM_ROUNDS, PLAYER_ROUNDS -> Set.of(10,20,30).contains(endValue);
+            case DURATION_MINUTES, PLAYER_TIME -> Set.of(30,45,60).contains(endValue);
+        };
         if (!validEnd || maxPlayers != 8 || (startPlayers != 2 && startPlayers != 4 && startPlayers != 6)
                 || startPlayers > maxPlayers || (operationSeconds != 10 && operationSeconds != 15 && operationSeconds != 30)
                 || mangoRaise < 0 || mangoRaise > 5 || mangoScore < 0 || openingBet < mangoScore
@@ -32,7 +58,7 @@ public record CxRules(EndMode endMode, int endValue, int maxPlayers, int startPl
                 || !Set.of(3,4,5).contains(autoOperateAfterTimeouts))
             throw new IllegalArgumentException("invalid CX rules");
     }
-    public int roundLimit(){return endMode==EndMode.ROUND_COUNT?endValue:0;}
+    public int roundLimit(){return endMode==EndMode.ROUND_COUNT||endMode==EndMode.ROOM_ROUNDS?endValue:0;}
     public int roomDurationMinutes(){return endMode==EndMode.DURATION_MINUTES?endValue:0;}
     public static CxRules from(Map<String, ?> raw) {
         Map<String, ?> r = raw == null ? Map.of() : raw;
@@ -47,10 +73,25 @@ public record CxRules(EndMode endMode, int endValue, int maxPlayers, int startPl
             if(legacyRounds!=10||!Set.of(30,45,60).contains(legacyDuration))throw new IllegalArgumentException("invalid legacy CX room end rules");
             rounds=true;duration=false;
         }
+        EndMode mode;
+        int endValue;
+        if(r.containsKey("settlementMode")){
+            mode=EndMode.valueOf(String.valueOf(r.get("settlementMode")));
+            if(mode==EndMode.ROUND_COUNT||mode==EndMode.DURATION_MINUTES||!r.containsKey(limitKey(mode)))
+                throw new IllegalArgumentException("missing CX settlement limit");
+            for(EndMode option:EndMode.values())
+                if(option!=mode&&r.containsKey(limitKey(option)))throw new IllegalArgumentException("conflicting CX settlement dimensions");
+            if(!bool(r,"autoReady",true)||!bool(r,"spectatorEntry",true))
+                throw new IllegalArgumentException("CX requires spectator admission and automatic readiness");
+            endValue=number(r,limitKey(mode),-1);
+        } else {
+        if(r.containsKey("playerRoundCount")||r.containsKey("roomRoundCount")||r.containsKey("playerDurationMinutes"))
+            throw new IllegalArgumentException("missing CX settlement mode");
         if(rounds==duration){if(r.isEmpty()){rounds=true;}else throw new IllegalArgumentException("CX requires exactly one room end dimension");}
-        EndMode mode=rounds?EndMode.ROUND_COUNT:EndMode.DURATION_MINUTES;
-        int endValue=rounds?number(r,"roundCount",10):number(r,"roomDurationMinutes",30);
-        return new CxRules(mode,endValue,8,number(r,"startPlayers",2),
+        mode=rounds?EndMode.ROUND_COUNT:EndMode.DURATION_MINUTES;
+        endValue=rounds?number(r,"roundCount",10):number(r,"roomDurationMinutes",30);
+        }
+        return new CxRules(mode,endValue,number(r,"maxPlayers",8),number(r,"startPlayers",2),
                 number(r,"operationSeconds",10),enumValue(r,"standPolicy",StandPolicy.class,StandPolicy.LOSER_ONLY),
                 enumValue(r,"mangoFlipMode",FlipMode.class,FlipMode.LADDER),number(r,"mangoRaise",3),
                 number(r,"mangoScore",3),number(r,"openingBet",3),number(r,"splitSeconds",30),
@@ -64,7 +105,8 @@ public record CxRules(EndMode endMode, int endValue, int maxPlayers, int startPl
                 bool(r,"earthNineKing",true),bool(r,"fireproofCard",true),bool(r,"bigHeadKeepsBase",false));
     }
     public Map<String,Object> toMap(){Map<String,Object>rules=new LinkedHashMap<>();
-            rules.put(endMode==EndMode.ROUND_COUNT?"roundCount":"roomDurationMinutes",endValue);
+            if(modern())rules.put("settlementMode",endMode.name());
+        rules.put(limitKey(endMode),endValue);
             rules.putAll(Map.ofEntries(Map.entry("maxPlayers",maxPlayers),Map.entry("startPlayers",startPlayers),Map.entry("operationSeconds",operationSeconds),
             Map.entry("standPolicy",standPolicy.name()),Map.entry("mangoFlipMode",flipMode.name()),
             Map.entry("mangoRaise",mangoRaise),Map.entry("mangoScore",mangoScore),

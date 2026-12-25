@@ -34,7 +34,18 @@ public final class LobbyRoomRuleSchemaValidator {
             common=Published.BOOK.restrictions().select(expectedGameId,root.get("gameCode"),expectedPlayVersion,
                     Map.of("fields",List.copyOf(fields.values())),false,identityInput);
         }
-        Map<String,Object> validationInput=projectRoomEndSelection(fields,common.regional());
+        // Old published CX schemas bind the allowed counts via ROUND_COUNT. Validate the
+        // personal count against that exact option list before locking the new scope.
+        Map<String,Object> regional=new LinkedHashMap<>(common.regional());
+        boolean individual=Long.valueOf(2999).equals(expectedGameId)&&"cx-v1.0.0".equals(expectedPlayVersion)
+                &&fields.containsKey(ROOM_END_SELECTION)&&"PLAYER_ROUNDS".equals(regional.get("settlementMode"));
+        if(individual){
+            if(regional.containsKey(ROUND_COUNT)||regional.containsKey(ROOM_DURATION_MINUTES)||!regional.containsKey("playerRoundCount"))
+                throw HallError.bad("HALL_RULE_END_DIMENSION_INVALID","one personal limit required");
+            regional.remove("settlementMode");
+            regional.put(ROUND_COUNT,regional.remove("playerRoundCount"));
+        }
+        Map<String,Object> validationInput=projectRoomEndSelection(fields,regional);
         Map<String,Object> normalized=new LinkedHashMap<>();
         for(Object rawKey:validationInput.keySet()){
             String key=String.valueOf(rawKey);
@@ -76,7 +87,12 @@ public final class LobbyRoomRuleSchemaValidator {
         positiveInteger(BASE_SCORE,baseScore);
         normalized.put(BASE_SCORE,baseScore);
         constraints(schema, normalized);
-        return common.lock(Map.copyOf(unprojectRoomEndSelection(normalized)));
+        var locked=unprojectRoomEndSelection(normalized);
+        if(individual){
+            locked.put("playerRoundCount",locked.remove(ROUND_COUNT));
+            locked.put("settlementMode","PLAYER_ROUNDS");
+        }
+        return common.lock(Map.copyOf(locked));
     }
 
     private static final class Published {

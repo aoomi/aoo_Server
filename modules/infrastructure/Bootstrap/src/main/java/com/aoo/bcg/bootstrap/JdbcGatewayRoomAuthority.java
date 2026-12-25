@@ -1551,7 +1551,7 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
         String action = request.msgId();
         if (action.equals(prefix + "dispatch") || action.equals("common.room.dispatch"))
             action = String.valueOf(request.body().get("action"));
-        boolean nativeSelection = session.automaticNextRound()
+        boolean nativeSelection = session instanceof com.aoo.bcg.poker.cx.CxSession || session.automaticNextRound()
                 .filter(value -> value.nativeSnapshotSettlement()).isPresent();
         if (!nativeSelection || !action.startsWith(prefix)) {
             requireExecutePermission(state, request);
@@ -1570,7 +1570,8 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
                 }
             }
         }
-        if (seat < 0 && !action.equals(prefix + "sit_req") && !action.equals(prefix + "join_req"))
+        if (seat < 0 && !action.equals(prefix + "sit_req") && !action.equals(prefix + "join_req")
+                && !(session instanceof com.aoo.bcg.poker.cx.CxSession && action.equals(prefix + "state_req")))
             throw new SecurityException("ROOM_ORCHESTRATOR_EXECUTE_PERMISSION_DENIED");
         return new GameCommandRequest(request.msgId(), request.requestId(), request.sequence(), request.roomId(),
                 request.roundNo(), request.playVersion(), request.authenticatedUserId(), seat, request.body());

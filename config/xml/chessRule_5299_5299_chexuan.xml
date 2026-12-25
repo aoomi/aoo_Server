@@ -30,15 +30,15 @@
   <sample sid="52990216" key="52990216" type="200" array="8|3|52999003|2" memo="8人4张2人开始" />
   <sample sid="52990217" key="52990217" type="200" array="8|3|52999003|4" memo="8人4张4人开始" />
   <sample sid="52990218" key="52990218" type="200" array="8|3|52999003|6" memo="8人4张6人开始" />
-  <sample sid="52990401" key="52990401" type="400" array="0" memo="平摊支付" />
-  <sample sid="52990402" key="52990402" type="400" array="1" memo="房主支付" />
-  <sample sid="52990403" key="52990403" type="400" array="2" memo="每人支付(比例)" />
-  <sample sid="52990404" key="52990404" type="400" array="0" memo="平摊支付" />
-  <sample sid="52990405" key="52990405" type="400" array="1" memo="房主支付" />
-  <sample sid="52990406" key="52990406" type="400" array="2" memo="每人支付(比例)" />
-  <sample sid="52990407" key="52990407" type="400" array="0" memo="平摊支付" />
-  <sample sid="52990408" key="52990408" type="400" array="1" memo="房主支付" />
-  <sample sid="52990409" key="52990409" type="400" array="2" memo="每人支付(比例)" />
+  <sample sid="52990401" key="52990401" runtimeType="50" type="400" array="0" memo="平摊支付" />
+  <sample sid="52990402" key="52990402" runtimeType="50" type="400" array="1" memo="房主支付" />
+  <sample sid="52990403" key="52990403" runtimeType="50" type="400" array="2" memo="每人支付(比例)" />
+  <sample sid="52990404" key="52990404" runtimeType="50" type="400" array="0" memo="平摊支付" />
+  <sample sid="52990405" key="52990405" runtimeType="50" type="400" array="1" memo="房主支付" />
+  <sample sid="52990406" key="52990406" runtimeType="50" type="400" array="2" memo="每人支付(比例)" />
+  <sample sid="52990407" key="52990407" runtimeType="50" type="400" array="0" memo="平摊支付" />
+  <sample sid="52990408" key="52990408" runtimeType="50" type="400" array="1" memo="房主支付" />
+  <sample sid="52990409" key="52990409" runtimeType="50" type="400" array="2" memo="每人支付(比例)" />
   <sample sid="52991001" key="52991001" type="1000" array="1|30" memo="房间结算时间(30分钟)" />
   <sample sid="52991002" key="52991002" type="1000" array="1|45" memo="房间结算时间(45分钟)" />
   <sample sid="52991003" key="52991003" type="1000" array="1|60" memo="房间结算时间(60分钟)" />
@@ -167,15 +167,16 @@
   <sample sid="52997804" key="52997804" type="7800" array="1" memo="观战者方式进入" />
   <sample sid="52997805" key="52997805" type="7800" array="0" memo="参与者方式进入" />
   <sample sid="52997806" key="52997806" type="7800" array="1" memo="观战者方式进入" />
-  <sample sid="52997901" key="52997901" type="7900" array="3" memo="自动化流程" />
-  <sample sid="52997902" key="52997902" type="7900" array="5" memo="自动化流程" />
-  <sample sid="52997903" key="52997903" type="7900" array="1" memo="自动化流程" />
-  <sample sid="52997904" key="52997904" type="7900" array="3" memo="自动化流程" />
-  <sample sid="52997905" key="52997905" type="7900" array="1" memo="自动化流程" />
+  <sample sid="52997901" key="52997901" runtimeType="71" type="7900" array="3" memo="自动化流程" />
+  <sample sid="52997902" key="52997902" runtimeType="71" type="7900" array="5" memo="自动化流程" />
+  <sample sid="52997903" key="52997903" runtimeType="71" type="7900" array="1" memo="自动化流程" />
+  <sample sid="52997904" key="52997904" runtimeType="71" type="7900" array="3" memo="自动化流程" />
+  <sample sid="52997905" key="52997905" runtimeType="71" type="7900" array="1" memo="自动化流程" />
   <sample sid="52998101" key="52998101" type="8100" array="8640000" memo="每局最大时间(8640000秒)" />
   <sample sid="52998102" key="52998102" type="8100" array="8640000" memo="每局最大时间(86400秒)" />
   <sample sid="52998103" key="52998103" type="8100" array="8640000" memo="每局最大时间(86400秒)" />
   <sample sid="52999001" key="52999001" type="9000" array="202|402|203|104|204|304|404|105|305|106|206|306|406|107|207|307|407|108|208|308|408|109|309|110|210|310|410|111|311|212|412|506" memo="所有牌" />
   <sample sid="52999002" key="52999002" type="9000" array="101|102|103|104|105|106|107|108|109|110|111|112|113|201|202|203|204|205|206|207|208|209|210|211|212|213|301|302|303|304|305|306|307|308|309|310|311|312|313|401|402|403|404|405|406|407|408|409|410|411|412|413" memo="所有牌(A-Q)" />
   <sample sid="52999003" key="52999003" type="9000" array="102|103|104|105|106|107|108|109|110|111|112|113|114|202|203|204|205|206|207|208|209|210|211|212|213|214|302|303|304|305|306|307|308|309|310|311|312|313|314|402|403|404|405|406|407|408|409|410|411|412|413|414" memo="所有牌(A-2)" />
+  <sample sid="52990113" key="52990113" type="100" array="30" memo="30局" />
 </objects>

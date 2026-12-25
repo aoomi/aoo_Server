@@ -44,7 +44,7 @@ public final class XmlGameConfigurationRepository {
     }
     /** Kept for room-authority binaries that route XML-backed room snapshots. */
     public static boolean migratedGame(long gameId) {
-        return gameId == 1000 || gameId == 2001 || gameId == 2003 || gameId == 3000;
+        return gameId == 1000 || gameId == 2001 || gameId == 2003 || gameId == 2999 || gameId == 3000;
     }
     public static XmlGameConfigurationRepository configured(ObjectMapper json) {
         String mode=System.getProperty(RuntimeConfigKey.HALL_CONFIGURATION_SOURCE.canonicalName(),System.getenv().getOrDefault("HALL_CONFIGURATION_SOURCE","database"));
@@ -135,6 +135,12 @@ public final class XmlGameConfigurationRepository {
     static boolean splitChengdu(Element entry,int legacyKey) {
         if (!entry.hasAttribute("fixedPlayers")) return false;
         long id=Long.parseLong(required(entry,"gameId"));
+        if(CxXmlRules.matches(id,entry.getAttribute("gameCode"),entry.getAttribute("playVersion"))){
+            if(legacyKey!=10006||integer(entry,"ruleTable")!=2999||integer(entry,"fixedPlayers")!=8
+                    ||integer(entry,"roomCardTable")!=7999||!"poker:cx".equals(entry.getAttribute("familyCode")))
+                throw invalid("invalid CX mapping");
+            return false;
+        }
         var pdk=ChengduPdkIdentity.find(id,entry.getAttribute("gameCode"),entry.getAttribute("playVersion"));
         if(pdk.isPresent()) {
             var identity=pdk.get();
@@ -177,6 +183,7 @@ public final class XmlGameConfigurationRepository {
         return ChengduPdkIdentity.legacy(gameId,code,playVersion) || ChengduPdkIdentity.find(gameId,code,playVersion).isPresent()
                 || gameId == 2003 && "liangshan2003".equals(code) && "liangshan2003-v1.0.0".equals(playVersion)
                 || isJintangKaoKao(gameId, code, playVersion)
+                || CxXmlRules.matches(gameId,code,playVersion)
                 || MahjongIdentity.find(gameId, code, playVersion).isPresent();
     }
 
@@ -216,7 +223,10 @@ public final class XmlGameConfigurationRepository {
             if(!supportsBase){selected=new LinkedHashMap<>(selected);selected.remove("baseScore");}
             Map<String,Object> result=new LinkedHashMap<>();
             if(game.configuration().get("runtimeDefaults") instanceof Map<?,?> defaults)defaults.forEach((k,v)->result.put(String.valueOf(k),v));
-            result.putAll(selected);return Collections.unmodifiableMap(result);
+            result.putAll(selected);
+            if(CxXmlRules.matches(game.id(),game.catalog().get("gameCode"),game.playVersion())&&result.containsKey("cxCycle"))
+                CxXmlRules.normalize(result);
+            return Collections.unmodifiableMap(result);
         }
         Map<String,Object> runtime=new LinkedHashMap<>();
         for(var field:game.assignments().entrySet()) {
@@ -248,9 +258,19 @@ public final class XmlGameConfigurationRepository {
                 :old.hasAttribute("ruleTable")?integer(old,"ruleTable"):integer(old,"area")*100+integer(old,"type")*10;
         Path groupFile=tableFile(root,"chessAreaRule",table);
         Map<Integer,Element> groups=index(read(groupFile),"group key");
+        if(CxXmlRules.matches(id,code,play)&&table==2999){
+            var costs=index(read(tableFile(root,"chessRoomCardCost",7999)),"CX room card key");
+            if(costs.size()!=1 || !costs.containsKey(1))throw invalid("missing CX carry policy");
+            var policy=costs.get(1);
+            if(!"carryScore".equals(required(policy,"costMode"))||!"ceil".equals(required(policy,"rounding"))
+                    ||integer(policy,"scorePerStep")<=0||integer(policy,"roomCardNum")<0
+                    ||!Set.of("0","1").contains(required(policy,"freePeriodExempt")))
+                throw invalid("invalid CX carry policy");
+            return loadNative(mapping,old,groups,rules,sharedOpening,new TreeMap<>(attributes(policy)));
+        }
         if(ChessGroupConfiguration.FORMAT.equals(mapping.getAttribute("format")))return ChessGroupConfiguration.load(root,mapping,groups,rules,json,sharedOpening);
         if(mapping.hasAttribute("format")&&mapping.getAttribute("format").equals("native-fields-v1"))
-            return loadNative(mapping,old,groups,rules,sharedOpening);
+            return loadNative(mapping,old,groups,rules,sharedOpening,Map.of());
         Map<Integer,Element> mappedGroups=new LinkedHashMap<>();
         for(Element group:children(mapping,"group"))if(mappedGroups.putIfAbsent(integer(group,"id"),group)!=null)throw invalid("duplicate group mapping");
         if(!mappedGroups.keySet().equals(groups.keySet()))throw invalid("every XML group must be mapped exactly once for "+code);
@@ -337,7 +357,7 @@ public final class XmlGameConfigurationRepository {
 
     /** Enhanced NewServer tables retain old attributes and expose current public field names. */
     private Game loadNative(Element mapping,Element old,Map<Integer,Element> groups,Map<Integer,Element> rules,
-            SharedOpeningRuleBook sharedOpening)throws Exception {
+            SharedOpeningRuleBook sharedOpening,Map<String,String> carryPolicy)throws Exception {
         long id=positiveLong(mapping,"gameId");String code=required(mapping,"gameCode"),play=required(mapping,"playVersion");
         List<Map<String,Object>> fields=new ArrayList<>();List<Map<String,Object>> unavailable=new ArrayList<>();
         List<Object> source=new ArrayList<>();
@@ -357,12 +377,21 @@ public final class XmlGameConfigurationRepository {
             source.add(attributes(value));
         }
         Set<String> keys=new HashSet<>();
+        boolean cx=CxXmlRules.matches(id,code,play);
+        if(cx){
+            fields.addAll(CxXmlRules.fields(groups,rules,runtimeDefaults));
+            fields.forEach(f->keys.add(f.get("key").toString()));
+            source.add(carryPolicy);
+            source.add(fields.stream().toList());
+            source.add(runtimeDefaults);
+        }
         for(Element group:groups.values()) {
             source.add(attributes(group));
             for(String ref:required(group,"rule").split("\\|")) {
                 Element rule=rules.get(Integer.parseInt(ref));if(rule==null)throw invalid("missing rule "+ref);
                 source.add(attributes(rule));
             }
+            if(cx)continue;
             List<Element> bindings=children(group,"field");
             if(bindings.isEmpty()) {
                 if(!group.getAttribute("support").equals("UNAVAILABLE"))throw invalid("unclassified group "+group.getAttribute("key"));
@@ -400,7 +429,8 @@ public final class XmlGameConfigurationRepository {
         var openingFields=sharedOpening.nativeFields(mapping,keys,unavailable,fields.size());
         if(!openingFields.isEmpty()){fields.addAll(openingFields);source.add(openingFields);}
         // Publishing metadata is excluded from content hashing so a release can bind this exact digest.
-        String sourceHash=hash(json.writeValueAsBytes(source));
+        String sourceHash=hash(cx?json.writer(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                .writeValueAsBytes(source):json.writeValueAsBytes(source));
         Map<String,Object> catalog=new LinkedHashMap<>();catalog.put("gameId",id);catalog.put("gameCode",code);
         for(String key:List.of("displayName","categoryCode","familyCode","classificationRegionCode","classificationName","regionType","regionScope","sourceModule"))catalog.put(key,required(mapping,key));
         catalog.put("playVersion",play);catalog.put("configurationSource","NEWSERVER_XML");
@@ -410,6 +440,7 @@ public final class XmlGameConfigurationRepository {
         Map<String,Object> ui=new LinkedHashMap<>();ui.put("fields",fields);ui.put("roomRuleSourceHash",sourceHash);ui.put("configurationSource","NEWSERVER_XML");ui.put("unavailableRules",unavailable);
         for(String key:List.of("bundle","scene","smallSettleTemplate","bigSettleTemplate"))ui.put(key,required(mapping,key));
         Map<String,Object> config=new LinkedHashMap<>(catalog);config.put("rules",schema);config.put("ui",ui);config.put("sourceHash",sourceHash);config.put("runtimeDefaults",runtimeDefaults);
+        if(cx)config.put("carryPolicy",carryPolicy);
         config.put("components",json.readValue(required(mapping,"componentsJson"),Object.class));
         if(!(config.get("components") instanceof List<?>))throw invalid("componentsJson must be an array");
         String bundleHash=required(mapping,"bundleHash");if(!bundleHash.matches("[0-9a-f]{64}"))throw invalid("bundleHash must be SHA-256");

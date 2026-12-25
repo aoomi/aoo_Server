@@ -103,7 +103,11 @@ final class JdbcRoomBillingLifecyclePort implements LobbyRoomCreateSaga.BillingP
             // 扯旋 uses the validated round-or-duration selection and its fixed
             // seat capacity, not the minimum number of players needed to begin.
             var room=CxRules.from(rules);
-            return new Dimensions(room.endMode().name(),room.endValue(),room.maxPlayers());
+            String measure=switch(room.endMode()){
+                case PLAYER_TIME,DURATION_MINUTES -> "DURATION_MINUTES";
+                default -> "ROUND_COUNT";
+            };
+            return new Dimensions(measure,room.endValue(),room.maxPlayers());
         }
         var defaults=defaults(schema);
         String measure=Objects.toString(schema.get("roomMeasureKind"),"");

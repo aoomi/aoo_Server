@@ -11,7 +11,12 @@ public final class SettlementExecutor {
     }
 
     public SettlementResult persistRoundWithin(java.sql.Connection connection,SettlementResult result) throws Exception {
-        SettlementValidator.validate(result,result.roomId(),result.roundNo(),result.playVersion(),SettlementBalancePolicy.ZERO_SUM);
+        return persistRoundWithin(connection,result,SettlementBalancePolicy.ZERO_SUM);
+    }
+
+    public SettlementResult persistRoundWithin(java.sql.Connection connection,SettlementResult result,
+            SettlementBalancePolicy policy) throws Exception {
+        SettlementValidator.validate(result,result.roomId(),result.roundNo(),result.playVersion(),policy);
         if(!(repository instanceof JdbcSettlementRepository jdbc))
             throw new IllegalStateException("transactional JDBC settlement is required");
         return jdbc.saveWithin(connection,SettlementBusinessId.round(result.roomId(),result.roundNo(),result.playVersion()),result);

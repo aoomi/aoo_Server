@@ -62,7 +62,7 @@ final class AllianceRoundScore {
                 ||!result.playVersion().equals(room.playVersion()))throw new IllegalStateException("alliance round identity unavailable");
         result=new SettlementResult(result.roomId(),result.roundNo(),result.playVersion(),
                 result.entries().stream().sorted(java.util.Comparator.comparingLong(
-                        com.aoo.bcg.common.settlement.SettlementEntry::playerId)).toList());
+                        com.aoo.bcg.common.settlement.SettlementEntry::playerId)).toList(),result.tableAdjustments());
         String instance=room.runtimeIdentity().roomInstanceId();
         var session=room.requireAuthoritativeSession();
         var state=session.authoritativeState();
@@ -72,7 +72,8 @@ final class AllianceRoundScore {
             return true;
         }
 
-        var occupied=authoritativeRoster(session,state);
+        var occupied=session instanceof com.aoo.bcg.poker.cx.CxSession cx && !result.tableAdjustments().isEmpty()
+                ? cx.handParticipants() : authoritativeRoster(session,state);
 
         var accounts=new HashSet<>(occupied.values());
         var amounts=new LinkedHashMap<Long,BigDecimal>();

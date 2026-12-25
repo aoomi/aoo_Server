@@ -141,6 +141,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
                 upsertSnapshot(connection, room, metadata, stateVersion, withAutomaticReadiness(
                         connection, room, expectedIdentity, state,pendingSettlement==null?0:pendingSettlement.roundNo()));
                 billingLifecycle.requireCommitted(connection,billingBound,room.runtimeIdentity());
+                CxCycleHistory.append(connection,json,state);
                 recordReplay(connection, room, request, result, metadata, stateVersion, state);
                 if (pendingSettlement != null) {
                     enqueueSettlement(connection,room,pendingSettlement,isUnionBilling(billingBound));
@@ -544,6 +545,11 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
                 Map<String,Object> state = authority.authoritativeState();
                 int timeoutRound = mahjongLifecycle
                         ? newMahjongLifecycleRound(connection, room, expectedIdentity, state) : 0;
+                if(expectedIdentity!=null&&authority instanceof com.aoo.bcg.poker.cx.CxSession cx
+                    &&authority.stateVersion()>expectedIdentity.stateVersion()){
+                    markFirstRoundStarted(connection,room.roomId(),state);
+                    timeoutRound=cx.scoredRoundForPersistence();
+                }
                 if (!mahjongLifecycle && expectedIdentity != null && (publishedPdk(room)
                         || com.aoo.bcg.longcard.kaokao.JintangGameProvider.owns(room))) {
                     int scored = completedRound(room, state);
@@ -558,6 +564,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
                 if(createReceipt)billingLifecycle.snapshotCommitted(connection,billingBound,room.runtimeIdentity());
                 else {
                     billingLifecycle.requireCommitted(connection,billingBound,room.runtimeIdentity());
+                    CxCycleHistory.append(connection,json,state);
                     recordPokerLifecycleReplay(connection, room, metadata, authority.stateVersion(), state);
                 }
                 if (timeoutRound != 0) {
@@ -744,7 +751,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
 
     private void recordMahjongLifecycleSettlement(Connection connection, GameRoomHandle room, Metadata metadata,
                                                     long sequence, int round, Map<String,Object> state) throws Exception {
-        var players = replayParticipants(state.get("players"));
+        var players = replayParticipants(state.get(cxTable(state)?"handPlayers":"players"));
         if (players.isEmpty()) throw new IllegalStateException("CHENGDU_LIFECYCLE_SETTLEMENT_PARTICIPANTS_REQUIRED");
         int setId = round - 1;
         persistReplayPerspectives(connection,room,metadata,setId,sequence,"replay.mahjong.lifecycle_resp",players,false);
@@ -1043,7 +1050,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
     }
 
     static int replaySetId(GameRoomHandle room,Map<String,Object> state,GameCommandRequest request) {
-        if(configuredMahjongRoom(room,state)||isPdkReplayState(state)
+        if(configuredMahjongRoom(room,state)||isPdkReplayState(state)||cxTable(state)
                 ||com.aoo.bcg.longcard.kaokao.JintangGameProvider.owns(room)){
             Object round=state.get("roundNo");
             return Math.max(0,(round instanceof Number n?n.intValue():request.roundNo())-1);
@@ -1068,12 +1075,12 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
                               Map<String,Object> state) throws Exception {
         if (stateVersion <= 0 || !shouldRecordReplay(state, request)) return;
         int setId = replaySetId(room,state,request);
-        Map<Integer,Long> players = replayParticipants(state.get("players"));
+        Map<Integer,Long> players = replayParticipants(state.get(cxTable(state)?"handPlayers":"players"));
         Map<String,Object> publicPayload = new LinkedHashMap<>();
         publicPayload.put("msgId",request.msgId());publicPayload.put("seatId",request.seatId());
         publicPayload.put("action",replayAction(request));
         boolean pdk = isPdkReplayState(state);
-        Object cards = pdk ? publicPdkPlayedCards(state, request.requestId()) : replayCards(request);
+        Object cards = cxTable(state)?null:pdk ? publicPdkPlayedCards(state, request.requestId()) : replayCards(request);
         if(cards != null) publicPayload.put("cards",cards);
         insertReplay(connection,room,setId,stateVersion,"PUBLIC",0,request.msgId(),publicPayload,metadata);
         persistReplayPerspectives(connection, room, metadata, setId, stateVersion, result.msgId(), players, pdk);
@@ -1086,6 +1093,10 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
 
     // Only PDK currently exposes this authority ledger. Use the actual round
     // at commit so automatic/continue deals do not land under the preceding set.
+    private static boolean cxTable(Map<String,Object> state) {
+        return "chengdu2999".equals(state.get("gameCode")) && state.containsKey("cxTable");
+    }
+
     private static boolean isPdkReplayState(Map<String,Object> state){
         return state.containsKey("tableOperations") && state.containsKey("pdkRuleOptions");
     }
@@ -1101,7 +1112,7 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
                                             long sequence, Map<String,Object> state) throws Exception{
         Object rawRound = state.get("roundNo");
         boolean kaoKao = com.aoo.bcg.longcard.kaokao.JintangGameProvider.owns(room);
-        if ((!kaoKao && !isPdkReplayState(state)) || sequence <= 0 || !(rawRound instanceof Number round) || round.intValue() <= 0) return;
+        if ((!kaoKao && !isPdkReplayState(state) && !cxTable(state)) || sequence <= 0 || !(rawRound instanceof Number round) || round.intValue() <= 0) return;
         int setId = round.intValue() - 1;
         // Lifecycle save can also follow an already recorded command. Do not
         // overwrite that immutable event or its original time with a later read.
@@ -1109,10 +1120,10 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
             q.setLong(1, room.roomId()); q.setInt(2, setId); q.setLong(3, sequence);
             try (var rows = q.executeQuery()){ if (rows.next()) return; }
         }
-        var players = replayParticipants(state.get("players"));
+        var players = replayParticipants(state.get(cxTable(state)?"handPlayers":"players"));
         if (players.isEmpty()) return;
         persistReplayPerspectives(connection, room, metadata, setId, sequence,
-                kaoKao ? "replay.kaokao.lifecycle_resp" : "replay.pdk.lifecycle_resp", players, true);
+                cxTable(state)?"replay.cx.lifecycle_resp":kaoKao ? "replay.kaokao.lifecycle_resp" : "replay.pdk.lifecycle_resp", players, true);
         if (Boolean.TRUE.equals(state.get("roundScored"))) upsertReplayManifest(connection, room, setId);
     }
 
