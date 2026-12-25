@@ -27,7 +27,8 @@ VERSION = EDITION
 
 options = {}
 parser = OptionParser.new do |opts|
-  opts.banner = "Usage: project-runtime-metadata-classpath-resource.rb --input PATH --output PATH --expected-sha256 HEX --expected-edition EDITION"
+  opts.banner = "Usage: project-runtime-metadata-classpath-resource.rb --input PATH --output PATH --expected-sha256 HEX --expected-edition EDITION [--current36]"
+  opts.on("--current36", "require the current 36 published identities instead of the historical 32") { options[:current36] = true }
   opts.on("--input PATH", "explicit release staging manifest") { |value| options[:input] = value }
   opts.on("--output PATH", "generated target resource") { |value| options[:output] = value }
   opts.on("--expected-sha256 HEX", "expected SHA-256 of exact input bytes") { |value| options[:sha256] = value }
@@ -73,7 +74,8 @@ abort "RUNTIME_METADATA_EDITION_MISMATCH expected=#{options[:edition]} actual=#{
 abort "RUNTIME_METADATA_REQUIRED_FIELDS_INVALID" unless root["requiredFields"] == EXPECTED_REQUIRED_FIELDS
 
 rows = root["rows"]
-abort "RUNTIME_METADATA_ROWS_INVALID" unless rows.is_a?(Array) && rows.length == 32
+required_count = options[:current36] ? 36 : 32
+abort "RUNTIME_METADATA_ROWS_INVALID" unless rows.is_a?(Array) && rows.length == required_count
 
 seen_ids = {}
 seen_codes = {}

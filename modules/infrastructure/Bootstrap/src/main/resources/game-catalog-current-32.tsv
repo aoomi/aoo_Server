@@ -1,7 +1,7 @@
 gameId	code	displayName	category	family	regionScope	provinceCode	cityCode	version	enabled	sourceModule
 5	quanguo2998	全国牛牛	POKER	poker:betting	NATIONAL			nn-v1.0.0	1	quanguo2998
-2001	chengdu2001	三人跑得快	POKER	poker:pao-de-kuai	CITY	sichuan	chengdu	chengdu2001-v2.0.0	1	chengdu2001
-2031	chengdu2031	二人跑得快	POKER	poker:pao-de-kuai	CITY	sichuan	chengdu	chengdu2031-v1.0.0	1	chengdu2001
+2001	chengdu2001	三人跑得快	POKER	poker:pao-de-kuai	CITY	SC	CD	chengdu2001-v2.0.0	1	chengdu2001
+2031	chengdu2031	二人跑得快	POKER	poker:pao-de-kuai	CITY	SC	CD	chengdu2031-v1.0.0	1	chengdu2001
 9	quanguo2997	全国金花	POKER	poker:compare-hand	NATIONAL			zjh-v1.0.0	1	quanguo2997
 1000	mahjong1000	血战4人	MAHJONG	mahjong:xue-zhan	CITY	SC	CD	mahjong1000-v2.0.0	1	Mahjong
 1001	mahjong1001	血战3人	MAHJONG	mahjong:xue-zhan	CITY	SC	CD	mahjong1001-v1.0.0	1	Mahjong
