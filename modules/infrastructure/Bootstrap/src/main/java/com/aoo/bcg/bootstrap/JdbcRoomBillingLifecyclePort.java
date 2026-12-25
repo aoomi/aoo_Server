@@ -22,12 +22,16 @@ final class JdbcRoomBillingLifecyclePort implements LobbyRoomCreateSaga.BillingP
     private final DataSource source;
     private final Clock clock;
     private final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
-    private final XmlGameConfigurationRepository xmlConfiguration=XmlGameConfigurationRepository.configured(json);
+    private final XmlGameConfigurationRepository xmlConfiguration;
     private final JdbcRoomBillingSourceBindingRepository bindings=new JdbcRoomBillingSourceBindingRepository(new JdbcRoomBillingIntentJournal());
     private final JdbcRoomBillingBusinessOutcomeRepository outcomes=new JdbcRoomBillingBusinessOutcomeRepository(bindings);
     private final JdbcRoomBillingPayerResolver payer=new JdbcRoomBillingPayerResolver(json);
     private final JdbcRoomChargeCoordinator charges;
     JdbcRoomBillingLifecyclePort(DataSource source,LongSupplier ids,Clock clock){
+        this(source,ids,clock,XmlGameConfigurationRepository.configured(new ObjectMapper().findAndRegisterModules()));
+    }
+    JdbcRoomBillingLifecyclePort(DataSource source,LongSupplier ids,Clock clock,XmlGameConfigurationRepository xml){
+        this.xmlConfiguration=xml;
         this.source=Objects.requireNonNull(source);this.clock=Objects.requireNonNull(clock);
         charges=payer.createCoordinator(source,new JdbcBillingService(source,ids,clock),new JdbcRoomCostPolicyRepository(source,false,this::xmlPrice),clock);
     }

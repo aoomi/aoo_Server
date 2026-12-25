@@ -172,32 +172,33 @@ final class JdbcRoomSagaBillingPortTest {
     }
 
     @Test void cxUsesPublishedRoundOrDurationAndCapacityNotMinimumStartPlayers()throws Exception {
-        var identity=com.aoo.bcg.gamespi.GameIdentityPolicy.currentByCode("chengdu2999").orElseThrow();
-        String version=identity.playVersion();
-        for(var measure:Map.of("ROUND_COUNT","roundCount","DURATION_MINUTES","roomDurationMinutes").entrySet()){
-            boolean round="ROUND_COUNT".equals(measure.getKey());
-            int value=round?10:30;
+        Path root=ROOT.resolve("config/xml");
+        var repo=new XmlGameConfigurationRepository(root,root.resolve("chessGame_1_allgame.xml"),JSON);
+        var game=repo.require(2999,"CN-51-01","cx-v1.0.0","3.8.8");
+        for(String cycle:List.of("ROOM_ROUNDS:10","PLAYER_ROUNDS:20","PLAYER_TIME:30")){
             var d=fixture("CLUB");
-            sql(d,"CREATE TABLE aoo_room_card_price_chengdu2999 AS SELECT * FROM aoo_room_card_price_liangshan2003 WHERE FALSE");
-            sql(d,"INSERT INTO aoo_room_card_play_registry VALUES("+identity.gameId()+",'"+version+"','chengdu2999','aoo_room_card_price_chengdu2999',13,14,'"+SOURCE+"','ACTIVE')");
-            sql(d,"INSERT INTO aoo_game_release VALUES(13,"+identity.gameId()+",'"+version+"','"+SOURCE+"','ACTIVE')");
-            sql(d,"INSERT INTO aoo_compiled_index_active VALUES("+identity.gameId()+",'CX','"+version+"',14,13)");
-            sql(d,"INSERT INTO aoo_room_card_price_chengdu2999 VALUES('chengdu2999','"+version+"',1,'"+"a".repeat(64)+"',75,'ROOM_CARD',NULL,'refund-proof',13,14,'"+SOURCE+"','EXACT','"+measure.getKey()+"',"+value+",8,'OWNER','FIXED','HALL','ACTIVE','CONFIRMED')");
-            var selection=Map.of("key","roomEndSelection","defaultValue","ROUND_COUNT:10",
-                    "options",List.of(Map.of("value","ROUND_COUNT:10"),Map.of("value","DURATION_MINUTES:30")));
-            var schema=Map.of("fields",List.of(selection,Map.of("key","startPlayers","defaultValue",2,
-                    "options",List.of(Map.of("value",2),Map.of("value",4),Map.of("value",6)))));
-            try(var c=d.getConnection();var q=c.prepareStatement("INSERT INTO aoo_compiled_room_create_index VALUES(?,'CX',?,14,13,?,'ACTIVE')")){
-                q.setInt(1,identity.gameId());q.setString(2,version);q.setString(3,JSON.writeValueAsString(schema));q.executeUpdate();
-            }
-            Map<String,Object> body=Map.of("roomId",9001,"gameId",identity.gameId(),"playVersion",version,"clientVersion","3.8.8","stateVersion",1,
-                    "ruleRevision",Map.of("classificationRegionCode","CX","releaseId",13L,"indexGeneration",14L,"sourceHash",SOURCE),
-                    "rules",Map.of(measure.getValue(),value,"startPlayers",4));
+            Map<String,Object> body=Map.of("roomId",9001,"gameId",game.id(),"playVersion",game.playVersion(),
+                    "clientVersion","3.8.8","stateVersion",1,
+                    "ruleRevision",Map.of("classificationRegionCode",game.region(),"releaseId",game.catalog().get("releaseId"),
+                            "indexGeneration",game.catalog().get("indexGeneration"),"sourceHash",game.sourceHash()),
+                    "rules",Map.of("cxCycle",cycle,"startPlayers",4));
             var raw=LobbyRoomCreateSaga.Command.parse(117,"test-cx-measure-source-01",body);
-            var cmd=raw.withValidatedRules(LobbyRoomRuleSchemaValidator.validate(schema,raw.rules(),identity.gameId(),version));
+            var cmd=raw.withValidatedRules(repo.normalize(game,raw.rules()));
             new LobbyRoomCreateSagaStore(d,JSON).begin(cmd);
-            factory(d).reserve(cmd);
-            assertEquals(425,balance(d,117));assertEquals(1,count(d,"aoo_ledger"));
+            var ids=new AtomicLong(1000);
+            var port=new JdbcRoomBillingLifecyclePort(d,ids::incrementAndGet,CLOCK,repo);
+            port.reserve(cmd);
+            port.reserve(cmd);
+            try(var c=d.getConnection();var q=c.createStatement();var r=q.executeQuery(
+                    "SELECT measure_kind,measure_value,player_count FROM aoo_room_billing_intent_journal WHERE game_id=2999")){
+                assertTrue(r.next());
+                assertEquals(cycle.startsWith("PLAYER_TIME")?"DURATION_MINUTES":"ROUND_COUNT",r.getString(1));
+                assertEquals(Integer.parseInt(cycle.split(":")[1]),r.getInt(2));
+                assertEquals(8,r.getInt(3));assertFalse(r.next());
+            }
+            // The only XML fee is charged on a confirmed carry. Creating or replaying a room costs zero.
+            assertEquals(500,balance(d,117));assertEquals(0,count(d,"aoo_ledger"));
+            assertEquals(1,count(d,"aoo_room_billing_reservation"));
         }
     }
 
