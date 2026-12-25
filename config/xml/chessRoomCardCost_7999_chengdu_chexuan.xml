@@ -1,0 +1,4 @@
+﻿<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<objects>
+  <sample sid="79990001" key="0001" costMode="carryScore" scorePerStep="100" roomCardNum="2" rounding="ceil" freePeriodExempt="1" />
+</objects>
