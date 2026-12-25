@@ -19,7 +19,7 @@ public final class CxRobot implements RobotGameDriver {
         Map<String,Object> view=context.view();
         long round=exactLong(view.get("round"));
         if ("WAITING".equals(view.get("phase"))) {
-            return round==0&&notReady(context) ? request(ROUTE+"ready_req",Map.of("ready",true)) : Optional.empty();
+            return round==0&&Boolean.TRUE.equals(view.get("manualFirstReady"))&&notReady(context) ? request(ROUTE+"ready_req",Map.of("ready",true)) : Optional.empty();
         }
         if (round<1) return Optional.empty();
         return switch (String.valueOf(view.get("phase"))) {

@@ -47,9 +47,13 @@ final class RoomSocialWaitingBeforeReadyTest {
     }
 
     @Test void cxNewlySeatedWithoutAnyReadyCommandAllowsAllFourPublicSocialActions() {
-        var fixture = room(2999, Map.of("roundCount", 10, "startPlayers", 4, "autoReady", false));
-        join(fixture, "poker.chengdu2999.sit_req", OWNER, -1, 1, Map.of("carryScore", 1200));
-        join(fixture, "poker.chengdu2999.sit_req", PEER, -1, 2, Map.of("carryScore", 1200));
+        var fixture = room(2999, Map.of("roundCount", 10, "startPlayers", 4));
+        int seq = 0;
+        for (long actor : java.util.List.of(OWNER, PEER)) {
+            join(fixture, "poker.chengdu2999.sit_req", actor, -1, ++seq, Map.of("carryScore", 0));
+            int seat = (int) fixture.session().viewFor(actor).get("viewerSeat");
+            join(fixture, "poker.chengdu2999.sit_req", actor, seat, ++seq, Map.of("carryScore", 1200));
+        }
         verify(fixture, true, false);
     }
 
@@ -101,7 +105,7 @@ final class RoomSocialWaitingBeforeReadyTest {
 
     private static Fixture room(int gameId, Map<String,Object> immutableRules) {
         var identity = GameIdentityPolicy.currentById(gameId).orElseThrow();
-        var provider = ProductionGatewayRuntimeProvider.loadGames().require(gameId, identity.playVersion());
+        var provider = gameId == 2999 ? NativePokerSharedReadinessTest.cx() : ProductionGatewayRuntimeProvider.loadGames().require(gameId, identity.playVersion());
         return new Fixture(provider.roomFactory().create(new RoomCreationContext(ROOM, OWNER, immutableRules)).requireAuthoritativeSession(),
                 identity.playVersion(), gameId);
     }
@@ -121,9 +125,9 @@ final class RoomSocialWaitingBeforeReadyTest {
         var roster = session.roomSocialRoster(before);
         Object ready = before.get("readySeats");
         if (ready instanceof Collection<?> seats) {
-            if (fixture.gameId()==9) {
+            if (fixture.gameId()==9 || fixture.gameId()==2999) {
                 // ZJH currently exposes its sit-as-ready state, without a Ready command or deal.
-                // CX intentionally leaves readySeats empty until the first room-ready transition.
+                // CX marks a funded player ready without a separate Ready command.
                 assertEquals(roster.occupied().size(),seats.size());
             } else assertTrue(seats.isEmpty(),"no one has readied");
         }

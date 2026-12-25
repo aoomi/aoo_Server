@@ -85,6 +85,17 @@ final class PokerRobotDriversTest {
         assertTrue(driver.next(f.context(other)).isEmpty());
     }
 
+    @Test void cxOnlyProposesReadyForManualLegacyRooms() {
+        var old=new com.aoo.bcg.poker.cx.CxSession(FIXTURE_ROOM,FIRST,77,
+                com.aoo.bcg.poker.cx.CxRules.from(Map.of()));
+        old.sit(FIRST,1200L,"sit-legacy");
+        var session=NativePokerSharedReadinessTest.cx().restoreAuthoritativeSession(old.authoritativeState()).orElseThrow();
+        var view=session.viewFor(FIRST);
+        var context=new RobotGameDriver.Context(FIRST,(int)view.get("viewerSeat"),session.stateVersion(),view,Map.of(),Map.of());
+        assertEquals(new RobotGameDriver.Action(CX+"ready_req",Map.of("ready",true)),
+                new CxRobot().next(context).orElseThrow());
+    }
+
     @Test void cxAcceptsSafeOwnDecisionAndRefusesMandatoryPositiveFollow() {
         Fixture normal=cxRound(false);
         var driver=new CxRobot();
@@ -173,11 +184,17 @@ final class PokerRobotDriversTest {
 
     private static Fixture cxRound(boolean required) {
         Fixture f=new Fixture(2999,Map.of("roundCount",10,"startPlayers",2,"eachPlayerMustFollow",required));
-        f.join(CX,FIRST); f.join(CX,SECOND);
         var driver=new CxRobot();
-        f.apply(driver,FIRST,CX+"ready_req",Map.of("ready",true));
+        for (long actor : List.of(FIRST,SECOND)) {
+            f.command(actor,CX+"sit_req",Map.of("carryScore",0));
+            assertEquals("RESERVED",f.view(actor).get("viewerStatus"));
+            assertTrue(driver.next(f.context(actor)).isEmpty());
+            f.join(CX,actor);
+        }
         assertEquals("WAITING",f.view(FIRST).get("phase"));
-        f.apply(driver,SECOND,CX+"ready_req",Map.of("ready",true));
+        assertFalse((boolean)f.view(FIRST).get("manualFirstReady"));
+        var session=assertInstanceOf(com.aoo.bcg.poker.cx.CxSession.class,f.session);
+        for (int i=1;i<=3;i++) assertTrue(session.tickLifecycle(Instant.now().plusSeconds(3L*i)));
         assertEquals("BETTING",f.view(FIRST).get("phase"));
         return f;
     }
@@ -199,7 +216,9 @@ final class PokerRobotDriversTest {
 
         Fixture(int gameId, Map<String,Object> rules) {
             version=GameIdentityPolicy.currentById(gameId).orElseThrow().playVersion();
-            session=ProductionGatewayRuntimeProvider.loadGames().require(gameId,version).roomFactory()
+            var provider=gameId==2999 ? NativePokerSharedReadinessTest.cx()
+                    : ProductionGatewayRuntimeProvider.loadGames().require(gameId,version);
+            session=provider.roomFactory()
                     .create(new RoomCreationContext(FIXTURE_ROOM,FIRST,rules)).requireAuthoritativeSession();
         }
 

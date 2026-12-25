@@ -25,8 +25,14 @@ final class NativePokerSharedReadinessTest {
     private static GameProvider nn() {
         return new NnPokerFamilyProviderFactory().create(descriptor(5,"quanguo2998","poker:betting","nn-v1.0.0")).orElseThrow();
     }
-    private static GameProvider cx() {
-        return new CxGameProvider(descriptor(2999,CxRules.GAME_CODE,CxRules.FAMILY,CxRules.VERSION));
+    static GameProvider cx() {
+        var id = GameIdentityPolicy.currentById(2999).orElseThrow();
+        var descriptor = new GameDescriptor(2999, id.gameCode(), "成都扯旋", GameCategory.POKER,
+                id.family(), RegionScope.CITY, "SC", "CD", id.playVersion());
+        var matches = ServiceLoader.load(com.aoo.bcg.poker.PokerFamilyProviderFactory.class).stream()
+                .flatMap(entry -> entry.get().create(descriptor).stream()).toList();
+        assertEquals(1, matches.size());
+        return assertInstanceOf(CxGameProvider.class, matches.getFirst());
     }
     private GameCommandResult call(GameProvider p, GameRoomHandle room, String action, int round,
             long actor, int seat, Map<String,Object> payload) {
@@ -76,61 +82,72 @@ final class NativePokerSharedReadinessTest {
         assertEquals(1,cursor(s));
     }
 
-    @Test void realNnAndZjhAndCxAdvanceOnceOnlyFromTheirOwnFrozenSmallSettlement() throws Exception {
-        for (var p : List.of(nn(),new ZjhGameProvider(),cx())) {
-            boolean isCx = p instanceof CxGameProvider, isZjh = p instanceof ZjhGameProvider;
-            var room = newRoom(p,Map.of()); var s=room.requireAuthoritativeSession();
-            var sit = isCx ? Map.<String,Object>of("carryScore",100L) : Map.<String,Object>of();
-            call(p,room,"sit",0,OWNER,-1,sit); call(p,room,"sit",0,GUEST,-1,sit);
-            notReady(s);
-            int a=seat(s,OWNER),b=seat(s,GUEST);
-            call(p,room,"ready",0,OWNER,a,Map.of("ready",true));
-            assertEquals(0,cursor(s));
-            // Persisted explicit readiness survives a restore; seat membership cannot recreate it.
-            assertEquals(List.of(a),p.restoreAuthoritativeSession(roundTrip(s)).orElseThrow().viewFor(OWNER).get("readySeats"));
-            call(p,room,"ready",0,GUEST,b,Map.of("ready",true));
-            if (!isCx) {
-                assertEquals(0,cursor(s));
-                call(p,room,"start",0,OWNER,a,Map.of());
-            }
-            assertEquals(1,cursor(s));
-            assertTrue(s.automaticNextRound().orElseThrow().settledRoundForAutomaticReadiness(Instant.now()).isEmpty());
-            if (isZjh) {
-                int seat = ((Number)s.authoritativeState().get("operatorSeat")).intValue();
-                call(p,room,"fold",1,seat==a?OWNER:GUEST,seat,Map.of());
-            } else if (isCx) {
-                int seat = ((Number)s.authoritativeState().get("currentSeat")).intValue();
-                long before=s.stateVersion();
-                call(p,room,"bet",1,seat==a?OWNER:GUEST,seat,Map.of("action","DROP","amount",0));
-                assertEquals(before+1,s.stateVersion());
-                assertThrows(IllegalStateException.class,()->call(p,room,"timeout",1,OWNER,a,Map.of()));
-            } else {
-                call(p,room,"rob",1,OWNER,a,Map.of("multiplier",0));
-                call(p,room,"rob",1,GUEST,b,Map.of("multiplier",0));
-                int banker=((Number)s.authoritativeState().get("bankerSeat")).intValue();
-                int other=banker==a?b:a;
-                call(p,room,"bet",1,other==a?OWNER:GUEST,other,Map.of("multiplier",2));
-                var hands=(Map<?,?>)s.authoritativeState().get("hands");
-                for (int seat : List.of(a,b)) {
-                    var cards=(List<?>)hands.get(seat);
-                    call(p,room,"split",1,seat==a?OWNER:GUEST,seat,Map.of("cards",cards.subList(0,3)));
-                }
-            }
-            var restored=p.restoreAuthoritativeSession(roundTrip(s)).orElseThrow();
-            var now=Instant.now();
-            var authority = restored.automaticNextRound().orElseThrow();
-            assertEquals(1,authority.nativeSettledRound());
-            var settled=authority.settledRoundForAutomaticReadiness(now).orElseThrow();
-            assertEquals(Map.of(a,OWNER,b,GUEST),settled.originalSeats());
-            long before=restored.stateVersion();
-            var advance=authority.advanceAfterAutomaticReadiness(settled,now).orElseThrow();
-            assertEquals(2,advance.nextRound());
-            assertEquals(2,cursor(restored));
-            assertEquals(before+1,restored.stateVersion());
-            assertFalse(advance.scoredOnDeal());
-            assertTrue(authority.advanceAfterAutomaticReadiness(settled,now).isEmpty());
-            assertEquals(2,cursor(p.restoreAuthoritativeSession(roundTrip(restored)).orElseThrow()));
+    @Test void realNnAndZjhAdvanceOnceOnlyFromTheirOwnFrozenSmallSettlement() throws Exception {
+        for (var p : List.of(nn(),new ZjhGameProvider())) {
+            verifyFrozenSettlement(p,newRoom(p,Map.of()));
         }
+    }
+
+    @Test void cxLegacySnapshotAdvancesOnceOnlyFromFrozenSettlement() throws Exception {
+        var p = cx();
+        var prior = new com.aoo.bcg.poker.cx.CxSession(ROOM, OWNER, 77L, CxRules.from(Map.of()));
+        var session = p.restoreAuthoritativeSession(roundTrip(prior)).orElseThrow();
+        verifyFrozenSettlement(p, new GameRoomHandle(ROOM,2999,CxRules.VERSION,session,null,null));
+    }
+
+    private void verifyFrozenSettlement(GameProvider p, GameRoomHandle room) throws Exception {
+        boolean isCx = p instanceof CxGameProvider, isZjh = p instanceof ZjhGameProvider;
+        var s=room.requireAuthoritativeSession();
+        var sit = isCx ? Map.<String,Object>of("carryScore",100L) : Map.<String,Object>of();
+        call(p,room,"sit",0,OWNER,-1,sit); call(p,room,"sit",0,GUEST,-1,sit);
+        notReady(s);
+        int a=seat(s,OWNER),b=seat(s,GUEST);
+        call(p,room,"ready",0,OWNER,a,Map.of("ready",true));
+        assertEquals(0,cursor(s));
+        // Persisted explicit readiness survives a restore; seat membership cannot recreate it.
+        assertEquals(List.of(a),p.restoreAuthoritativeSession(roundTrip(s)).orElseThrow().viewFor(OWNER).get("readySeats"));
+        call(p,room,"ready",0,GUEST,b,Map.of("ready",true));
+        if (!isCx) {
+            assertEquals(0,cursor(s));
+            call(p,room,"start",0,OWNER,a,Map.of());
+        }
+        assertEquals(1,cursor(s));
+        assertTrue(s.automaticNextRound().orElseThrow().settledRoundForAutomaticReadiness(Instant.now()).isEmpty());
+        if (isZjh) {
+            int seat = ((Number)s.authoritativeState().get("operatorSeat")).intValue();
+            call(p,room,"fold",1,seat==a?OWNER:GUEST,seat,Map.of());
+        } else if (isCx) {
+            int seat = ((Number)s.authoritativeState().get("currentSeat")).intValue();
+            long before=s.stateVersion();
+            call(p,room,"bet",1,seat==a?OWNER:GUEST,seat,Map.of("action","DROP","amount",0));
+            assertEquals(before+1,s.stateVersion());
+            assertThrows(IllegalStateException.class,()->call(p,room,"timeout",1,OWNER,a,Map.of()));
+        } else {
+            call(p,room,"rob",1,OWNER,a,Map.of("multiplier",0));
+            call(p,room,"rob",1,GUEST,b,Map.of("multiplier",0));
+            int banker=((Number)s.authoritativeState().get("bankerSeat")).intValue();
+            int other=banker==a?b:a;
+            call(p,room,"bet",1,other==a?OWNER:GUEST,other,Map.of("multiplier",2));
+            var hands=(Map<?,?>)s.authoritativeState().get("hands");
+            for (int seat : List.of(a,b)) {
+                var cards=(List<?>)hands.get(seat);
+                call(p,room,"split",1,seat==a?OWNER:GUEST,seat,Map.of("cards",cards.subList(0,3)));
+            }
+        }
+        var restored=p.restoreAuthoritativeSession(roundTrip(s)).orElseThrow();
+        var now=Instant.now();
+        var authority = restored.automaticNextRound().orElseThrow();
+        assertEquals(1,authority.nativeSettledRound());
+        var settled=authority.settledRoundForAutomaticReadiness(now).orElseThrow();
+        assertEquals(Map.of(a,OWNER,b,GUEST),settled.originalSeats());
+        long before=restored.stateVersion();
+        var advance=authority.advanceAfterAutomaticReadiness(settled,now).orElseThrow();
+        assertEquals(2,advance.nextRound());
+        assertEquals(2,cursor(restored));
+        assertEquals(before+1,restored.stateVersion());
+        assertFalse(advance.scoredOnDeal());
+        assertTrue(authority.advanceAfterAutomaticReadiness(settled,now).isEmpty());
+        assertEquals(2,cursor(p.restoreAuthoritativeSession(roundTrip(restored)).orElseThrow()));
     }
 
     @SuppressWarnings("unchecked") private Map<String,Object> roundTrip(AuthoritativeGameSession session) throws Exception {
