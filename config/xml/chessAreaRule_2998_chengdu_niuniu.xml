@@ -1,0 +1,22 @@
+﻿<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<objects>
+  <sample sid="29980001" key="29980001" rule="52990108" isCheckBox="0" defaultIndex="0" show="1" text="无限局" />
+  <sample sid="29980002" key="29980002" rule="52990207|52990208|52990209|52990210|52990211|52990212" isCheckBox="0" defaultIndex="0" show="1" text="10人房2人开始|10人房4人开始|10人房6人开始|8人房2人开始|8人房4人开始|8人房6人开始" />
+  <sample sid="29980003" key="29980003" rule="52993401|52993402|52993403" isCheckBox="0" defaultIndex="0" show="1" text="房间结算局数(10/15/20局)" />
+  <sample sid="29980004" key="29980004" rule="52997404|52997405|52997406|52997407|52997408" isCheckBox="1" defaultIndex="-1" show="1" text="最大操作时间(5/10/15/30/60秒)" />
+  <sample sid="29980006" key="29980006" rule="52990405|52990404|52990406" isCheckBox="0" defaultIndex="1" show="1" text="房主支付|平摊支付(值)|每人支付(比例)" />
+  <sample sid="29980007" key="29980007" rule="52997302" isCheckBox="0" defaultIndex="0" show="1" text="离线解散时间" />
+  <sample sid="29980008" key="29980008" rule="52998102" isCheckBox="0" defaultIndex="0" show="1" text="每局最大时间" />
+  <sample sid="29980009" key="29980009" rule="52997703|52997704" isCheckBox="0" defaultIndex="0" show="1" text="小结算方式(飘分|弹窗)" />
+  <sample sid="29980010" key="29980010" rule="52996702" isCheckBox="0" defaultIndex="0" show="1" text="底注" />
+  <sample sid="29980011" key="29980011" rule="52997803|52997804" isCheckBox="0" defaultIndex="1" show="1" text="参与者方式进入|观战者方式进入" />
+  <sample sid="29980012" key="29980012" rule="52992901" isCheckBox="0" defaultIndex="0" show="1" text="留座时间" />
+  <sample sid="29980013" key="29980013" rule="52997603|52997604" isCheckBox="0" defaultIndex="1" show="1" text="手动准备|自动准备" />
+  <sample sid="29980014" key="29980014" rule="52993301" isCheckBox="1" defaultIndex="-1" show="1" text="坎顺斗" />
+  <sample sid="29980015" key="29980015" rule="52993201|52993202|52993203|52993204" isCheckBox="0" defaultIndex="1" show="1" text="推注倍数(不推注|5|10|15)" />
+  <sample sid="29980016" key="29980016" rule="52993001|52993002|52993003" isCheckBox="0" defaultIndex="0" show="1" text="经典翻倍|激情翻倍|疯狂翻倍" />
+  <sample sid="29980017" key="29980017" rule="52993501" isCheckBox="0" defaultIndex="0" show="1" text="所有牌型" />
+  <sample sid="29980018" key="29980018" rule="52997902|52997903" isCheckBox="1" defaultIndex="-1" show="1" text="自动化流程" />
+  <sample sid="29980019" key="29980019" rule="52993601|52993602|52993603" isCheckBox="0" defaultIndex="2" show="1" text="输可站起|都可站起|都不可站起" />
+  <sample sid="29980020" key="29980020" rule="52993101|52993102|52993103" isCheckBox="0" defaultIndex="0" show="1" text="抢庄倍数3倍|抢庄倍数4倍|抢庄倍数5倍" />
+</objects>
