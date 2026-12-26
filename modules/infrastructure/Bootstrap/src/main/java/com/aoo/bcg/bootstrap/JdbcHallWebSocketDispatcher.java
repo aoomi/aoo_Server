@@ -49,6 +49,10 @@ final class JdbcHallWebSocketDispatcher implements GatewayWebSocketFrameHandler.
             return Map.of("items",clubs.invitations(identity.userId()));
         if ("club.dispatch".equals(frame.msgId()) && "union.CUnionNotify".equals(action))
             return Map.of("items",unionNotifications(identity.userId()));
+        if ("club.dispatch".equals(frame.msgId()) && "club.CClubCxCarry".equals(action))
+            return clubs.dispatchCarry(identity.userId(),frame.requestId(),payload,
+                n -> GatewaySessionRegistry.global().publishCxCarryRequest(n.owner(),n.clubId(),n.playerId(),
+                    n.roomId(),n.amount(),n.applicationId(),frame.requestId(),frame.traceId(),json,clock));
         if ("club.dispatch".equals(frame.msgId())) return clubs.dispatch(identity.userId(),frame.requestId(),action,payload,
                 change -> GatewaySessionRegistry.global().publishClubPermissionsChanged(
                         change.clubId(),change.accountId(),change.kind().name().toLowerCase(Locale.ROOT),

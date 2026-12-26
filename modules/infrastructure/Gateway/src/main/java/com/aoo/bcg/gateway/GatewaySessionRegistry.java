@@ -79,18 +79,29 @@ public final class GatewaySessionRegistry {
     public synchronized int publishClubPermissionsChanged(long clubId,long targetAccountId,String roleKind,String requestId,
             String traceId,ObjectMapper json,Clock clock) {
         if (clubId<=0 || targetAccountId<=0 || !("administrator".equals(roleKind) || "captain".equals(roleKind))) return 0;
-        var payload=Map.of("clubId",clubId,"accountId",Long.toString(targetAccountId),"roleKind",roleKind);
+        var payload=Map.<String,Object>of("clubId",clubId,"accountId",Long.toString(targetAccountId),"roleKind",roleKind);
+        return publishPrivateClubEvent(clubId,targetAccountId,"club.permissions_changed",payload,requestId,traceId,json,clock);
+    }
+    public synchronized int publishCxCarryRequest(long owner,long clubId,long player,long room,long amount,
+            String applicationId,String requestId,String traceId,ObjectMapper json,Clock clock) {
+        if (owner<=0 || clubId<=0 || player<=0 || room<=0 || amount<=0) return 0;
+        var payload=Map.<String,Object>of("clubId",clubId,"accountId",Long.toString(owner),"playerId",Long.toString(player),
+                "roomId",Long.toString(room),"amount",amount,"id",applicationId);
+        return publishPrivateClubEvent(clubId,owner,"club.cx_carry_requested",payload,requestId,traceId,json,clock);
+    }
+    private int publishPrivateClubEvent(long clubId,long targetAccountId,String action,Map<String,Object> payload,
+            String requestId,String traceId,ObjectMapper json,Clock clock) {
         int published=0;
         for (var binding:connections.entrySet()) {
             Channel channel=binding.getKey();
             if (!channel.isActive() || retiring.contains(channel) || binding.getValue().userId()!=targetAccountId) continue;
             try {
                 var event=GatewayEnvelopeFactory.push("club.state_push",requestId,1L,traceId,
-                        "club.permissions_changed",payload,clock);
+                        action,payload,clock);
                 channel.writeAndFlush(new TextWebSocketFrame(json.writeValueAsString(event)));
                 published++;
             } catch (Exception failure) {
-                System.err.println("club permissions invalidation delivery failed clubId="+clubId+" cause="+failure.getMessage());
+                System.err.println("private club event delivery failed clubId="+clubId+" cause="+failure.getMessage());
             }
         }
         return published;

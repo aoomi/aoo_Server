@@ -85,6 +85,11 @@ public final class ClubDispatchService {
 
     private final TerminalFeeAuthorizedRollout baseShareRollout;
 
+    public Object dispatchCarry(long actor, String requestId, Map<String,Object> payload,
+                                Consumer<CxCarryApprovals.Notice> notify) {
+        return new CxCarryApprovals(source,json,clock).dispatch(actor,requestId,payload,notify);
+    }
+
     public enum ClubRoleKind { ADMINISTRATOR, CAPTAIN }
     public record ClubRoleChange(long clubId, long accountId, ClubRoleKind kind) {}
 
@@ -168,6 +173,7 @@ public final class ClubDispatchService {
                     ? allocate(actor,requestId,payload) : clubCentUpdate(actor,requestId,payload);
             case "club.CClubGetCaseSprotsChange" -> caseClubCentChange(actor, requestId, payload);
             case "club.CClubDynamic" -> dynamicRows(actor, payload);
+            case "club.CClubCxCarry" -> dispatchCarry(actor,requestId,payload,ignored -> {});
             case "club.CClubMemberLifecycleMessages" -> memberLifecycleMessages(actor, payload);
             case "club.CClubSportsPointDynamicByPid", "club.CClubSportsPointMemberDynamicByPid",
                     "union.CUnionSportsPointMemberDynamicByPid" -> clubCentDynamic(actor, payload);

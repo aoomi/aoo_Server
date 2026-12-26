@@ -118,6 +118,11 @@ final class JdbcGatewayGameCommandCommitter implements GameCommandCommitter {
                         throw new com.aoo.bcg.gateway.RoomAuthorityBusinessError(denied.status(),denied.code(),denied.getMessage());
                     }
                 }
+                if (room.gameId() == 2999 && billingBound.intent().operation().context()
+                        == com.aoo.bcg.billing.RoomChargeOperation.Context.CLUB) {
+                    new com.aoo.bcg.club.CxCarryApprovals(dataSource,json,clock)
+                            .consume(connection,billingBound.subject().sourceClubId(),request);
+                }
                 var carryBatch=carryPort.stage(connection,room,request,billingBound);
                 state=authority.authoritativeState();
                 if (expectedIdentity != null) {
