@@ -23,6 +23,16 @@ public final class LobbyActiveRoomRecoveryPolicy {
         if (truthy(snapshot.get("roomFinished")) || "FINISHED".equals(normalize(snapshot.get("roomState")))) return false;
         if ("SETTLED".equals(normalize(snapshot.get("phase"))) && snapshot.containsKey("mahjongAuthority"))
             return hasNextHand(snapshot);
+        // A completed hand is recoverable only with an unambiguous remaining match.
+        // LobbyActiveRoomSelection still verifies the lease, version, membership and drawn seat.
+        if ("ROUND_FINISHED".equals(snapshot.get("phase")) && "ROUND_FINISHED".equals(snapshot.get("state"))) {
+            if (!(snapshot.get("rules") instanceof Map<?, ?> rules)
+                    || !(snapshot.get("players") instanceof Map<?, ?> players) || players.size() < 2) return false;
+            long round = roundNumber(snapshot.get("roundNo"));
+            long limit = roundNumber(rules.get("totalRounds"));
+            return round > 0 && round < limit && (!snapshot.containsKey("roundLimit")
+                    || roundNumber(snapshot.get("roundLimit")) == limit);
+        }
         if (isFinalRoundSettlement(snapshot)) return false;
         if (isRoundSettlement(snapshot)) return true;
         if (isStructuredAuthoritySnapshot(snapshot)) return true;

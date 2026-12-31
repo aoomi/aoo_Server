@@ -10,7 +10,7 @@ import java.util.*;
 
 /** 跑得快唯一权威房间状态机。生命周期、座位、轮转、牌权、超时、重连、回放和解散均在此闭环； 地方牌型与算分只能经 PdkVariantPolicy 注入，避免形成地区状态机或反向依赖。 */
   public final class PokerAuthoritativeSession
-    implements AuthoritativeGameSession, com.aoo.bcg.gamespi.WaitingSeatAuthority, DevelopmentActionPlanner,
+    implements NewRoundArchive, AuthoritativeGameSession, com.aoo.bcg.gamespi.WaitingSeatAuthority, DevelopmentActionPlanner,
         CommonRoomPublicViewProvider,
         RoomLifecycleAuthority,
         ParticipantPresenceAuthority,
@@ -49,6 +49,7 @@ import java.util.*;
   private Integer previousWinnerSeat;
   private final PdkVariantPolicy policy;
   private final PaoDeKuaiFamily family;
+  private final Map<String,Object> lockedRuleOptions;
 
   PaoDeKuaiFamily family() { return family; }
   private final Map<Integer, Long> players = new LinkedHashMap<>(),
@@ -84,6 +85,7 @@ import java.util.*;
       competeDealerSeat = -1,
       competeCursor = -1,
       roundNo;
+  private long scoredAtMillis;
   private boolean roundScored, competeDealerPhase, automaticNextRoundCancelled;
   private boolean referenceAutomaticOperation;
   private boolean openingPassPolicy;
@@ -187,6 +189,7 @@ import java.util.*;
     this.seed = seed;
     this.policy = Objects.requireNonNull(policy);
     this.family = policy.family();
+    this.lockedRuleOptions = PdkPublishedRuleOptions.snapshot(family);
     this.previousWinnerSeat = previousWinnerSeat;
     this.roundLimit = roundLimit;
     players.put(0, ownerId);
@@ -401,6 +404,7 @@ import java.util.*;
     x.roundNo = s.get("roundNo") instanceof Number n ? n.intValue() : (x.state == null ? 0 : 1);
     x.shuffleSequence = s.get("shuffleSequence") instanceof Number n
         ? n.longValue() : Math.max(0, x.roundNo);
+    if (s.get("pdkScoredAtMillis") instanceof Long millis) x.scoredAtMillis = millis;
     x.roundScored = bool(s.getOrDefault("roundScored", x.state != null && x.state.finished()));
     if (s.get(ROUND_LIMIT_AT) instanceof Number n && n.longValue() > 0)
       x.roundLimitAtEpochMillis = n.longValue();
@@ -618,30 +622,29 @@ import java.util.*;
         List<Integer> cards = numbers(commandBody(r).get("cards"));
         PaoDeKuaiContext c = context(r);
         CardCombination combination;
+        PokerTurnState next;
         try {
           family.rules().validatePlay(cards, c);
-          combination = family.rules().recognize(cards, c);
+          // PokerCoreEngine returns a new immutable turn. Only commit after the policy accepts.
+          next = new PokerCoreEngine<PaoDeKuaiContext>().play(state, r.seatId(), cards, family.rules(), c);
+          combination = next.previous();
           policy.validatePattern(r, combination, c);
         } catch (RuntimeException rejected) {
           LOGGER.log(
               System.Logger.Level.WARNING,
-              "[PdkPlayRejected] roomId={0} playerId={1} seatId={2} operationId={3} stateVersion={4} roundNo={5} requiredCard={6} cards={7} reason={8}",
+              "[PdkPlayRejected] roomId={0} seatId={1} operationId={2} stateVersion={3} roundNo={4} count={5} error={6}",
               roomId,
-              player,
               r.seatId(),
               deadline.operationId(),
               stateVersion,
               roundNo,
-              activeRequiredFirstCard,
-              cards,
-              rejected.getMessage());
+              cards.size(),
+              rejected.getClass().getSimpleName());
           throw rejected;
         }
         CardCombination previous = state.previous();
         int previousSeat = state.previousSeat();
-        state =
-            new PokerCoreEngine<PaoDeKuaiContext>()
-                .play(state, r.seatId(), cards, family.rules(), c);
+        state = next;
         consumeRequiredFirstCard(c, r.seatId(), cards);
         recordPlay(r.seatId(), combination);
         Map<String, Object> committed =
@@ -1086,6 +1089,7 @@ import java.util.*;
               if (seat == winner) winCounts.merge(seat, 1, Integer::sum);
               else loseCounts.merge(seat, 1, Integer::sum);
             });
+    if (family.usesXmlOpening()) scoredAtMillis = time.epochMillis();
     roundScored = true;
     roundLimitAtEpochMillis = 0;
     continuousPopupOfferRound = usesSharedReadiness() && roundNo < roundLimit
@@ -1142,7 +1146,7 @@ import java.util.*;
     o.put("stateVersion", stateVersion);
     o.put("serverEpochMillis", time.epochMillis());
     o.put("capabilities", DEFAULT_UI_CAPABILITIES);
-    o.put("ruleOptions", PdkPublishedRuleOptions.snapshot(family));
+    o.put("ruleOptions", lockedRuleOptions);
     o.put("authoritativeAutomaticPass", !manualPassWhenUnbeatable);
     if (openingPassPolicy) {
       // The visible button consumes the same room choice as the command handler.
@@ -1368,11 +1372,12 @@ import java.util.*;
     o.put("offlineSinceEpochMillis", Map.copyOf(offlineSinceEpochMillis));
     o.put("admissions", admissionSnapshot());
     o.put("roundScored", roundScored);
+    if (roundScored && scoredAtMillis > 0) o.put("pdkScoredAtMillis", scoredAtMillis);
     o.put("automaticNextRoundCancelled", automaticNextRoundCancelled);
     o.put("ruleVersion", family.profile().version());
     o.put("ruleSnapshotKey", family.ruleSnapshotKey());
     o.put("variantPolicyId", policy.policyId());
-    o.put("pdkRuleOptions", PdkPublishedRuleOptions.snapshot(family));
+    o.put("pdkRuleOptions", lockedRuleOptions);
     o.put("playedCards", List.copyOf(playedCards));
     o.put("selectedInitialHands", selectedInitialHands.entrySet().stream()
         .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, e -> List.copyOf(e.getValue()))));
@@ -1491,6 +1496,59 @@ import java.util.*;
     // Negative trustee placeholders are not durable settlement principals.
     return roundNo > 0 && roundScored && roundFinished() && players.values().stream().allMatch(id -> id > 0)
         ? roundNo : 0;
+  }
+
+  private static final com.fasterxml.jackson.databind.ObjectWriter ARCHIVE_JSON =
+      new com.fasterxml.jackson.databind.ObjectMapper()
+          .writer().with(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
+
+  private static String archiveJson(Object value) {
+    try {
+      return ARCHIVE_JSON.writeValueAsString(value);
+    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+      throw new IllegalStateException("cannot serialize PDK round facts", e);
+    }
+  }
+
+  /** Project one scored round. No legacy aliases, private hands of others, or request bodies. */
+  @Override public synchronized RoundFacts archiveRound(RoundKey key) {
+    var identity = GameIdentityPolicy.currentById(key.gameId()).orElseThrow();
+    if (!family.usesXmlOpening() || !PdkBusinessCodes.XML_OPENINGS.contains(identity.gameCode())
+        || !identity.playVersion().equals(key.playVersion()) || !family.profile().version().equals(key.playVersion())
+        || roomId != key.roomId() || stateVersion != key.stateVersion() || key.roundNo() <= 0
+        || scoredRoundForPersistence() != key.roundNo() || key.replaySetId() != roundNo - 1
+        || key.shortCode() == null || !key.shortCode().matches("[1-9][0-9]{5,7}")
+        || scoredAtMillis <= 0 || roundLimit == Integer.MAX_VALUE || roundNo > roundLimit
+        || state == null || players.size() != seatLimit || !players.equals(key.seats())
+        || !players.containsKey(bankerSeat) || !players.containsKey(winnerSeat())
+        || new HashSet<>(players.values()).size() != seatLimit)
+      throw new IllegalStateException("PDK archive binding mismatch");
+
+    var payload = settlementFor(roundNo);
+    if (!payload.scoreDelta().keySet().equals(new HashSet<>(players.values())))
+      throw new IllegalStateException("PDK settlement participants differ");
+    var actions = new ArrayList<Map<String,Object>>();
+    for (var op : tableOperations) {
+      if (!(op.get("occurredAtEpochMillis") instanceof Number t) || t.longValue() <= 0
+          || !(op.get("cards") instanceof List<?> cards)
+          || !(op.get("seat") instanceof Integer origin) || !players.containsKey(origin)
+          || !("play".equals(op.get("action")) || "pass".equals(op.get("action"))))
+        throw new IllegalStateException("incomplete PDK operation");
+      actions.add(Map.of("seat",origin, "action",op.get("action"), "cards",List.copyOf(cards),
+          "cardType",op.get("cardType"),"trickId",op.get("trickId"),"playIndex",op.get("playIndex"),
+          "stateVersion",op.get("stateVersion"),"occurredAtEpochMillis",t.longValue()));
+    }
+    var scores = new TreeMap<Integer,Long>();
+    var own = new LinkedHashMap<Long,String>();
+    players.forEach((seat,account) -> {
+      scores.put(seat,payload.scoreDelta().get(account));
+      own.put(account,archiveJson(Map.of("seat",seat,"roundNo",roundNo,
+          "remainingCards",List.copyOf(state.hands().get(seat)), "scoreDelta",scores.get(seat),
+          "totalScore",totalScores.get(seat),"operations",actions)));
+    });
+    return new RoundFacts(archiveJson(Map.of("roomId",roomId,"roundNo",roundNo,"roundLimit",roundLimit,
+        "bankerSeat",bankerSeat,"winnerSeat",winnerSeat(),"scoreDelta",scores,
+        "scoreScale",family.scoreScale(),"totalScores",totalScores,"scoredAtMillis",scoredAtMillis)),own);
   }
 
   private boolean usesSharedReadiness() {
@@ -1805,8 +1863,12 @@ import java.util.*;
   }
 
   private boolean matchesTurnNumber(Object value, long expected) {
-    if (!family.usesXmlOpening()) return value instanceof Number n && n.longValue() == expected;
-    return value instanceof Long l && l == expected || value instanceof Integer i && i == expected;
+    if (value instanceof Long l) return l == expected;
+    if (value instanceof Integer i) return i == expected;
+    if (family.usesXmlOpening() || !(value instanceof Number n) || !Double.isFinite(n.doubleValue()))
+      return false;
+    return n.longValue() == expected
+        && new java.math.BigDecimal(n.toString()).compareTo(java.math.BigDecimal.valueOf(expected)) == 0;
   }
 
   /** A missing/unsupported proof fails closed; the hint ranking never decides if PASS is legal. */
@@ -1860,6 +1922,12 @@ import java.util.*;
         int low = Integer.lowestOneBit(mask);
         int carry = mask + low;
         mask = carry | (((carry ^ mask) >>> 2) / low);
+        // Neither one nor two cards can form a bomb or a short-wing finish.
+        if (size <= 2) {
+          int rank = PokerCardCodec.rank(hand.get(Integer.numberOfTrailingZeros(selected)));
+          if (rank <= state.previous().primaryRank()) continue;
+          if (size == 2 && rank != PokerCardCodec.rank(hand.get(Integer.numberOfTrailingZeros(selected & (selected-1))))) continue;
+        }
         if (triples != null) {
           boolean found = false;
           for (int group : triples) if (Integer.bitCount(selected & group) >= 3) { found = true; break; }
@@ -1898,14 +1966,11 @@ import java.util.*;
   static CardCombination legalPlay(PdkVariantPolicy policy, CardCombination previous,
       PaoDeKuaiContext turn, GameCommandRequest probe, List<Integer> selected) {
     var rules = policy.family().rules();
-    try {
-        rules.validatePlay(selected, turn);
-        CardCombination move = rules.recognize(selected, turn);
-        policy.validatePattern(probe, move, turn);
-        return rules.canBeat(move, previous, turn) ? move : null;
-    } catch (IllegalStateException | IllegalArgumentException rejected) {
-        return null;
-    }
+    if (rules.turnViolation(selected, turn) != null) return null;
+    CardCombination move = rules.recognizeCandidate(selected, turn);
+    if (move == null || !policy.patternAllowed(move)) return null;
+    policy.cardPatternPolicy().validate(probe, move, turn);
+    return rules.canBeat(move, previous, turn) ? move : null;
   }
 
   private GameCommandRequest referenceAutomaticRequest(int seat,String action,List<Integer> cards){

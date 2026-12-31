@@ -66,12 +66,20 @@ public final class LobbyActiveRoomSelection {
            ||snapshot.containsKey("playVersion")&&!Objects.equals(snapshot.get("playVersion"),playVersion))
             return no("STALE_AUTHORITY_SNAPSHOT");
         int seat=row.getInt("seat_no");
-        if(!(snapshot.get("players") instanceof Map<?,?> roster)||!containsExactSeat(roster,seat,account))
+        if(!(snapshot.get("players") instanceof Map<?,?> roster))return no("ORIGINAL_NATIVE_SEAT_UNCONFIRMED");
+        // A Hall admission slot is not the chair drawn later by the game.
+        boolean random=snapshot.containsKey("seatRandomSequence");
+        if(random){
+            if(snapshot.containsKey("gameCode")&&!Objects.equals(snapshot.get("gameCode"),gameCode))
+                return no("STALE_AUTHORITY_SNAPSHOT");
+            seat=drawnSeat(snapshot,roster,account);
+        }
+        if(!containsExactSeat(roster,seat,account))
             return no("ORIGINAL_NATIVE_SEAT_UNCONFIRMED");
         if(snapshot.containsKey("mahjongAuthority")&&(!(snapshot.get("mahjongAuthority") instanceof Map<?,?> nativeRoom)
                 ||!roster.equals(nativeRoom.get("players")))) return no("ORIGINAL_NATIVE_SEAT_UNCONFIRMED");
         if(snapshot.containsKey("observers")&&(!(snapshot.get("observers") instanceof Map<?,?> observers)
-                ||observers.containsKey(Integer.toString(seat))
+                ||(random ? observers.containsKey(Long.toString(account)) : observers.containsKey(Integer.toString(seat)))
                 ||observers.values().stream().anyMatch(value->exactPositive(value)==account)))
             return no("ORIGINAL_NATIVE_SEAT_UNCONFIRMED");
         if(snapshot.get("state") instanceof Map<?,?> round&&Boolean.TRUE.equals(round.get("finished"))
@@ -79,6 +87,38 @@ public final class LobbyActiveRoomSelection {
                 &&exactPositive(snapshot.get("roundNo"))>=exactPositive(snapshot.get("roundLimit")))
             return no("FINAL_NATIVE_ROUND");
         return new Proof(true,snapshot,"NONE");
+    }
+    private static int drawnSeat(Map<String,Object> snapshot,Map<?,?> roster,long account){
+        if(snapshot.containsKey("mahjongAuthority") || !(snapshot.get("seatRandomSequence") instanceof Number)
+                || exactPositive(snapshot.get("seatRandomSequence"))<roster.size())return -1;
+        long limit=exactPositive(snapshot.get("seatLimit"));
+        if(limit<0 && snapshot.get("rules") instanceof Map<?,?> rules)limit=exactPositive(rules.get("maxPlayers"));
+        if(limit<2||limit>64)return -1;
+        int seat=-1;
+        for(var member:roster.entrySet()){
+            if(!(member.getKey() instanceof String key)||!key.matches("0|[1-9]|[1-5][0-9]|6[0-3]"))return -1;
+            int chair=Integer.parseInt(key);
+            if(chair>=limit)return -1;
+            if(exactPositive(member.getValue())==account)seat=chair;
+        }
+        if(seat<0)return -1;
+        String key=Integer.toString(seat);
+        Object order=snapshot.containsKey("seatJoinOrder")?snapshot.get("seatJoinOrder"):snapshot.get("joinOrderSeats");
+        if(!(order instanceof List<?> occupied)||occupied.size()!=roster.size()
+                || !occupied.stream().allMatch(v->v instanceof Integer && roster.containsKey(v.toString()))
+                || new HashSet<>(occupied).size()!=roster.size())return -1;
+        // Validate an existing seat reservation envelope without executing any game rules.
+        if(snapshot.containsKey("cxTable")){
+            if(!(snapshot.get("cxTable") instanceof Map<?,?> table)
+                    || !(table.get("reservations") instanceof Map<?,?> reserved)||reserved.containsKey(key)
+                    || !(table.get("cycles") instanceof Map<?,?> cycles)
+                    || !(cycles.get(key) instanceof Map<?,?> cycle)||exactPositive(cycle.get("playerId"))!=account
+                    || !Boolean.FALSE.equals(cycle.get("settled")))return -1;
+        }else if(snapshot.containsKey("carryBilling")||snapshot.containsKey("carryScores")){
+            if(!(snapshot.get("carryScores") instanceof Map<?,?> carries)
+                    || exactPositive(carries.get(key))<=0)return -1;
+        }
+        return seat;
     }
     private static boolean containsExactSeat(Map<?,?> roster,int seat,long account){
         if(seat<0||seat>63||account<=0)return false;

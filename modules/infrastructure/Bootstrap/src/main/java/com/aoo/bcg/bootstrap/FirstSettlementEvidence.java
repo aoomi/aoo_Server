@@ -54,7 +54,152 @@ final class FirstSettlementEvidence {
 
     // Inspect the saved result, including zero-score hands. The current round number alone
     // never proves absence of a settlement. Later hands can reset their roundScored flag.
+    // A creation-only seat is not itself a departure. The caller must separately
+    // prove the owner's explicit Hall leave and lock the current membership.
+    static boolean undealtCreator(JsonNode s) {
+        return initialFixedSeats(s,false);
+    }
+
+    static boolean joinedBeforeDeal(JsonNode s) {
+        var players=s.path("players");
+        var limit=s.path("seatLimit");
+        var version=s.path("stateVersion");
+        if(!players.isObject() || players.isEmpty() || !limit.isIntegralNumber() || !limit.canConvertToInt()
+                || limit.intValue()<players.size() || !limit.equals(s.path("rules").path("playerCount"))
+                || !version.isIntegralNumber() || !version.canConvertToLong() || version.longValue()<=0
+                || !s.path("ready").isArray() || version.longValue()<(long)players.size()-1+s.path("ready").size()
+                || s.has("shuffleSequence") || s.has("totalScores") || s.has("pdkRuleOptions") || s.has("seatRandomSequence")
+                || !initialFixedSeats(s,true)) return false;
+        var accounts=new java.util.HashSet<Long>();
+        var fields=players.fieldNames();
+        while(fields.hasNext()) {
+            String k=fields.next();
+            int seat;
+            try { seat=Integer.parseInt(k); } catch(NumberFormatException bad){ return false; }
+            var pid=players.path(k);
+            if(seat<0 || seat>=limit.intValue() || !Integer.toString(seat).equals(k)
+                    || !pid.isIntegralNumber() || !pid.canConvertToLong() || pid.longValue()<=0
+                    || !accounts.add(pid.longValue()))return false;
+        }
+        var ready=new java.util.HashSet<Integer>();
+        for(var seat:s.path("ready"))
+            if(!seat.isIntegralNumber() || !seat.canConvertToInt() || !players.has(seat.asText())
+                    || !ready.add(seat.intValue()))return false;
+        return true;
+    }
+
+    private static boolean initialFixedSeats(JsonNode s,boolean joined) {
+        var owner=s.path("ownerId");
+        var players=s.path("players");
+        if (!owner.isIntegralNumber() || !owner.canConvertToLong() || owner.longValue()<=0
+                || !players.isObject() || (!joined && players.size()!=1) || !owner.equals(players.path("0"))
+                || !"WAITING".equals(s.path("phase").asText()) || !no(s.path("state").path("finished"))
+                || s.path("state").size()!=1 || s.has("carryBilling") || s.has("mahjongAuthority")
+                || s.has("vote") || s.has("dissolveVote") || !s.path("rules").isObject()
+                || !s.path("gameCode").isTextual() || s.path("gameCode").asText().isBlank()) return false;
+        if(!joined && !zero(s.path("stateVersion")))return false;
+        for(String key:new String[]{"roundNo","completedRounds","roundDeadlineEpochMillis"})
+            if(!zero(s.path(key)))return false;
+        for(String key:new String[]{"roomFinished","roundScored","dissolved","roomTerminal"})
+            if(!no(s.path(key)))return false;
+        if(!joined && (!s.path("ready").isArray() || !s.path("ready").isEmpty()))return false;
+        for(String key:new String[]{"deck","moves","scores"})
+            if(!s.path(key).isArray() || !s.path(key).isEmpty())return false;
+        var op=s.path("operationDeadline");
+        return zero(op.path("deadlineEpochMillis")) && "".equals(op.path("operationId").asText(null))
+            && op.path("seatId").isIntegralNumber() && op.path("seatId").longValue()==-1
+            && s.path("banker").isIntegralNumber() && s.path("banker").longValue()==-1;
+    }
+
+    // An undealt random-seat roster can retain seats after the Hall has
+    // committed departures. Never infer a departure from the snapshot alone.
+    // Connecting before a seat is chosen can attach the owner as a
+    // transient viewer. Durable roster and all Hall departure proofs still apply.
+    static boolean waitingView(JsonNode s) {
+        if (undealtRoster(s)) return true;
+        var viewers=s.path("observers");
+        if (!viewers.isObject() || viewers.size()!=1 || !s.path("players").isEmpty()
+                || !zero(s.path("stateVersion")) || !zero(s.path("seatRandomSequence"))
+                || !viewers.path(s.path("ownerId").asText()).isTextual()
+                || !s.path("lastResultRound").isIntegralNumber()
+                || !s.path("readySeats").isEmpty() || !s.path("joinOrderSeats").isEmpty()
+                || !(s instanceof com.fasterxml.jackson.databind.node.ObjectNode obj)) return false;
+        var structural=obj.deepCopy();
+        structural.putObject("observers");
+        return undealtRoster(structural);
+    }
+    // Eligibility only. The claim must lock and verify every observer's committed exit.
+    static boolean pendingViewerExits(JsonNode s) {
+        var viewers=s.path("observers");
+        if (!viewers.isObject() || viewers.size()<2 || !viewers.has(s.path("ownerId").asText()) || !s.path("players").isEmpty()
+                || !zero(s.path("stateVersion")) || !zero(s.path("seatRandomSequence"))
+                || !viewerIds(viewers)
+                || !(s instanceof com.fasterxml.jackson.databind.node.ObjectNode obj)) return false;
+        var structural=obj.deepCopy();
+        structural.putObject("observers");
+        return structural.has("lastResultRound") && undealtRoster(structural);
+    }
+    // Transient viewers must also have committed, instance-bound Hall exits.
+    private static boolean viewerIds(JsonNode viewers) {
+        for (var e : viewers.properties()) {
+            if (!e.getKey().matches("[1-9][0-9]{0,18}") || !e.getValue().isTextual()) return false;
+            try { Long.parseLong(e.getKey()); } catch (NumberFormatException invalid) { return false; }
+        }
+        return true;
+    }
+
+    static boolean initialRoster(JsonNode s) {
+        if (!"WAITING".equals(s.path("phase").asText()) || !s.path("players").isObject()
+                || !s.path("ownerId").canConvertToLong() || !s.path("ownerId").isIntegralNumber()
+                || s.path("ownerId").asLong()<=0 || !s.path("rules").isObject()
+                || s.has("carryBilling") || s.has("vote") || s.has("dissolveVote")
+                || s.has("mahjongAuthority") || !zero(s.path("roundNo"))) return false;
+        if (s.has("cumulativeScoreDeltas")) {
+            if (s.has("lastResultRound") || s.has("roundScored") || s.has("roomFinished")
+                    || s.has("observers") || s.has("dissolved") || s.has("completedRounds")) return false;
+            if (!"WAITING".equals(s.path("state").asText()) || !no(s.path("started"))
+                    || !emptyMap(s.path("players")) || !emptyMap(s.path("seats"))
+                    || !emptyMap(s.path("cumulativeScoreDeltas")) || s.path("operatorSeat").asInt(0)!=-1
+                    || !s.path("playVersion").isTextual() || s.path("playVersion").asText().isBlank()) return false;
+            for (String k : new String[]{"pot","bettingRound","actionsInRound","currentBlindBet",
+                    "operationDeadlineEpochMillis","stateVersion","seatRandomSequence"})
+                if (!zero(s.path(k))) return false;
+            for (String k : new String[]{"seatJoinOrder","explicitReadySeats"})
+                if (!s.path(k).isArray() || !s.path(k).isEmpty()) return false;
+            return true;
+        }
+        return joinedBeforeDeal(s);
+    }
+
+    static boolean undealtRoster(JsonNode s) {
+        if (initialRoster(s)) return true;
+        if (!"WAITING".equals(s.path("phase").asText()) || !no(s.path("started"))
+                || !zero(s.path("round")) || !zero(s.path("lastResultRound"))
+                || !zero(s.path("lastSettledAtEpochMillis")) || s.has("carryBilling")
+                || s.has("dissolveVote") || s.has("mahjongAuthority")
+                || s.path("bankerSeat").asInt(0)!=-1 || s.path("lastResultBanker").asInt(0)!=-1
+                || !s.path("players").isObject() || !s.path("readySeats").isArray()
+                || !s.path("joinOrderSeats").isArray() || !s.path("rules").isObject()
+                || !s.path("stateVersion").isIntegralNumber() || s.path("stateVersion").asLong(-1)<0
+                || !s.path("seatRandomSequence").isIntegralNumber() || s.path("seatRandomSequence").asLong(-1)<0
+                || !s.path("ownerId").isIntegralNumber() || s.path("ownerId").asLong()<=0) return false;
+        for(String key:new String[]{"hands","fifthCards","robs","bets","lastResultDelta","lastResultHands","observers"})
+            if(!emptyMap(s.path(key)))return false;
+        for(String key:new String[]{"splitSeats","historyRecords","continuationSeats"})
+            if(!s.path(key).isArray() || !s.path(key).isEmpty())return false;
+        for(String key:new String[]{"totalScores","winRounds","lossRounds","bankerRounds","maxRoundWins","bullBullRounds"}){
+            if(!s.path(key).isObject())return false;
+            for(var value:s.path(key))if(!zero(value))return false;
+        }
+        var ids=new java.util.HashSet<Long>();
+        for(var account:s.path("players"))
+            if(!account.isIntegralNumber() || !account.canConvertToLong() || account.longValue()<=0
+                    || !ids.add(account.longValue()))return false;
+        return unscored(s);
+    }
+
     static boolean unscored(JsonNode s){
+        if(undealtCreator(s) || joinedBeforeDeal(s))return true;
         if(s.has("roundScored") && !no(s.path("roundScored")))return false;
         if(s.has("completedRounds") && !zero(s.path("completedRounds")))return false;
         if(s.has("roomFinished") && !no(s.path("roomFinished")))return false;
@@ -66,6 +211,17 @@ final class FirstSettlementEvidence {
                     && core.path("roundNo").asLong(-1)==s.path("roundNo").longValue()
                     && ("WAITING".equals(core.path("state").asText()) && zero(s.path("roundNo"))
                         || no(core.path("state").path("finished")));
+        }
+        if(s.has("lastDelta") && s.has("carryBilling") && s.has("roundScored")
+                && !s.has("shuffleSequence") && !s.has("totalScores")){
+            // A reservation may advance the version before any deal.
+            var attempts=s.path("carryBilling").path("attempts");
+            return (zero(s.path("stateVersion")) ? attempts.isEmpty() : released(s)) && emptyMap(s.path("players")) && emptyMap(s.path("handPlayers"))
+                    && s.path("roundSeats").isArray() && s.path("roundSeats").isEmpty()
+                    && no(s.path("started")) && "WAITING".equals(s.path("phase").asText())
+                    && zero(s.path("round")) && zero(s.path("roundNo"))
+                    && zero(s.path("roomStartedAtEpochMillis")) && emptyMap(s.path("lastDelta"))
+                    && attempts.isArray();
         }
         if(s.has("roundScored")){
             // Rematch resets roundNo and roundScored, but the authority's deal sequence
@@ -96,5 +252,17 @@ final class FirstSettlementEvidence {
                     && Set.of("PLAYING","REVEALED","RESPONDING").contains(state.path("phase").asText());
         return s.has("winner") && s.path("winner").asInt(0)==-1 && s.path("points").isObject()
                 && Set.of("WAITING","PLAYING").contains(s.path("phase").asText());
+    }
+
+    private static boolean released(JsonNode s){
+        var b=s.path("carryBilling");
+        if(!s.path("stateVersion").isIntegralNumber() || s.path("stateVersion").asLong()<=0
+                || !b.path("effects").isArray() || !b.path("effects").isEmpty()
+                || !emptyMap(b.path("pendingBySeat")) || !emptyMap(b.path("appliedBySeat"))
+                || !b.path("throughOrdinal").isIntegralNumber()
+                || !b.path("throughOrdinal").equals(b.path("ackThroughOrdinal"))) return false;
+        for(var a:b.path("attempts"))
+            if(!no(a.path("used")) || !a.path("terminated").isBoolean() || !a.path("terminated").asBoolean())return false;
+        return true;
     }
 }

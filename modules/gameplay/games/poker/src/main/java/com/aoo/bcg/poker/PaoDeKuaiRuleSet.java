@@ -25,24 +25,36 @@ public final class PaoDeKuaiRuleSet implements PokerRuleSet<PaoDeKuaiContext> {
     public PaoDeKuaiConfig config() { return config; }
 
     public CardCombination recognize(List<Integer> cards, PaoDeKuaiContext context) {
-        Map<Integer, Long> counts = new TreeMap<>();
-        cards.forEach(card -> counts.merge(StandardPokerRuleSet.rank(card), 1L, Long::sum));
+        CardCombination recognized = recognizeCandidate(cards, context);
+        if (recognized == null) throw new IllegalArgumentException("unsupported paodekuai combination");
+        return recognized;
+    }
+
+    /** Only an unsupported shape returns null. Invalid card ids propagate. */
+    CardCombination recognizeCandidate(List<Integer> cards, PaoDeKuaiContext context) {
         int size = cards.size();
-        Integer special = counts.entrySet().stream()
-                .filter(entry -> config.specialTripleBombRanks().contains(entry.getKey())
-                        && entry.getValue() == 3)
-                .map(Map.Entry::getKey).findFirst().orElse(null);
-        if (special != null) {
-            if (size == 3) return new CardCombination("SPECIAL_TRIPLE_BOMB", special, cards);
-            if (size == 4 && config.allowSpecialTripleBombWithOne()) {
-                return new CardCombination("SPECIAL_TRIPLE_BOMB_WITH_ONE", special, cards);
+        if (size == 1 || size == 2) {
+            int rank = StandardPokerRuleSet.rank(cards.getFirst());
+            if (size == 1 ? !config.allowSingle()
+                    : StandardPokerRuleSet.rank(cards.getLast()) != rank || !config.allowPair()) return null;
+            return basic.recognize(cards, context);
+        }
+        if (size >= 3 && !possibleShape(cards)) return null;
+        var counts = new TreeMap<Integer, Long>();
+        for (int card : cards) counts.merge(StandardPokerRuleSet.rank(card), 1L, Long::sum);
+        if ((size == 3 || size == 4 && config.allowSpecialTripleBombWithOne())
+                && !config.specialTripleBombRanks().isEmpty()) {
+            for (var group : counts.entrySet()) {
+                if (group.getValue() == 3 && config.specialTripleBombRanks().contains(group.getKey()))
+                    return new CardCombination(size == 3 ? "SPECIAL_TRIPLE_BOMB"
+                            : "SPECIAL_TRIPLE_BOMB_WITH_ONE", group.getKey(), cards);
             }
         }
         if (config.allowConsecutiveBomb() && size >= 8 && size % 4 == 0
                 && counts.values().stream().allMatch(value -> value == 4)
                 && legalRun(counts.keySet(), 2)) {
             return new CardCombination("CONSECUTIVE_BOMB",
-                    counts.keySet().stream().max(Integer::compareTo).orElseThrow(), cards);
+                    counts.lastKey(), cards);
         }
         if (size == 5 && config.allowFourBombWithOne() && counts.containsValue(4L)) {
             int rank = counts.entrySet().stream().filter(entry -> entry.getValue() == 4)
@@ -52,30 +64,17 @@ public final class PaoDeKuaiRuleSet implements PokerRuleSet<PaoDeKuaiContext> {
         if (size >= config.minimumStraightLength() && counts.size() == size
                 && legalRun(counts.keySet(), config.minimumStraightLength())) {
             return new CardCombination("STRAIGHT",
-                    counts.keySet().stream().max(Integer::compareTo).orElseThrow(), cards);
+                    counts.lastKey(), cards);
         }
-        try {
-            CardCombination basicCombination = basic.recognize(cards, context);
-            if ("SINGLE".equals(basicCombination.type()) && !config.allowSingle()) {
-                throw new IllegalArgumentException("single is disabled");
-            }
-            if ("PAIR".equals(basicCombination.type()) && !config.allowPair()) {
-                throw new IllegalArgumentException("pair is disabled");
-            }
-            if ("TRIPLE".equals(basicCombination.type())
-                    && !timingAllows(config.tripleWithoutAttachmentTiming(), cards, context)) {
-                throw new IllegalArgumentException("triple without attachment is disabled for this turn");
-            }
-            if ("STRAIGHT".equals(basicCombination.type())) {
-                profile.validateRun(basicCombination.cards().stream()
-                        .map(StandardPokerRuleSet::rank).distinct().sorted().toList(), false);
-            }
-            return basicCombination;
-        } catch (IllegalArgumentException ignored) {
-            // Basic parser rejection intentionally falls through to regional combinations.
+        if (counts.size() == 1 && size <= 4) {
+            if (size == 3 && !timingAllows(config.tripleWithoutAttachmentTiming(), cards, context))
+                return null;
+            return basic.recognize(cards, context);
         }
+        if (size >= 5 && counts.size() == size && validProfileRun(counts.keySet(), false))
+            return basic.recognize(cards, context);
         String type = null;
-        int primary = counts.keySet().stream().max(Integer::compareTo).orElseThrow();
+        int primary = counts.lastKey();
         if (size == 4 && counts.containsValue(3L) && allowsSingles(config.tripleAttachmentMode())) {
             type = "TRIPLE_WITH_ONE";
             primary = rankWithCount(counts, 3);
@@ -132,8 +131,24 @@ public final class PaoDeKuaiRuleSet implements PokerRuleSet<PaoDeKuaiContext> {
             List<Integer> body = terminalAirplaneBody(counts, size);
             if (!body.isEmpty()) return new CardCombination("AIRPLANE_TERMINAL", body.getLast(), cards);
         }
-        if (type == null) throw new IllegalArgumentException("unsupported paodekuai combination");
+        if (type == null) return null;
         return new CardCombination(type, primary, cards);
+    }
+
+    // Without a triple the only shapes of size >= 3 are runs of singles or pairs.
+    // The actual profile still decides their minimum length, deck and rank limits.
+    private static boolean possibleShape(List<Integer> cards) {
+        int ranks = 0;
+        int repeated = 0;
+        for (int i = 0; i < cards.size(); i++) {
+            int bit = 1 << StandardPokerRuleSet.rank(cards.get(i));
+            if ((repeated & bit) != 0) return true;
+            repeated |= ranks & bit;
+            ranks |= bit;
+        }
+        if (repeated != 0 && repeated != ranks) return false;
+        int run = ranks >>> Integer.numberOfTrailingZeros(ranks);
+        return (run & (run + 1)) == 0;
     }
 
     public boolean canBeat(CardCombination candidate, CardCombination previous, PaoDeKuaiContext context) {
@@ -214,16 +229,21 @@ public final class PaoDeKuaiRuleSet implements PokerRuleSet<PaoDeKuaiContext> {
     }
 
     public void validatePlay(List<Integer> cards, PaoDeKuaiContext context) {
+        String violation = turnViolation(cards, context);
+        if (violation != null) throw new IllegalStateException(violation);
+    }
+
+    String turnViolation(List<Integer> cards, PaoDeKuaiContext context) {
         Integer required = context.authoritativeContext()
                 ? context.authoritativeRequiredFirstCard() : config.requiredFirstCard();
         if (context.firstPlay() && required != null && !cards.contains(required)) {
-            throw new IllegalStateException("first play must contain required card");
+            return "first play must contain required card";
         }
         if (context.nextPlayerCardCount() == 1 && cards.size() == 1) {
             int highest = context.handBeforePlay().stream()
                     .mapToInt(StandardPokerRuleSet::rank).max().orElseThrow();
             if (StandardPokerRuleSet.rank(cards.getFirst()) != highest) {
-                throw new IllegalStateException("下家报单,必须打最大单张");
+                return "下家报单,必须打最大单张";
             }
         }
         if (config.forceHighestPairAgainstReportedPair() && context.nextPlayerCardCount() == 2
@@ -231,9 +251,10 @@ public final class PaoDeKuaiRuleSet implements PokerRuleSet<PaoDeKuaiContext> {
                 && StandardPokerRuleSet.rank(cards.get(0)) == StandardPokerRuleSet.rank(cards.get(1))) {
             int highestPair = highestPairRank(context.handBeforePlay());
             if (highestPair >= 0 && StandardPokerRuleSet.rank(cards.get(0)) != highestPair) {
-                throw new IllegalStateException("must play highest pair against reported pair");
+                return "must play highest pair against reported pair";
             }
         }
+        return null;
     }
 
     private static int rankWithAtLeastCount(Map<Integer, Long> counts, long value) {
@@ -278,16 +299,17 @@ public final class PaoDeKuaiRuleSet implements PokerRuleSet<PaoDeKuaiContext> {
         if (length < profile.minimumPlaneLength()) return List.of();
         int maximum = profile.allowTwoInRuns() ? 15 : 14;
         for (int start = 3; start + length - 1 <= maximum; start++) {
-            List<Integer> ranks = new ArrayList<>(length);
             boolean complete = true;
             for (int rank = start; rank < start + length; rank++) {
                 if (counts.getOrDefault(rank, 0L) < 3) {
                     complete = false;
                     break;
                 }
-                ranks.add(rank);
             }
-            if (complete && validProfileRun(ranks, true)) return List.copyOf(ranks);
+            if (!complete) continue;
+            List<Integer> ranks = new ArrayList<>(length);
+            for (int rank = start; rank < start + length; rank++) ranks.add(rank);
+            if (validProfileRun(ranks, true)) return List.copyOf(ranks);
         }
         return List.of();
     }
@@ -313,7 +335,9 @@ public final class PaoDeKuaiRuleSet implements PokerRuleSet<PaoDeKuaiContext> {
     }
 
     private static long frequency(Map<Integer, Long> counts, long value) {
-        return counts.values().stream().filter(current -> current == value).count();
+        long matches = 0;
+        for (long count : counts.values()) if (count == value) matches++;
+        return matches;
     }
 
     private static int rankWithCount(Map<Integer, Long> counts, long value) {

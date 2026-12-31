@@ -11,7 +11,6 @@ import com.aoo.bcg.gamespi.SettlementPayload;
 import com.aoo.bcg.gamespi.time.OperationDeadline;
 import com.aoo.bcg.gamespi.time.OperationDeadlineArbiter;
 
-import com.aoo.bcg.gamespi.ScoredRoundAuthority;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -24,34 +23,36 @@ import java.util.Map;
  * <p>This is an adapter, not a shadow game state: legacy ZJH services and the
  * framework snapshot/settlement path read and mutate the same {@link ZjhTable}.</p>
  */
-final class ZjhAuthoritativeSession implements com.aoo.bcg.gamespi.RoomLifecycleAuthority, ScoredRoundAuthority, AuthoritativeGameSession, com.aoo.bcg.common.room.RoomOwnerBinding.Bound, LegacyCompatibleRoom, CommonRoomPublicViewProvider {
+final class ZjhAuthoritativeSession implements com.aoo.bcg.gamespi.RoomLifecycleAuthority, AuthoritativeGameSession, com.aoo.bcg.common.room.RoomOwnerBinding.Bound, LegacyCompatibleRoom, CommonRoomPublicViewProvider {
     private final ZjhTable table;
     @Override public com.aoo.bcg.common.room.RoomOwnerBinding.Scope roomScope() { return table.scopeBinding; }
     @Override public long roomCreator() { return table.creatorAccount(); }
 
     private final OperationDeadlineArbiter deadlineArbiter = new OperationDeadlineArbiter();
 
-    // Snapshots predating the common counter retain the original timeout switch.
-    private final boolean legacyTimeout;
+    private final boolean timeoutTrustee;
     ZjhAuthoritativeSession(ZjhTable table) { this(table, Map.of()); }
-    // Only historical snapshots may enable the old single-timeout behavior.
-    private ZjhAuthoritativeSession(ZjhTable table, Map<String,Object> rules) {
-        legacyTimeout = !table.usesTrusteeClock() && (Boolean.TRUE.equals(rules.get("timeoutTrusteeEnabled"))
+    ZjhAuthoritativeSession(ZjhTable table, Map<String,Object> rules) {
+        timeoutTrustee = !table.usesXqpProfile() && (Boolean.TRUE.equals(rules.get("timeoutTrusteeEnabled"))
                 || rules.get("_timeoutTrusteeV1") instanceof Number flag && flag.intValue()>0);
         this.table = java.util.Objects.requireNonNull(table, "table");
     }
 
     static ZjhAuthoritativeSession restore(Map<String, Object> state) {
+        return restore(state, ZjhGameProvider.PLAY_VERSION);
+    }
+
+    static ZjhAuthoritativeSession restore(Map<String, Object> state, String lockedVersion) {
         Object rawRoomId = state.get("roomId");
         if (!(rawRoomId instanceof Number roomId) || roomId.longValue() <= 0) {
             throw new IllegalArgumentException("ZJH snapshot roomId is required");
         }
-        return new ZjhAuthoritativeSession(ZjhTable.restore(roomId.longValue(), state), state);
+        return new ZjhAuthoritativeSession(ZjhTable.restore(roomId.longValue(), state, lockedVersion), state);
     }
 
     @Override public GameCommandResult execute(GameCommandRequest request) {
-        GameRoomHandle room = new GameRoomHandle(table.roomId(), ZjhGameProvider.GAME_ID,
-                ZjhGameProvider.PLAY_VERSION, this);
+        GameRoomHandle room = new GameRoomHandle(table.roomId(), ZjhPersistenceService.GAME_ID,
+                table.playVersion(), this);
         return new ZjhCommandHandler().handle(room, request);
     }
 
@@ -62,8 +63,9 @@ final class ZjhAuthoritativeSession implements com.aoo.bcg.gamespi.RoomLifecycle
 
     @Override public Map<String, Object> authoritativeState() {
         Map<String, Object> snapshot = new java.util.LinkedHashMap<>(table.authoritativeState());
-        if(legacyTimeout)snapshot.put("timeoutTrusteeEnabled",true);
+        if(timeoutTrustee)snapshot.put("timeoutTrusteeEnabled",true);
         snapshot.put("roomId", table.roomId());
+        snapshot.put("schemaVersion", 3);
         // Gateway lifecycle policies consume the same canonical markers emitted by
         // the shared Poker authority. Keep them in every durable ZJH snapshot so
         // create, restore and later joins cannot disagree about whether play began.
@@ -74,33 +76,32 @@ final class ZjhAuthoritativeSession implements com.aoo.bcg.gamespi.RoomLifecycle
 
     @Override public java.util.Optional<com.aoo.bcg.gamespi.AutomaticNextRoundAuthority> automaticNextRound() {
         return java.util.Optional.of(com.aoo.bcg.gamespi.AutomaticNextRoundAuthority.nativeSettlement(
-                now -> table.nextRoundOffer(), (expected, now) -> table.automaticReady(expected), table::nativeSettledRound, table.presentation()));
+                now -> table.nextRoundOffer(), (expected, now) -> table.automaticReady(expected), table::nativeSettledRound));
     }
-
-    // The Gateway and automatic readiness must observe the very same frozen round.
-    @Override public int scoredRoundForPersistence() { return table.nativeSettledRound(); }
 
     @Override public long stateVersion() { return table.stateVersion(); }
 
     @Override public OperationDeadline operationDeadline() {
-        synchronized (table) {
-            if (!legacyTimeout && !table.usesTrusteeClock()) return OperationDeadline.none();
-            long due = table.operationDeadlineMillis();
-            int seat = table.operatorSeat();
-            if (due <= 0 || seat < 0 || table.state() != ZjhTable.State.PLAYING) return OperationDeadline.none();
-            return new OperationDeadline("zjh-" + table.roundNo() + '-' + table.stateVersion(),
-                    seat, Instant.ofEpochMilli(due));
+        if (isTerminal() || table.voting()) return OperationDeadline.none();
+        Map<String, Object> state = table.authoritativeState();
+        long epochMillis = state.get("operationDeadlineEpochMillis") instanceof Number value
+                ? value.longValue() : 0L;
+        int seat = table.operatorSeat();
+        if (epochMillis <= 0 || seat < 0 || table.state() != ZjhTable.State.PLAYING) {
+            return OperationDeadline.none();
         }
+        return new OperationDeadline("zjh-" + table.roundNo() + '-' + table.stateVersion(),
+                seat, Instant.ofEpochMilli(epochMillis));
     }
 
 
     // Keep normal end-of-match settlement on the existing completion path.
-    @Override public boolean isTerminal(){return false;}
-    @Override public String terminalReason(){return "";}
+    @Override public boolean isTerminal(){return !table.endReason().isEmpty();}
+    @Override public String terminalReason(){return table.endReason();}
 
     @Override public boolean tickLifecycle(Instant now) {
-        if (table.usesTrusteeClock()) return table.expireTurn(now);
-        if (!legacyTimeout) return false;
+        if (isTerminal() || table.voting()) return table.expireVote(now);
+        if(!timeoutTrustee)return false;
         synchronized(table){
             var clock=operationDeadline();
             if(!clock.open()||now.isBefore(clock.deadline()))return false;
@@ -129,13 +130,13 @@ final class ZjhAuthoritativeSession implements com.aoo.bcg.gamespi.RoomLifecycle
     }
 
     @Override public SettlementPayload nativeClubRound(int roundNo,String playVersion){
-        if(!ZjhGameProvider.PLAY_VERSION.equals(playVersion)||table.nativeSettledRound()!=roundNo)
+        if(!table.playVersion().equals(playVersion)||table.nativeSettledRound()!=roundNo)
             throw new IllegalStateException("ZJH native club round mismatch");
         return new SettlementPayload(table.roomId(),roundNo,playVersion,table.finishedRoundDeltas());
     }
 
     @Override public SettlementPayload settlement(int roundNo, String playVersion) {
-        if (!ZjhGameProvider.PLAY_VERSION.equals(playVersion)) {
+        if (!table.playVersion().equals(playVersion)) {
             throw new IllegalArgumentException("ZJH settlement playVersion mismatch");
         }
         return new ZjhSettlementService().payload(table, roundNo, playVersion);

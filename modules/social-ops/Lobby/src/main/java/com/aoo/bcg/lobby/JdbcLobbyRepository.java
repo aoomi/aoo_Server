@@ -255,6 +255,14 @@ public void registerRoom(LobbyRoomCreateSaga.Command command){
         OpeningAdmission.seatOwner(c,command);
         insertRoomRuleLock(c,room,game,command.playVersion(),index,validatedRules);
         if(entryPolicy!=null)entryPolicy.insert(c,room,index.gameCode());
+        // New origins only. Idempotent recovery of a prior room has already returned above.
+        if(command.scope().club())try(var origin=c.prepareStatement(
+                "INSERT INTO aoo_club_viewer_origin(room_id,account_id,club_id,created_at) VALUES(?,?,?,CURRENT_TIMESTAMP(3))")){
+            origin.setLong(1,room);
+            origin.setLong(2,command.accountId());
+            origin.setLong(3,command.scope().clubId());
+            if(origin.executeUpdate()!=1)throw new SQLException("missing viewer origin");
+        }
         if(game==1000 && MahjongRematchFeature.enabled()){
             new MahjongRematchLeaseStore().captureOrigin(c,room,mahjongRematchOrigin(c,command.scope()));
         }
@@ -644,17 +652,37 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
     }
     Map<String,Object> authenticatedExit(LobbyRequestAuthenticator.Principal actor,String key,long room,
             String traceId,Map<String,Object> suppliedIdentity,boolean explicitExitRoute){
+        return authenticatedPageExit(actor,key,room,traceId,suppliedIdentity,explicitExitRoute,null,null);
+    }
+    Map<String,Object> authenticatedPageExit(LobbyRequestAuthenticator.Principal actor,String key,long room,
+            String traceId,Map<String,Object> suppliedIdentity,boolean explicitExitRoute,String device,String page){
         Objects.requireNonNull(actor,"authenticatedPrincipal");
+        var body=new LinkedHashMap<>(suppliedIdentity);
+        ViewerReturn check=null;
+        if(body.containsKey("viewerReturnStamp") || body.containsKey("viewerClubId")){
+            if(!explicitExitRoute || body.containsKey("viewerTicketProof") || !returnPage(page)
+                    || device==null || device.isBlank()
+                    || !(body.remove("viewerReturnStamp") instanceof String stamp) || !stamp.matches("[a-f0-9]{64}")
+                    || !(body.remove("viewerClubId") instanceof String club) || !club.matches("[1-9][0-9]{0,17}"))
+                throw HallError.bad("HALL_INVALID_REQUEST","invalid viewer confirmation");
+            check=new ViewerReturn(actor,device,page,club,stamp);
+        }
+        suppliedIdentity=body;
         requirePublicLeaveIdentity(suppliedIdentity);
+        if(!explicitExitRoute && suppliedIdentity.containsKey("viewerTicketProof"))
+            throw HallError.bad("HALL_INVALID_REQUEST","explicit viewer exit required");
         if(!Long.toString(room).equals(suppliedIdentity.get("roomId")))
             throw HallError.conflict("HALL_ROOM_IDENTITY_MISMATCH","leave identity belongs to another room");
         Map<String,Object> identity=new LinkedHashMap<>(suppliedIdentity);
         identity.put("actorType","ACCOUNT_HTTP");identity.put("accountSessionId",actor.accountSessionId());
         identity.put("accountId",actor.accountId());identity.put("permission","AUTHENTICATED_ROOM_MEMBER");
-        return leaveGuarded(actor.accountId(),key,room,traceId,identity,explicitExitRoute);
+        return leaveGuarded(actor.accountId(),key,room,traceId,identity,explicitExitRoute,check);
     }
     static void requirePublicLeaveIdentity(Map<String,Object> identity){
-        if(identity==null||!PUBLIC_LEAVE_FIELDS.equals(identity.keySet()))
+        var keys=identity==null?null:new java.util.HashSet<>(identity.keySet());
+        if(keys!=null && keys.remove("viewerTicketProof") && (!(identity.get("viewerTicketProof") instanceof String proof)
+                || !proof.matches("[0-9a-f]{64}")))throw HallError.bad("HALL_INVALID_REQUEST","invalid viewer proof");
+        if(!PUBLIC_LEAVE_FIELDS.equals(keys))
             throw HallError.bad("HALL_AUTHORITATIVE_FIELD_FORBIDDEN","leave requires only the published identity fields");
         for(String key:PUBLIC_LEAVE_FIELDS){Object value=identity.get(key);
             if(!(value instanceof String text)||text.isBlank()||!text.equals(text.strip()))
@@ -669,23 +697,24 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
             requireVersion((String)identity.get(key),"HALL_INVALID_REQUEST");
     }
     public Map<String,Object> leave(long account,String key,long room,String traceId,Map<String,Object> suppliedIdentity){
-        return leaveGuarded(account,key,room,traceId,suppliedIdentity,false);
+        return leaveGuarded(account,key,room,traceId,suppliedIdentity,false,null);
     }
     private Map<String,Object> leaveGuarded(long account,String key,long room,String traceId,
-            Map<String,Object> suppliedIdentity,boolean explicitExitRoute){
+            Map<String,Object> suppliedIdentity,boolean explicitExitRoute,ViewerReturn check){
         var gate=seatCommands;
-        return gate==null?runLeave(account,key,room,traceId,suppliedIdentity,explicitExitRoute):
+        return gate==null?runLeave(account,key,room,traceId,suppliedIdentity,explicitExitRoute,check):
                 gate.runLegacyHttp(account,key,HallSeatCommandGate.Kind.LEAVE,room,
-                    ()->runLeave(account,key,room,traceId,suppliedIdentity,explicitExitRoute));
+                    ()->runLeave(account,key,room,traceId,suppliedIdentity,explicitExitRoute,check));
     }
     private Map<String,Object> runLeave(long account,String key,long room,String traceId,
-            Map<String,Object> suppliedIdentity,boolean explicitExitRoute){
+            Map<String,Object> suppliedIdentity,boolean explicitExitRoute,ViewerReturn check){
         requireKey(key);require(traceId,"traceId");requireLeaveIdentity(suppliedIdentity);
         Map<String,Object> identity=new LinkedHashMap<>(suppliedIdentity);
         identity.put("roomId",room);identity.put("accountId",account);identity.put("requestId",key);
         identity.put("idempotencyKey",key);identity.put("traceId",traceId);
         Map<String,Object>prior=transaction(c->idempotent(c,account,key,"LEAVE"));if(prior!=null)return matchingLeaveReceipt(prior,account,room);
-        LeaveAdmission admission=transaction(c->{Room value=lockRoom(c,room);boolean eligible=freshReadyWaiting(c,value,room);var seat=leaveSeat(c,room,account,eligible);if(seat==null)throw new HallError(403,"HALL_ROOM_ACCESS_DENIED","room membership required");return new LeaveAdmission(value,seat,eligible);});
+        LeaveAdmission admission=transaction(c->{Room value=lockRoom(c,room);boolean eligible=freshReadyWaiting(c,value,room);var seat=leaveSeat(c,room,account,eligible);if(seat==null)throw new HallError(403,"HALL_ROOM_ACCESS_DENIED","room membership required");if(check!=null)identity.put("viewerTicketProof",confirmedViewer(c,room,check));
+            requireViewerProof(c,identity,value,seat,eligible,room,account);return new LeaveAdmission(value,seat,eligible);});
         Room roomValue=admission.room();
         if("ACCOUNT_HTTP".equals(identity.get("actorType"))&&!roomValue.playVersion().equals(identity.get("playVersion")))
             throw HallError.conflict("HALL_ROOM_IDENTITY_MISMATCH","leave play version does not match the room");
@@ -701,6 +730,8 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
         if(explicitExitRoute)identity.put("explicitWaitingExit",true);
         var authority=leaveWaitingAuthority(account,key,room,traceId,identity,admission,explicitExitRoute);
             String status=String.valueOf(authority==null?null:authority.get("status"));
+            if(identity.containsKey("viewerTicketProof") && (!"ALREADY_LEFT".equals(status)
+                    || !Boolean.TRUE.equals(authority.get("viewerExitVerified"))))throw viewerConflict();
             if(!"LEFT".equals(status)&&!"ALREADY_LEFT".equals(status))throw new IllegalStateException("ROOM_ORCHESTRATOR_LEAVE_RESULT_REQUIRED");
         return transaction(c->{Map<String,Object> replay=idempotent(c,account,key,"LEAVE");if(replay!=null)return matchingLeaveReceipt(replay,account,room);Room value=lockRoom(c,room);
             Map<String,Object> result=Map.of("roomId",room,"accountId",account,"status","LEFT");
@@ -709,6 +740,8 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
                 if (!freshReadyWaiting(c,value,room))
                     throw HallError.conflict("HALL_ROOM_IDENTITY_MISMATCH","房间状态已更新，请重新操作");
                 var current=leaveSeat(c,room,account,true);
+                if(check!=null&&!confirmedViewer(c,room,check).equals(identity.get("viewerTicketProof")))throw viewerConflict();
+                requireViewerProof(c,identity,value,current,true,room,account);
                 if(current!=null&&current.active()&&!current.equals(admission.seat()))
                     throw HallError.conflict("HALL_ROOM_IDENTITY_MISMATCH","房间座位已更新，请重新操作");
                 // A second command can race the delayed Gateway release. Preserve key
@@ -733,7 +766,7 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
             try {
                 return membershipAuthority.leave(room,account,admission.room().playVersion(),key,trace,Map.copyOf(identity));
             } catch(LobbyRoomAuthorityRejected conflict) {
-                if(!explicit || !admission.eligible() || !"CLUB".equals(admission.room().scopeType())
+                if(identity.containsKey("viewerTicketProof") || !explicit || !admission.eligible() || !"CLUB".equals(admission.room().scopeType())
                         || !"JOINED".equals(admission.seat().status()) || admission.seat().joinedAt()==null
                         || attempt>=3 || conflict.status()!=409
                         || !Set.of("ROOM_ORCHESTRATOR_LEAVE_IDENTITY_CONFLICT",
@@ -873,13 +906,16 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
     }
 
     Map<String,Object> ticketForSession(long account,String key,long room,String device,LobbyRequestAuthenticator.Principal actor){
+        return ticketForPage(account,key,room,device,actor,null);
+    }
+    Map<String,Object> ticketForPage(long account,String key,long room,String device,LobbyRequestAuthenticator.Principal actor,String page){
         requireKey(key);require(device,"deviceFingerprint");
         // A missing idempotency row acquires an InnoDB gap lock. Queue on
         // the existing room first, before touching that gap on either path.
         for(int attempt=0;;attempt++){
             try{
                 return transaction(c->{
-                    try{return issueTicket(c,account,key,room,device,actor);}
+                    try{return issueTicket(c,account,key,room,device,actor,page);}
                     catch(SQLException e){
                         // Only a failed statement is eligible. transaction() must
                         // finish rollback first. A commit failure is never retried.
@@ -900,7 +936,7 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
     }
 
     private Map<String,Object> issueTicket(Connection c,long account,String key,long room,String device,
-                                             LobbyRequestAuthenticator.Principal actor)throws Exception{
+                                             LobbyRequestAuthenticator.Principal actor,String page)throws Exception{
         Room value=lockRoom(c,room);
         // Current read even if XML lookup opened an earlier repeatable-read view.
         try(var q=c.prepareStatement("SELECT 1 FROM aoo_hall_room_member WHERE room_id=? AND account_id=? AND status='JOINED' FOR UPDATE")){
@@ -917,7 +953,8 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
         if(prior!=null){
             if(!(prior.get("roomId") instanceof Number id) || id.longValue()!=room)
                 throw HallError.conflict("HALL_IDEMPOTENCY_CONFLICT","ticket key was used for another room");
-            return prior;
+            var reply=new LinkedHashMap<>(prior);
+            reply.remove("_viewerPage");return withViewerProof(value,reply);
         }
         byte[] entropy=new byte[32];random.nextBytes(entropy);
         String token=Base64.getUrlEncoder().withoutPadding().encodeToString(entropy);
@@ -930,8 +967,173 @@ public Map<String,Object> room(long account,long room){try(Connection c=dataSour
             q.executeUpdate();
         }
         Map<String,Object> result=Map.of("ticket",token,"roomId",room,"route",value.route(),"expiresInSeconds",30);
-        saveIdempotent(c,account,requestKey,"TICKET",result);
-        return result;
+        var receipt=new LinkedHashMap<>(result);
+        if(actor!=null && account==actor.accountId() && "CLUB".equals(value.scopeType()) && returnPage(page)){
+            try(var origin=c.prepareStatement("""
+                SELECT 1 FROM aoo_hall_room h JOIN aoo_club_viewer_origin i ON i.account_id=h.owner_account_id
+                 AND i.room_id=h.room_id AND i.club_id=h.club_id
+                 AND i.created_at>=h.created_at WHERE h.room_id=?
+                """)){
+                origin.setLong(1,room);
+                try(var r=origin.executeQuery()){if(r.next())receipt.put("_viewerPage",sha256(page));}
+            }
+        }
+        saveIdempotent(c,account,requestKey,"TICKET",receipt);
+        return withViewerProof(value,result);
+    }
+
+    static boolean returnPage(String page){return page!=null && page.matches("[A-Za-z0-9._:-]{8,128}");}
+
+    private record ViewerReturn(LobbyRequestAuthenticator.Principal actor,String device,String page,String club,String stamp){}
+    private record ViewerOffer(long room,long club,String stamp,String proof){}
+    Map<String,Object> offerViewerReturn(LobbyRequestAuthenticator.Principal actor,String device,String page){
+        var offer=transaction(c->viewerOffer(c,actor,device,page,false));
+        return offer==null?Map.of("active",false):Map.of("active",false,"viewerReturn",
+                Map.of("roomId",offer.room(),"clubId",offer.club(),"stamp",offer.stamp()));
+    }
+    private String confirmedViewer(Connection c,long room,ViewerReturn check)throws Exception{
+        var offer=viewerOffer(c,check.actor(),check.device(),check.page(),true);
+        if(offer==null || offer.room()!=room || !check.club().equals(Long.toString(offer.club()))
+                || !offer.stamp().equals(check.stamp()))throw viewerConflict();
+        return offer.proof();
+    }
+    private ViewerOffer viewerOffer(Connection c,LobbyRequestAuthenticator.Principal actor,String device,String page,
+                                    boolean lock)throws Exception{
+        if(!returnPage(page)||device==null||device.isBlank())return null;
+        long account=actor.accountId();
+        String tail=lock?" FOR UPDATE":"";
+        // Exactly one active admission, one newly created origin and one consumed game ticket.
+        long room,club;String ticket,joined,issued,instance;java.time.LocalDateTime originTime;
+        try(var q=c.prepareStatement("""
+            SELECT m.room_id,h.club_id,t.ticket_hash,m.joined_at,t.created_at,i.room_instance_id,
+                   t.device_fingerprint,s.state_payload,i.lifecycle_epoch,i.fencing_token,o.created_at
+            FROM aoo_hall_room_member m JOIN aoo_hall_room h ON h.room_id=m.room_id
+            JOIN aoo_club_viewer_origin o ON o.account_id=h.owner_account_id
+                    AND o.room_id=h.room_id AND o.club_id=h.club_id AND o.created_at>=h.created_at
+            JOIN aoo_hall_game_ticket t ON t.room_id=m.room_id AND t.account_id=m.account_id
+            JOIN aoo_connection_generation g ON g.room_id=t.room_id AND g.user_id=CONCAT('',m.account_id)
+                    AND g.seat_id=m.seat_no AND g.generation=1 AND g.updated_at>=t.consumed_at
+            JOIN aoo_room_authority_route a ON a.room_id=h.room_id AND a.lifecycle_state='ACTIVE'
+                    AND a.first_round_started_at IS NULL AND a.lease_expires_at>CURRENT_TIMESTAMP(3)
+            JOIN aoo_room_runtime_identity_authority i ON i.room_id=h.room_id AND i.lifecycle_state='ACTIVE'
+                    AND i.fencing_token=a.fencing_token AND i.state_version=0
+            JOIN aoo_room_snapshot s ON s.room_id=h.room_id AND s.state_version=i.state_version
+                    AND s.game_id=h.game_id AND s.play_version=h.play_version AND s.fencing_token=i.fencing_token
+            WHERE m.account_id=? AND m.status='JOINED' AND m.left_at IS NULL AND h.scope_type='CLUB'
+              AND h.state='OPEN' AND h.club_id>0 AND t.created_at>=m.joined_at AND t.consumed_at IS NOT NULL
+              AND NOT EXISTS(SELECT 1 FROM aoo_hall_room_member p WHERE p.account_id=m.account_id
+                      AND p.room_id<>m.room_id AND p.status IN ('JOINING','JOINED') AND p.left_at IS NULL)
+              AND NOT EXISTS(SELECT 1 FROM aoo_connection_generation alt WHERE alt.room_id=g.room_id
+                      AND alt.user_id=g.user_id AND alt.seat_id<>g.seat_id)
+              AND NOT EXISTS(SELECT 1 FROM aoo_hall_game_ticket n WHERE n.room_id=t.room_id
+                      AND n.account_id=t.account_id AND n.ticket_hash<>t.ticket_hash)
+            LIMIT 2
+            """+tail)){
+            q.setLong(1,account);
+            try(var r=q.executeQuery()){
+                if(!r.next()||!device.equals(r.getString(7)))return null;
+                originTime=r.getObject(11,java.time.LocalDateTime.class);room=r.getLong(1);club=r.getLong(2);ticket=r.getString(3);
+                joined=r.getObject(4,java.time.LocalDateTime.class).toString();
+                issued=r.getObject(5,java.time.LocalDateTime.class).toString();
+                instance=r.getString(6)+":"+r.getLong(9)+":"+r.getLong(10);
+                var state=json.readTree(r.getString(8));
+                if(state==null || !state.path("players").isObject() || !state.path("players").isEmpty()
+                        || !state.path("seatRandomSequence").isIntegralNumber()||state.path("seatRandomSequence").longValue()!=0
+                        || !state.path("started").isBoolean() || state.path("started").booleanValue()
+                        || !"WAITING".equals(state.path("phase").asText()) || r.next())return null;
+                for(String k:new String[]{"seatRetentionDeadlineEpochMillis","reservations","handPlayers","observers","carryScores"})
+                    if(state.has(k)&&(!state.path(k).isObject()||!state.path(k).isEmpty()))return null;
+                if(state.has("carryBilling")&&(!state.path("carryBilling").path("attempts").isArray()
+                        ||!state.path("carryBilling").path("attempts").isEmpty()))return null;
+            }
+        }
+        try(var q=c.prepareStatement("""
+            SELECT 1 FROM aoo_hall_room_member WHERE room_id=? AND account_id<>?
+                AND status IN ('JOINED','JOINING') AND left_at IS NULL LIMIT 1
+            """+tail)){
+            q.setLong(1,room);q.setLong(2,account);
+            try(var r=q.executeQuery()){if(r.next())return null;}
+        }
+        try(var q=c.prepareStatement("""
+            SELECT response_json FROM aoo_hall_idempotency
+               WHERE account_id=? AND operation='TICKET' AND created_at>=? AND JSON_UNQUOTE(JSON_EXTRACT(response_json,'$.roomId'))=?
+            """+tail)){
+            q.setLong(1,account);q.setObject(2,originTime);q.setString(3,Long.toString(room));
+            boolean match=false;
+            try(var r=q.executeQuery()){while(r.next()){
+                var receipt=json.readTree(r.getString(1));
+                if(receipt.path("roomId").asLong()!=room)continue;
+                String origin=receipt.path("_viewerPage").asText();
+                if(match || !origin.matches("[a-f0-9]{64}") || origin.equals(sha256(page))
+                        || !ticket.equals(sha256(receipt.path("ticket").asText())))return null;
+                match=true;
+            }}
+            if(!match)return null;
+        }
+        String stamp=sha256("club-viewer-return-v1:"+account+":"+room+":"+club+":"+instance+":"+joined+":"+issued
+                +":"+ticket+":"+sha256(page)+":"+sha256(device)+":"+sha256(actor.accountSessionId()));
+        return new ViewerOffer(room,club,stamp,sha256("club-viewer-exit-v1:"+ticket));
+    }
+
+    private static HallError viewerConflict(){
+        return HallError.conflict("HALL_ROOM_IDENTITY_MISMATCH","旁观会籍已变化，保留原记录");
+    }
+    private static Map<String,Object> withViewerProof(Room value,Map<String,Object> source){
+        if(!"CLUB".equals(value.scopeType()) || !"OPEN".equals(value.state()))return source;
+        var copy=new LinkedHashMap<>(source);
+        copy.put("viewerTicketProof",sha256("club-viewer-exit-v1:"+sha256((String)source.get("ticket"))));
+        return copy;
+    }
+
+    private static void requireViewerProof(Connection c,Map<String,Object> identity,Room value,LeaveSeat seat,
+                                           boolean eligible,long room,long account)throws Exception{
+        if(!identity.containsKey("viewerTicketProof"))return;
+        if(!eligible || !"CLUB".equals(value.scopeType()) || !"OPEN".equals(value.state())
+                || seat==null || !"JOINED".equals(seat.status()) || seat.joinedAt()==null)throw viewerConflict();
+        try(var q=c.prepareStatement("""
+            SELECT 1 FROM aoo_hall_game_ticket WHERE room_id=? AND account_id=?
+                AND consumed_at IS NULL AND expires_at>CURRENT_TIMESTAMP(3) FOR UPDATE
+            """)){
+            q.setLong(1,room);q.setLong(2,account);
+            try(var r=q.executeQuery()){if(r.next())throw viewerConflict();}
+        }
+        try(var q=c.prepareStatement("""
+            SELECT ticket_hash,created_at,consumed_at FROM aoo_hall_game_ticket
+            WHERE room_id=? AND account_id=? ORDER BY created_at DESC LIMIT 2 FOR UPDATE
+            """)){
+            q.setLong(1,room);q.setLong(2,account);
+            try(var r=q.executeQuery()){
+                if(!r.next() || r.getTimestamp(3)==null || !sha256("club-viewer-exit-v1:"+r.getString(1))
+                        .equals(identity.get("viewerTicketProof")))throw viewerConflict();
+                var created=r.getTimestamp(2).toLocalDateTime();
+                if(created.isBefore(seat.joinedAt()) || (r.next() && created.equals(r.getTimestamp(2).toLocalDateTime())))
+                    throw viewerConflict();
+            }
+        }
+        try(var q=c.prepareStatement("""
+            SELECT 1 FROM aoo_room_runtime_identity_authority i JOIN aoo_room_authority_route a USING(room_id)
+              WHERE i.room_id=? AND i.room_instance_id=? AND i.lifecycle_epoch=? AND i.fencing_token=?
+                AND i.state_version=? AND i.lifecycle_state='ACTIVE' AND a.lifecycle_state='ACTIVE'
+                AND a.first_round_started_at IS NULL AND a.fencing_token=i.fencing_token FOR UPDATE
+            """)){
+            q.setLong(1,room);q.setString(2,(String)identity.get("roomInstanceId"));
+            q.setLong(3,Long.parseLong(identity.get("lifecycleEpoch").toString()));
+            q.setLong(4,Long.parseLong(identity.get("fencingToken").toString()));
+            q.setLong(5,Long.parseLong(identity.get("stateVersion").toString()));
+            try(var r=q.executeQuery()){if(!r.next())throw viewerConflict();}
+        }
+        for(String sql:new String[]{
+            "SELECT 1 FROM aoo_spectator_admission WHERE room_id=? AND left_at IS NULL AND status IN ('PENDING','AUTHORIZED','ACTIVE','APPROVED','JOINED') FOR UPDATE",
+            """
+            SELECT 1 FROM aoo_hall_chengdu_rematch_intent i
+            JOIN aoo_hall_chengdu_rematch_reservation r ON r.source_room_id=i.source_room_id
+            WHERE i.target_room_id=? AND (r.status='JOINING' OR (r.status='RESERVED'
+              AND (i.expires_at IS NULL OR i.expires_at>CURRENT_TIMESTAMP(3)))) FOR UPDATE
+            """}){
+            try(var q=c.prepareStatement(sql)){
+                q.setLong(1,room);try(var r=q.executeQuery()){if(r.next())throw viewerConflict();}
+            }
+        }
     }
 
     public Map<String,Object> consumeTicket(String ticket,String device){require(ticket,"ticket");require(device,"deviceFingerprint");return transaction(c->{try(PreparedStatement s=c.prepareStatement("SELECT room_id,account_id,route_endpoint,device_fingerprint,expires_at,consumed_at FROM aoo_hall_game_ticket WHERE ticket_hash=SHA2(?,256) FOR UPDATE")){s.setString(1,ticket);try(ResultSet r=s.executeQuery()){if(!r.next()||r.getTimestamp("consumed_at")!=null||!clock.instant().isBefore(r.getTimestamp("expires_at").toInstant())||!device.equals(r.getString("device_fingerprint")))throw new HallError(401,"HALL_TICKET_REJECTED","game ticket invalid, expired, or already consumed");long room=r.getLong("room_id"),account=r.getLong("account_id");String route=r.getString("route_endpoint");try(PreparedStatement u=c.prepareStatement("UPDATE aoo_hall_game_ticket SET consumed_at=CURRENT_TIMESTAMP(3) WHERE ticket_hash=SHA2(?,256) AND consumed_at IS NULL")){u.setString(1,ticket);if(u.executeUpdate()!=1)throw new HallError(401,"HALL_TICKET_REJECTED","game ticket already consumed");}return Map.of("roomId",room,"accountId",account,"route",route);}}});}

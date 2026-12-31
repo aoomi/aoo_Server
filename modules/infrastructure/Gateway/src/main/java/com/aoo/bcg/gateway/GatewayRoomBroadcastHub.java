@@ -4,7 +4,7 @@ import com.aoo.bcg.gamespi.GameCommandResult;
 import com.aoo.bcg.gamespi.RoomSocialDispatch;
 import com.aoo.bcg.gamespi.AuthoritativeGameSession;
 import com.aoo.bcg.gamespi.CommonRoomPublicViewProvider;
-import com.aoo.bcg.gamespi.protocol.GeneratedProtocolIds;
+import com.aoo.bcg.gamespi.protocol.ProtocolRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
@@ -21,6 +21,11 @@ public final class GatewayRoomBroadcastHub implements GatewayWebSocketFrameHandl
     public record Perspective(String playVersion,Map<String,Object> body){public Perspective{if(playVersion==null||playVersion.isBlank())throw new IllegalArgumentException("perspective playVersion required");java.util.Objects.requireNonNull(body);}}
     @FunctionalInterface public interface PerspectiveView { Perspective view(long roomId,long playerId); }
     private record SocialViewer(long roomId,String playVersion,long playerId) {}
+    public boolean liveRoomViewer(long room,long actor) {
+        return GatewaySessionRegistry.global().hasLiveRoomChannel(room,actor) || bindings.values().stream().anyMatch(b -> b.roomId()==room && (actor==0 || actor==b.playerId())
+                && b.context().channel().isActive());
+    }
+
     private record Binding(long playerId,long roomId,String playVersion,int authSeat,String connectionId,long generation,ChannelHandlerContext context){
         SocialViewer socialViewer(){return new SocialViewer(roomId,playVersion,playerId);}
     }
@@ -172,12 +177,12 @@ public final class GatewayRoomBroadcastHub implements GatewayWebSocketFrameHandl
      */
     private static String statePushId(String msgId){
         if(msgId==null)return "common.room.state_push";
-        if (GeneratedProtocolIds.MAHJONG_MAHJONG1000_DISPATCH.equals(msgId))
-            return GeneratedProtocolIds.MAHJONG_MAHJONG1000_STATE_PUSH;
+        if (ProtocolRegistry.MAHJONG_MAHJONG1000_DISPATCH.equals(msgId))
+            return ProtocolRegistry.MAHJONG_MAHJONG1000_STATE_PUSH;
         java.util.regex.Matcher region=POKER_REGION_DISPATCH.matcher(msgId);
-        if(!region.matches()||!GeneratedProtocolIds.DEFINITIONS.containsKey(msgId))return "common.room.state_push";
+        if(!region.matches()||!com.aoo.bcg.gamespi.protocol.ProtocolRegistry.isDeclared(msgId))return "common.room.state_push";
         String regionPush="poker."+region.group(1)+".state_push";
-        return GeneratedProtocolIds.DEFINITIONS.containsKey(regionPush)?regionPush:"common.room.state_push";
+        return com.aoo.bcg.gamespi.protocol.ProtocolRegistry.isDeclared(regionPush)?regionPush:"common.room.state_push";
     }
     private static String socialEvent(WebSocketFrame request){
         if(!"common.room.dispatch".equals(request.msgId()))return null;

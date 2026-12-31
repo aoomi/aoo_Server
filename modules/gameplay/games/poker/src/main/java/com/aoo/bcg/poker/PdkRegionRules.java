@@ -17,7 +17,7 @@ final class PdkRegionRules {
                           List<List<Object>> choices, List<List<Object>> direct, Integer patternUnit,
                           List<String> patterns) {}
 
-    private static final int DEFAULT_HOSTING_THRESHOLD = 5;
+
     private static final Map<String,PdkRegionRules> REGIONS = load();
     private final Region region;
 
@@ -47,6 +47,23 @@ final class PdkRegionRules {
                 || region.policy() != null && region.policy().maxPlayers() < defaultPlayers()
                 || !xml() && region.policy() == null && !allowed("playerCount").contains(defaultPlayers()))
             throw new IllegalStateException("invalid PDK region " + gameCode());
+    }
+
+    /** Select the decoder by the trusted catalogue, never a client-provided flag. */
+    static Map<String,Object> openingFields(com.aoo.bcg.gamespi.RoomCreationContext room,
+            String code, PdkRegionRules region) {
+        var locked = room.immutableRules().asMap();
+        if (region != null && region.xml()) {
+            var fields = PdkFrozenOpening.compile(room, code);
+            for (var key : List.of("playerCount", "roundCount")) {
+                if (fields.get(key) == null || !Objects.equals(locked.get(key), fields.get(key)))
+                    throw new IllegalArgumentException("frozen PDK dimensions differ from Hall");
+            }
+            return fields;
+        }
+        if (locked.containsKey(PdkFrozenOpening.KEY))
+            throw new IllegalArgumentException("unsupported frozen PDK opening provider");
+        return PdkPublishedRuleOptions.normalizePublishedRoomFields(locked);
     }
 
     static PdkRegionRules require(String code) {
@@ -251,7 +268,7 @@ final class PdkRegionRules {
         // 故此处保留公共归一化的 -1（托管关闭）；具名兜底只在勾选托管却缺字段时生效。
         int threshold = selected.contains("timeout_auto_play")
                 ? positive(integer(rules, "hostingMissThreshold",
-                        DEFAULT_HOSTING_THRESHOLD))
+                        PdkPublishedRuleOptions.DEFAULT_HOSTING_THRESHOLD))
                 : PdkAdvancedRules.HOSTING_MISS_THRESHOLD_DISABLED;
         rules.put("hostingMissThreshold", threshold);
     }
@@ -316,7 +333,7 @@ final class PdkRegionRules {
 
     private Set<Object> allowed(String key) { return region.allowed().getOrDefault(key, Set.of()); }
     private static int unlimited(int value) { return value < 0 ? 0 : value; }
-    private static int positive(int value) { return value > 0 ? value : DEFAULT_HOSTING_THRESHOLD; }
+    private static int positive(int value) { return value > 0 ? value : PdkPublishedRuleOptions.DEFAULT_HOSTING_THRESHOLD; }
     private static int integer(Map<String,Object> source, String key, int fallback) {
         Object value = source.get(key);
         return value instanceof Number number ? number.intValue() : fallback;

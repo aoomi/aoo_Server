@@ -5,7 +5,6 @@ import com.aoo.bcg.common.random.SeededGameRandomSource;
 import com.aoo.bcg.common.reconnect.CardPerspective;
 import com.aoo.bcg.common.room.AuthoritativeRandomSeatAllocator;
 
-import com.aoo.bcg.common.settlement.SettlementEntry;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -14,8 +13,6 @@ import java.util.Set;
 import java.util.Optional;
 import com.aoo.bcg.gamespi.FirstRoundReadiness;
 import com.aoo.bcg.gamespi.AutomaticNextRoundAuthority;
-import com.aoo.bcg.gamespi.RoundSettlementPresentation;
-import com.aoo.bcg.common.concurrency.RoomTrusteeClock;
 import java.util.LinkedHashSet;
 import java.time.Instant;
 
@@ -33,9 +30,19 @@ public final class ZjhTable {
     final com.aoo.bcg.common.room.RoomOwnerBinding.Scope scopeBinding = new com.aoo.bcg.common.room.RoomOwnerBinding.Scope();
     long creatorAccount() { return ownerId; }
     private final int seatLimit;
+    static final String XQP_FIXED_ROUND_MODE = "FIXED_ROUND_COUNT";
     private final ZjhRules rules;
+    private final XqpJinhuaProfile xqpProfile;
+    private final XqpJinhuaTurnRules xqpRules;
+    private int xqpBanker = -1, xqpRawRound, xqpNextBanker = -1;
+    private long xqpLastFullBet;
+
+    String playVersion() { return xqpProfile == null ? ZjhGameProvider.PLAY_VERSION : XqpJinhuaProfile.VERSION; }
+    boolean usesXqpProfile() { return xqpProfile != null; }
+    private XqpJinhuaTurnRules.Turn xqpTurn() {
+        return new XqpJinhuaTurnRules.Turn(xqpBanker, operatorSeat, xqpRawRound);
+    }
     private final GameRandomSource random;
-    private int dealsConsumed;
     private final long seatRandomSeed;
     private long seatRandomSequence;
     private final Map<Integer, Long> players = new LinkedHashMap<>();
@@ -43,6 +50,8 @@ public final class ZjhTable {
     private final Set<Integer> readySeats = new LinkedHashSet<>();
     private final Set<Integer> lookedSeats = new LinkedHashSet<>();
     private final Set<Integer> comparedOutSeats = new LinkedHashSet<>();
+    private final Set<Integer> xqpComparedSeats = new LinkedHashSet<>();
+    private final Set<Integer> xqpShowdownSurvivors = new LinkedHashSet<>();
     private final Map<Integer, Long> committedBets = new LinkedHashMap<>();
     private final Map<Integer, Integer> preBets = new LinkedHashMap<>();
     /** Durable per-player totals; updated exactly once when a round reaches its terminal state. */
@@ -55,18 +64,6 @@ public final class ZjhTable {
     private long pot;
     /** XQP-compatible current call expressed as the blind-player amount. */
     private int currentBlindBet;
-    private final RoomTrusteeClock trustee = new RoomTrusteeClock();
-    // Snapshots written before the 5000 lock keep the original popup and dwell.
-    private RoundSettlementPresentation presentation = RoundSettlementPresentation.POPUP;
-    RoundSettlementPresentation presentation() { return presentation; }
-    void bindOpeningRules(Map<String,Object> locked) {
-        if (locked.containsKey(RoomTrusteeClock.LOCK)) {
-            trustee.read(Map.of(RoomTrusteeClock.LOCK, locked.get(RoomTrusteeClock.LOCK)));
-        }
-        presentation = RoundSettlementPresentation.fromLockedMode(locked.get("settlementPresentation"),
-                RoundSettlementPresentation.FLOATING);
-    }
-
     private long stateVersion;
     private long operationDeadlineEpochMillis;
     private int roundNo;
@@ -81,12 +78,18 @@ public final class ZjhTable {
     }
 
     ZjhTable(long roomId, long ownerId, ZjhRules rules, long randomSeed, long seatRandomSeed) {
+        this(roomId, ownerId, rules, randomSeed, seatRandomSeed, null);
+    }
+
+    ZjhTable(long roomId, long ownerId, ZjhRules rules, long randomSeed, long seatRandomSeed, XqpJinhuaProfile profile) {
         if (roomId <= 0 || ownerId <= 0) throw new IllegalArgumentException("invalid room identity");
         int seatLimit = rules.seatLimit();
         this.roomId = roomId;
         this.ownerId = ownerId;
         this.seatLimit = seatLimit;
         this.rules = rules;
+        this.xqpProfile = profile;
+        this.xqpRules = profile == null ? null : profile.rules(rules);
         this.random = new SeededGameRandomSource(randomSeed);
         this.seatRandomSeed = seatRandomSeed;
     }
@@ -106,6 +109,14 @@ public final class ZjhTable {
         return seatId;
     }
 
+    /** Source compatibility only: the historic requested seat has no authority. */
+    @Deprecated
+    public synchronized void sit(int ignoredSeatId, long playerId) { sit(playerId); }
+
+    /** Source compatibility only: JOIN uses the same random seating path. */
+    @Deprecated
+    public synchronized void join(int ignoredSeatId, long playerId) { sit(playerId); }
+
     public synchronized void start() {
         requireState(State.WAITING);
         if (!firstRoundReady()) throw new IllegalStateException("ZJH_FIRST_ROUND_NOT_READY");
@@ -115,9 +126,6 @@ public final class ZjhTable {
 
     public synchronized void continueRound() {
         requireState(State.ROUND_FINISHED);
-        // Historical frames without a round number remain readable. They cannot
-        // authorize a new deal because the stream position is unknown.
-        if (roundNo < 1 || roundNo >= rules.totalRounds()) throw new IllegalStateException("invalid prior round");
         roundNo++;
         beginRound();
     }
@@ -125,13 +133,15 @@ public final class ZjhTable {
     private void beginRound() {
         hands.clear(); activeSeats.clear(); lookedSeats.clear(); comparedOutSeats.clear();
         committedBets.clear(); preBets.clear();
-        // Seats cannot change after start. A restored stream starts at zero.
-        // Replay only on the next deal, never on a view, command or replay restore.
-        // The bounded round number and locked join order cover old snapshots too.
-        while (dealsConsumed < roundNo) {
-            weightedDeal();
-            dealsConsumed++;
-        }
+        xqpComparedSeats.clear(); xqpShowdownSurvivors.clear();
+        // New profile's next round must deal identically after durable snapshot recovery.
+        // Preserve the v1 stream path exactly. The deal seed stays on the server.
+        GameRandomSource roundRandom = usesXqpProfile()
+                ? new SeededGameRandomSource(mixSeatSeed(random.seed() ^ (0x2b57e413L * roundNo)))
+                : random;
+        ZjhSetCard deck = new ZjhSetCard(this, roundRandom);
+        deck.onXiPai();
+        weightedDeal(deck, roundRandom);
         activeSeats.addAll(players.keySet());
         for (Integer seat : activeSeats) committedBets.put(seat, (long) rules.baseBet());
         pot = Math.multiplyExact((long) activeSeats.size(), rules.baseBet());
@@ -139,14 +149,19 @@ public final class ZjhTable {
         bettingRound = 1;
         actionsInRound = 0;
         operatorSeat = activeSeats.get(0);
+        if (usesXqpProfile()) {
+            xqpBanker = activeSeats.contains(xqpNextBanker) ? xqpNextBanker
+                    : xqpNextBanker >= 0 ? nextActiveSeatAfter(xqpNextBanker) : activeSeats.get(roundRandom.nextInt(activeSeats.size()));
+            operatorSeat = nextActiveSeatAfter(xqpBanker);
+            xqpRawRound = 1;
+            xqpLastFullBet = 0;
+        }
         state = State.PLAYING;
         stateVersion++;
         touchDeadline();
     }
 
-    private void weightedDeal() {
-        ZjhSetCard deck = new ZjhSetCard(random);
-        deck.onXiPai();
+    private void weightedDeal(ZjhSetCard deck, GameRandomSource dealRandom) {
         ArrayList<Integer> pool = new ArrayList<>(players.size() * 3);
         for (int index = 0; index < players.size(); index++) pool.addAll(deck.popList(3));
 
@@ -158,12 +173,12 @@ public final class ZjhTable {
         }
 
         for (Integer seat : players.keySet()) {
-            int roll = random.nextInt(totalWeight);
+            int roll = dealRandom.nextInt(totalWeight);
             int targetIndex = 0;
             while (roll >= cumulativeWeights[targetIndex]) targetIndex++;
             for (int attempt = 0; attempt < 1000; attempt++) {
                 ArrayList<Integer> hand = new ArrayList<>(3);
-                for (int card = 0; card < 3; card++) hand.add(pool.remove(random.nextInt(pool.size())));
+                for (int card = 0; card < 3; card++) hand.add(pool.remove(dealRandom.nextInt(pool.size())));
                 if (cardTypeIndex(ZjhGameLogic.GetCardType(hand)) == targetIndex || attempt == 999) {
                     hands.put(seat, List.copyOf(hand));
                     break;
@@ -194,11 +209,67 @@ public final class ZjhTable {
                 && FirstRoundReadiness.allReady(readySeats, players.keySet(), rules.minimumPlayers());
     }
 
+    
+    private com.aoo.bcg.common.dissolve.DissolveVoteState vote;
+    private String endReason = "";
+
+    synchronized boolean voting() { return vote != null && endReason.isEmpty(); }
+    synchronized String endReason() { return endReason; }
+
+    synchronized void dissolve(String command, long actor, java.time.Instant now) {
+        if (!endReason.isEmpty() || state == State.WAITING || state == State.FINISHED || !players.containsValue(actor))
+            throw new IllegalStateException("DISSOLVE_NOT_ACTIVE");
+        if (command.equals("common.room.dissolve_req")) {
+            if (vote != null) throw new IllegalStateException("DISSOLVE_ALREADY_PENDING");
+            vote = com.aoo.bcg.common.dissolve.DissolveVoteState.start(actor,
+                new java.util.LinkedHashSet<>(players.values()), now.plusSeconds(120), true);
+        } else {
+            if (vote == null) throw new IllegalStateException("DISSOLVE_NOT_PENDING");
+            vote = vote.vote(actor, command.equals("common.room.dissolve_agree_req"), now);
+        }
+        switch (vote.decision(now)) {
+            case APPROVED -> endReason = "VOTE_APPROVED";
+            case REJECTED -> vote = null;
+            default -> { }
+        }
+        stateVersion++;
+    }
+
+    synchronized boolean expireVote(java.time.Instant now) {
+        if (!voting() || now.isBefore(vote.deadline())) return false;
+        if (vote.decision(now) == com.aoo.bcg.common.dissolve.DissolveDecision.EXPIRED_APPROVED)
+            endReason = "VOTE_TIMEOUT_APPROVED";
+        else vote = null;
+        stateVersion++;
+        return true;
+    }
+
+    private void writeVote(Map<String,Object> out) {
+        if (vote == null) return;
+        out.put("dissolveVote", vote.toMap());
+        if (endReason.isEmpty()) return;
+        out.put("dissolved", true);
+        out.put("dissolveReason", endReason);
+        out.put("completedRounds", state == State.PLAYING ? roundNo - 1 : roundNo);
+        out.put("totalRounds", rules.totalRounds());
+        Map<Long,Long> totals = new java.util.TreeMap<>();
+        players.forEach((seat,id) -> totals.put(id, cumulativeScoreDeltas.getOrDefault(id,0L)));
+        out.put("totalScore", Map.copyOf(totals));
+    }
+
+    @SuppressWarnings("unchecked")
+    private void readVote(Map<String,Object> source) {
+        if (source.get("dissolveVote") instanceof Map<?,?> raw)
+            vote = com.aoo.bcg.common.dissolve.DissolveVoteState.from((Map<String,Object>)raw);
+        if (Boolean.TRUE.equals(source.get("dissolved")))
+            endReason = (String) java.util.Objects.requireNonNull(source.get("dissolveReason"));
+    }
     synchronized int nativeSettledRound() {
         return winnerSeat() == null ? 0 : roundNo;
     }
 
     synchronized Optional<AutomaticNextRoundAuthority.SettledRound> nextRoundOffer() {
+        if (vote != null) return java.util.Optional.empty();
         if (state != State.ROUND_FINISHED || roundNo <= 0 || roundNo >= rules.totalRounds()
                 || winnerSeat() == null || !players.keySet().equals(hands.keySet())
                 || players.size() < rules.minimumPlayers()) return Optional.empty();
@@ -215,91 +286,51 @@ public final class ZjhTable {
     }
 
     public synchronized void fold(int seatId) {
-        requireTurn(seatId);
-        requireManual(seatId);
-        trustee.manual(seatId);
-        applyFold(seatId);
-    }
-
-    private void applyFold(int seatId) {
+        if (usesXqpProfile()) requireActiveSeat(seatId); else requireTurn(seatId);
         activeSeats.remove(Integer.valueOf(seatId));
         preBets.remove(seatId);
         stateVersion++;
+        // Reference fold calls checkWinner even for a non-operator fold. Its
+        // continuing branch advances from the previous authority operator.
         advanceAfterAction(seatId);
     }
 
     public synchronized void look(int seatId) {
-        requireTurn(seatId);
-        requireManual(seatId);
-        if (bettingRound <= rules.mustBlindRounds()) throw new IllegalStateException("must remain blind in this betting round");
+        if (usesXqpProfile()) {
+            requireActiveSeat(seatId);
+            if (!xqpRules.canLook(xqpTurn(), seatId)) throw new IllegalStateException("must remain blind in this betting round");
+        } else {
+            requireTurn(seatId);
+            if (bettingRound <= rules.mustBlindRounds()) throw new IllegalStateException("must remain blind in this betting round");
+        }
         if (!lookedSeats.add(seatId)) throw new IllegalStateException("cards already viewed");
-        trustee.manual(seatId);
         stateVersion++;
-        touchDeadline();
+        if (!usesXqpProfile()) touchDeadline();
     }
 
     public synchronized long bet(int seatId, int amount) {
         requireTurn(seatId);
         int minimum = minimumBet(seatId);
-        if (amount < minimum || amount > rules.maximumBet()) throw new IllegalArgumentException("bet outside allowed range");
-        requireManual(seatId);
-        applyBet(seatId, amount);
+        if (usesXqpProfile()) xqpLastFullBet = xqpRules.storeFullPoints(xqpTurn(), xqpLastFullBet, amount, lookedSeats.contains(seatId));
+        else if (amount < minimum || amount > rules.maximumBet()) throw new IllegalArgumentException("bet outside allowed range");
+        committedBets.merge(seatId, (long) amount, Math::addExact);
+        pot = Math.addExact(pot, amount);
+        currentBlindBet = Math.max(currentBlindBet, lookedSeats.contains(seatId) ? amount / 2 : amount);
+        preBets.remove(seatId);
+        stateVersion++;
         advanceAfterAction(seatId);
         return pot;
     }
 
-    private void commitChips(int seatId, int amount) {
-        long total = Math.addExact(pot, amount);
-        committedBets.merge(seatId, (long) amount, Math::addExact);
-        pot = total;
-    }
-
-    private void applyBet(int seatId, int amount) {
-        commitChips(seatId, amount);
-        // A player-selected pre-bet counts only when it legally takes effect.
-        trustee.manual(seatId);
-        currentBlindBet = Math.max(currentBlindBet, lookedSeats.contains(seatId) ? amount / 2 : amount);
-        preBets.remove(seatId);
-        stateVersion++;
-    }
-
     public synchronized void preBet(int seatId, int amount) {
+        if (usesXqpProfile()) throw new UnsupportedOperationException("XQP preset bet intent is not wired to the v1 numeric request");
         requireActiveSeat(seatId);
-        if (seatId == operatorSeat) throw new IllegalStateException("cannot preBet on own turn");
         if (amount < minimumBet(seatId) || amount > rules.maximumBet()) throw new IllegalArgumentException("preBet outside allowed range");
-        requireManual(seatId);
         preBets.put(seatId, amount);
         stateVersion++;
     }
 
-    private void requireManual(int seat) {
-        if (trustee.hosted(seat)) throw new IllegalStateException("cancel hosting before acting");
-    }
-
-    synchronized boolean usesTrusteeClock() { return trustee.enabled(); }
-    synchronized long operationDeadlineMillis() { return operationDeadlineEpochMillis; }
-
-    synchronized boolean expireTurn(Instant now) {
-        if (!trustee.enabled() || state != State.PLAYING || operationDeadlineEpochMillis <= 0
-                || now.toEpochMilli() < operationDeadlineEpochMillis) return false;
-        int seat = operatorSeat;
-        requireTurn(seat);
-        // Each timeout folds once. Only the common clock decides when the seat is hosted.
-        trustee.expired(seat);
-        applyFold(seat);
-        return true;
-    }
-
-    synchronized void cancelHosting(int seat, long player, Map<String,Object> payload, Object expected) {
-        if (!ownsSeat(player, seat) || (state != State.PLAYING && state != State.ROUND_FINISHED)
-                || !payload.equals(Map.of("trusteeship", false)) || expected == null)
-            throw new SecurityException("invalid trustee cancellation");
-        trustee.cancel(seat, Map.of("trusteeship", false, "expectedStateVersion", expected), stateVersion);
-        stateVersion++;
-        if (state == State.PLAYING && seat == operatorSeat) touchDeadline();
-    }
-
-    /** Client timeout messages have no authority to advance the table. */
+    /** No trustee status is available; timing out cannot fold a human player's hand. */
     public synchronized void timeout(int seatId, long nowEpochMillis) {
         requireTurn(seatId);
         if (nowEpochMillis < operationDeadlineEpochMillis) throw new IllegalStateException("operation deadline has not elapsed");
@@ -308,17 +339,22 @@ public final class ZjhTable {
 
     public synchronized int compare(int seatId, int targetSeatId) {
         requireTurn(seatId);
-        if (bettingRound < rules.compareStartRound()) throw new IllegalStateException("compare is not available in this betting round");
+        if (!usesXqpProfile() && bettingRound < rules.compareStartRound()) throw new IllegalStateException("compare is not available in this betting round");
         if (seatId == targetSeatId || !activeSeats.contains(targetSeatId)) throw new IllegalArgumentException("invalid compare target");
         int compareCost = minimumBet(seatId);
-        if (compareCost > rules.maximumBet()) throw new IllegalStateException("compare cost exceeds maximum bet");
-        requireManual(seatId);
-        trustee.manual(seatId);
-        commitChips(seatId, compareCost);
-        boolean operatorWins = ZjhGameLogic.CompareCard(hands.get(seatId), hands.get(targetSeatId));
+        if (usesXqpProfile()) {
+            if (!xqpRules.canCompare(xqpTurn(), seatId, targetSeatId, Set.copyOf(activeSeats)))
+                throw new IllegalStateException("compare is not available in this betting round");
+            xqpLastFullBet = xqpRules.storeFullPoints(xqpTurn(), xqpLastFullBet, compareCost, lookedSeats.contains(seatId));
+        } else if (compareCost > rules.maximumBet()) throw new IllegalStateException("compare cost exceeds maximum bet");
+        committedBets.merge(seatId, (long) compareCost, Math::addExact);
+        pot = Math.addExact(pot, compareCost);
+        boolean operatorWins = usesXqpProfile() ? XqpJinhuaHandOrder.compare(hands.get(seatId), hands.get(targetSeatId)) > 0
+                : ZjhGameLogic.CompareCard(new ArrayList<>(hands.get(seatId)), new ArrayList<>(hands.get(targetSeatId)));
         int loser = operatorWins ? targetSeatId : seatId;
         activeSeats.remove(Integer.valueOf(loser));
         comparedOutSeats.add(loser);
+        if (usesXqpProfile()) { xqpComparedSeats.add(seatId); xqpComparedSeats.add(targetSeatId); }
         preBets.remove(loser);
         stateVersion++;
         advanceAfterAction(seatId);
@@ -328,9 +364,23 @@ public final class ZjhTable {
     public synchronized List<Integer> handView(long authenticatedPlayerId, int seatId) {
         Long owner = players.get(seatId);
         if (owner == null) throw new IllegalArgumentException("seat not found");
-        boolean visible = state == State.ROUND_FINISHED || state == State.FINISHED
-                || (owner == authenticatedPlayerId && lookedSeats.contains(seatId));
+        boolean finished = state == State.ROUND_FINISHED || state == State.FINISHED;
+        boolean visible = owner == authenticatedPlayerId && (lookedSeats.contains(seatId) || xqpPrivateFoldReveal(authenticatedPlayerId, seatId));
+        if (finished) visible = !usesXqpProfile() || xqpShowsHand(authenticatedPlayerId, seatId);
+
         return CardPerspective.hand(hands.getOrDefault(seatId, List.of()), visible);
+    }
+
+    private boolean xqpPrivateFoldReveal(long viewer, int seat) {
+        return usesXqpProfile() && state == State.PLAYING && ownsSeat(viewer, seat)
+                && !activeSeats.contains(seat) && !comparedOutSeats.contains(seat);
+    }
+
+    private boolean xqpShowsHand(long viewer, int seat) {
+        if (xqpShowdownSurvivors.size() == 1 && xqpComparedSeats.isEmpty()) {
+            return xqpShowdownSurvivors.contains(seat) && ownsSeat(viewer, seat);
+        }
+        return xqpShowdownSurvivors.contains(seat) || xqpComparedSeats.contains(seat);
     }
 
     public synchronized boolean ownsSeat(long playerId, int seatId) {
@@ -350,17 +400,22 @@ public final class ZjhTable {
         Map<Integer, Object> seats = new LinkedHashMap<>();
         for (Map.Entry<Integer, Long> entry : players.entrySet()) {
             int seatId = entry.getKey();
-            seats.put(seatId, Map.of("playerId", entry.getValue(),
+            Map<String,Object> row = new LinkedHashMap<>(Map.of("playerId", entry.getValue(),
                     "cards", handView(viewerPlayerId, seatId),
                     "cardCount", hands.getOrDefault(seatId, List.of()).size(),
                     "active", activeSeats.contains(seatId), "ready", readySeats.contains(seatId),
                     "looked", lookedSeats.contains(seatId), "comparedOut", comparedOutSeats.contains(seatId),
                     "committedBet", committedBets.getOrDefault(seatId, 0L),
-                    "preBet", entry.getValue() == viewerPlayerId ? preBets.getOrDefault(seatId, 0) : 0));
+                    "preBet", preBets.getOrDefault(seatId, 0)));
+            if (usesXqpProfile()) {
+                row.put("privateFoldReveal", xqpPrivateFoldReveal(viewerPlayerId, seatId));
+                row.put("showdownContender", xqpShowdownSurvivors.contains(seatId));
+            }
+            seats.put(seatId, Map.copyOf(row));
         }
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("gameCode", ZjhGameProvider.GAME_CODE);
-        view.put("playVersion", ZjhGameProvider.PLAY_VERSION);
+        view.put("playVersion", playVersion());
         view.put("roomId", roomId);
         // Client permissions must be derived from the room aggregate, never inferred from a handoff player.
         view.put("ownerPlayerId", scopeBinding.personal() ? ownerId : 0L);
@@ -374,7 +429,6 @@ public final class ZjhTable {
         view.put("firstRoundReady", firstRoundReady());
         view.put("roundNo", roundNo);
         view.put("roundLimit", rules.totalRounds());
-        view.put("settlementPresentation", presentation.name());
         view.put("operatorSeat", operatorSeat);
         view.put("bettingRound", bettingRound);
         view.put("compareStartRound", rules.compareStartRound());
@@ -382,13 +436,44 @@ public final class ZjhTable {
         view.put("baseBet", rules.baseBet());
         view.put("maximumBet", rules.maximumBet());
         view.put("minimumBet", players.containsValue(viewerPlayerId) ? minimumBet(seatOf(viewerPlayerId)) : currentBlindBet);
+        if (usesXqpProfile()) {
+            view.remove("compareStartRound");
+            view.put("mustBlindRounds", xqpProfile.blindRounds());
+            view.put("forcedShowdownRound", xqpProfile.showdownRound());
+            view.put("bankerSeat", xqpBanker);
+            view.put("matchMode", XQP_FIXED_ROUND_MODE);
+            if (state == State.ROUND_FINISHED || state == State.FINISHED) {
+                // XQP settlement UI is stricter than the table showdown. Project
+                // privately at the server rather than copying its unmasked wire rows.
+                Map<Integer,List<Integer>> settlementHands = new LinkedHashMap<>();
+                if (seatOf(viewerPlayerId) >= 0) {
+                    for (Integer seat : players.keySet()) if (ownsSeat(viewerPlayerId, seat) || comparedOutSeats.contains(seat))
+                        settlementHands.put(seat, List.copyOf(hands.get(seat)));
+                    // This is the existing completed-round result, not another command or score write.
+                    // Expose it only in the v2 authenticated, seated viewer's same-round projection.
+                    view.put("currentSettlement", new ZjhSettlementService().settle(this, roundNo));
+                }
+                view.put("settlementHands", Map.copyOf(settlementHands));
+            }
+            int viewerSeat = seatOf(viewerPlayerId);
+            if (state == State.PLAYING) {
+                var range = xqpRules.betRange(xqpTurn(), xqpLastFullBet, lookedSeats.contains(viewerSeat));
+                view.put("maximumBet", range.maximum());
+                view.put("minimumBet", range.minimum());
+                view.put("quickBets", operatorSeat == viewerSeat ? range.quickValues() : List.of());
+                view.put("mayLook", activeSeats.contains(viewerSeat) && !lookedSeats.contains(viewerSeat)
+                        && xqpRules.canLook(xqpTurn(), viewerSeat));
+                view.put("mayCompareSeats", activeSeats.stream().filter(target ->
+                        xqpRules.canCompare(xqpTurn(), viewerSeat, target, Set.copyOf(activeSeats))).toList());
+            }
+        }
         view.put("pot", pot);
         view.put("operationDeadlineEpochMillis", operationDeadlineEpochMillis);
         view.put("stateVersion", stateVersion);
         view.put("winnerSeat", winnerSeat() == null ? -1 : winnerSeat());
         view.put("seats", Map.copyOf(seats));
         view.put("commonRoom", commonRoomPublicView(viewerPlayerId).asMap());
-        trustee.view(view, seatOf(viewerPlayerId));
+        writeVote(view);
         return Map.copyOf(view);
     }
 
@@ -426,17 +511,36 @@ public final class ZjhTable {
         snapshot.put("roundNo", roundNo);
         snapshot.put("cumulativeScoreDeltas", Map.copyOf(cumulativeScoreDeltas));
         snapshot.put("rules", rules.toMap());
-        snapshot.put("settlementPresentation", presentation.name());
-        trustee.save(snapshot);
+        if (usesXqpProfile()) {
+            snapshot.put("playVersion", playVersion());
+            snapshot.put("xqpFixedMatch", Map.of("mode", XQP_FIXED_ROUND_MODE, "roundLimit", rules.totalRounds()));
+            snapshot.put(XqpJinhuaProfile.SNAPSHOT_KEY, xqpProfile.immutableState());
+            snapshot.put("xqpComparedSeats", List.copyOf(xqpComparedSeats));
+            snapshot.put("xqpShowdownSurvivors", List.copyOf(xqpShowdownSurvivors));
+            snapshot.put("xqpTurnCursor", Map.of("banker", xqpBanker, "rawRound", xqpRawRound,
+                    "nextBanker", xqpNextBanker, "lastFullBet", xqpLastFullBet));
+        }
+        writeVote(snapshot);
         return Map.copyOf(snapshot);
     }
 
     public synchronized Map<String, Object> authoritativeState() { return authoritativeSnapshot(); }
 
     static ZjhTable restore(long roomId, Map<String, Object> source) {
+        return restore(roomId, source, ZjhGameProvider.PLAY_VERSION);
+    }
+
+    static ZjhTable restore(long roomId, Map<String, Object> source, String lockedVersion) {
+        boolean newer = XqpJinhuaProfile.VERSION.equals(lockedVersion);
+        if (newer ? !lockedVersion.equals(source.get("playVersion"))
+                : !ZjhGameProvider.PLAY_VERSION.equals(lockedVersion) || source.containsKey(XqpJinhuaProfile.SNAPSHOT_KEY)
+                || source.containsKey("xqpTurnCursor") || source.containsKey("xqpComparedSeats") || source.containsKey("xqpShowdownSurvivors") || source.containsKey("xqpFixedMatch")
+                || source.containsKey("playVersion") && !lockedVersion.equals(source.get("playVersion")))
+            throw new IllegalArgumentException("ZJH locked version/snapshot mismatch");
+        XqpJinhuaProfile profile = newer ? XqpJinhuaProfile.read(source.get(XqpJinhuaProfile.SNAPSHOT_KEY)) : null;
         Object rawSchema = source.get("schemaVersion");
         int schemaVersion = rawSchema == null ? 1 : number(source, "schemaVersion").intValue();
-        if (schemaVersion != 1 && schemaVersion != 2 && schemaVersion != SCHEMA_VERSION) {
+        if (newer ? schemaVersion != SCHEMA_VERSION : schemaVersion != 1 && schemaVersion != 2 && schemaVersion != SCHEMA_VERSION) {
             throw new IllegalArgumentException("unsupported ZJH snapshot schemaVersion: " + schemaVersion);
         }
         long randomSeed = number(source, "randomSeed").longValue();
@@ -448,10 +552,7 @@ public final class ZjhTable {
                 ? ZjhRules.from(stringObjectMap(ruleMap))
                 : ZjhRules.from(Map.of("seatLimit", number(source, "seatLimit").intValue()));
         ZjhTable table = new ZjhTable(roomId, number(source, "ownerId").longValue(),
-                restoredRules, randomSeed, seatSeed);
-        table.trustee.read(source);
-        table.presentation = RoundSettlementPresentation.fromLockedMode(source.get("settlementPresentation"),
-                RoundSettlementPresentation.POPUP);
+                restoredRules, randomSeed, seatSeed, profile);
         Map<Integer, Map<?, ?>> restoredSeats = new LinkedHashMap<>();
         for (Map.Entry<?, ?> entry : seats.entrySet()) {
             int seat = Integer.parseInt(String.valueOf(entry.getKey()));
@@ -502,19 +603,43 @@ public final class ZjhTable {
         table.actionsInRound = optionalNumber(source, "actionsInRound", 0).intValue();
         table.pot = optionalNumber(source, "pot", 0).longValue();
         table.currentBlindBet = optionalNumber(source, "currentBlindBet", restoredRules.baseBet()).intValue();
+        table.readVote(source);
         table.stateVersion = optionalNumber(source, "stateVersion", 0).longValue();
         table.operationDeadlineEpochMillis = optionalNumber(source, "operationDeadlineEpochMillis", 0).longValue();
-        Number round = source.containsKey("roundNo") ? number(source, "roundNo") : 0;
-        table.roundNo = round.intValue();
-        if (round.doubleValue() != table.roundNo || table.roundNo < 0 || table.roundNo > restoredRules.totalRounds()
-                || (table.state == State.WAITING && table.roundNo != 0)) {
-            throw new IllegalArgumentException("invalid ZJH snapshot roundNo");
-        }
+        table.roundNo = optionalNumber(source, "roundNo", 0).intValue();
         Object cumulative = source.get("cumulativeScoreDeltas");
         if (cumulative instanceof Map<?, ?> values) values.forEach((playerId, score) -> {
             if (!(score instanceof Number number)) throw new IllegalArgumentException("invalid cumulative score snapshot");
             table.cumulativeScoreDeltas.put(Long.parseLong(String.valueOf(playerId)), number.longValue());
         });
+        if (newer) {
+            var lockedMatch = stringObjectMap(map(source, "xqpFixedMatch"));
+            Object lockedRoundLimit = lockedMatch.get("roundLimit");
+            if (!XQP_FIXED_ROUND_MODE.equals(lockedMatch.get("mode")) || !(lockedRoundLimit instanceof Number limit)
+                    || limit.doubleValue() != restoredRules.totalRounds() || table.roundNo < 0
+                    || table.roundNo > restoredRules.totalRounds()
+                    || (table.state == State.FINISHED && table.roundNo != restoredRules.totalRounds())
+                    || (table.state == State.ROUND_FINISHED && table.roundNo >= restoredRules.totalRounds()))
+                throw new IllegalArgumentException("金花固定整桌局数与归档不一致");
+            var cursor = stringObjectMap(map(source, "xqpTurnCursor"));
+            List<Integer> compared = integerList(source.get("xqpComparedSeats"));
+            List<Integer> survivors = integerList(source.get("xqpShowdownSurvivors"));
+            boolean finished = table.state == State.ROUND_FINISHED || table.state == State.FINISHED;
+            if (!table.players.keySet().containsAll(compared) || !compared.containsAll(table.comparedOutSeats)
+                    || !table.players.keySet().containsAll(survivors) || (finished && (survivors.isEmpty()
+                    || !survivors.containsAll(table.activeSeats))) || (!finished && !survivors.isEmpty()))
+                throw new IllegalArgumentException("invalid XQP Jinhua disclosure snapshot");
+            table.xqpComparedSeats.addAll(compared);
+            table.xqpShowdownSurvivors.addAll(survivors);
+            table.xqpBanker = number(cursor, "banker").intValue();
+            table.xqpRawRound = number(cursor, "rawRound").intValue();
+            table.xqpNextBanker = number(cursor, "nextBanker").intValue();
+            table.xqpLastFullBet = number(cursor, "lastFullBet").longValue();
+            if (table.xqpLastFullBet < 0 || (table.state != State.WAITING && !table.players.containsKey(table.xqpBanker))
+                    || (table.state == State.PLAYING && (!table.activeSeats.contains(table.operatorSeat)
+                    || table.xqpTurn().displayRound() != table.bettingRound)))
+                throw new IllegalArgumentException("invalid XQP Jinhua turn cursor");
+        }
         return table;
     }
 
@@ -553,6 +678,23 @@ public final class ZjhTable {
     }
 
     private void advanceAfterAction(int previousSeat) {
+        if (usesXqpProfile()) {
+            if (activeSeats.size() == 1) {
+                finishXqpRound(activeSeats.get(0));
+                return;
+            }
+            var cursor = xqpRules.advance(xqpTurn(), Set.copyOf(activeSeats));
+            operatorSeat = cursor.actor();
+            xqpRawRound = cursor.rawRound();
+            bettingRound = cursor.displayRound();
+            if (xqpRules.endsRound(cursor, activeSeats.size())) {
+                int winner = activeSeats.stream().min(Integer::compareTo).orElseThrow();
+                for (int contender : activeSeats)
+                    if (XqpJinhuaHandOrder.compare(hands.get(contender), hands.get(winner)) > 0) winner = contender;
+                finishXqpRound(winner);
+            } else touchDeadline();
+            return;
+        }
         if (activeSeats.size() <= 1) {
             operatorSeat = activeSeats.isEmpty() ? -1 : activeSeats.get(0);
             state = roundNo >= rules.totalRounds() ? State.FINISHED : State.ROUND_FINISHED;
@@ -560,26 +702,24 @@ public final class ZjhTable {
             accumulateFinishedRound();
             return;
         }
-        // Each pass consumes one queued bet or stops on a player's decision.
-        while (true) {
-            actionsInRound++;
-            if (actionsInRound >= activeSeats.size()) {
-                actionsInRound = 0;
-                bettingRound++;
-            }
-            operatorSeat = nextActiveSeatAfter(previousSeat);
-            touchDeadline();
-            Integer amount = preBets.get(operatorSeat);
-            if (amount == null) return;
-            if (amount < minimumBet(operatorSeat) || amount > rules.maximumBet()) {
-                // An obsolete pre-bet clears without losing the current turn.
-                preBets.remove(operatorSeat);
-                stateVersion++;
-                return;
-            }
-            applyBet(operatorSeat, amount);
-            previousSeat = operatorSeat;
+        actionsInRound++;
+        if (actionsInRound >= activeSeats.size()) {
+            actionsInRound = 0;
+            bettingRound++;
         }
+        operatorSeat = nextActiveSeatAfter(previousSeat);
+        touchDeadline();
+        applyQueuedPreBets();
+    }
+
+    private void finishXqpRound(int winner) {
+        xqpShowdownSurvivors.addAll(activeSeats);
+        activeSeats.removeIf(seat -> seat != winner);
+        xqpNextBanker = winner;
+        operatorSeat = winner;
+        state = roundNo >= rules.totalRounds() ? State.FINISHED : State.ROUND_FINISHED;
+        operationDeadlineEpochMillis = 0;
+        accumulateFinishedRound();
     }
 
     /** Finds the clockwise successor by seat number, regardless of random join order. */
@@ -593,12 +733,38 @@ public final class ZjhTable {
         return next == Integer.MAX_VALUE ? first : next;
     }
 
+    /**
+     * 预下注是服务端权威动作：轮到座位时自动入池。若玩家看牌后最低下注翻倍导致预设值失效，
+     * 只清除该预设并保留其正常操作机会，不替玩家猜测新的下注额。
+     */
+    private void applyQueuedPreBets() {
+        while (state == State.PLAYING) {
+            Integer amount = preBets.remove(operatorSeat);
+            if (amount == null) return;
+            int minimum = minimumBet(operatorSeat);
+            if (amount < minimum || amount > rules.maximumBet()) {
+                stateVersion++;
+                touchDeadline();
+                return;
+            }
+            int automaticSeat = operatorSeat;
+            committedBets.merge(automaticSeat, (long) amount, Math::addExact);
+            pot = Math.addExact(pot, amount);
+            currentBlindBet = Math.max(currentBlindBet, lookedSeats.contains(automaticSeat) ? amount / 2 : amount);
+            stateVersion++;
+            advanceAfterAction(automaticSeat);
+        }
+    }
+
     private void requireTurn(int seatId) {
         requireState(State.PLAYING);
         if (operatorSeat != seatId) throw new IllegalStateException("not operator seat");
     }
 
     private int minimumBet(int seatId) {
+        if (usesXqpProfile()) return state == State.PLAYING
+                ? Math.toIntExact(xqpRules.betRange(xqpTurn(), xqpLastFullBet, lookedSeats.contains(seatId)).minimum())
+                : rules.baseBet();
         return Math.multiplyExact(currentBlindBet, lookedSeats.contains(seatId) ? 2 : 1);
     }
 
@@ -608,9 +774,7 @@ public final class ZjhTable {
     }
 
     private void touchDeadline() {
-        long now = Instant.now().toEpochMilli();
-        operationDeadlineEpochMillis = trustee.deadlineMillis(operatorSeat, rules.operationSeconds(), now)
-                .orElseGet(() -> Math.addExact(now, rules.operationSeconds() * 1000L));
+        operationDeadlineEpochMillis = Math.addExact(Instant.now().toEpochMilli(), rules.operationSeconds() * 1000L);
     }
 
     private void requireState(State expected) {
@@ -631,42 +795,34 @@ public final class ZjhTable {
         Integer winner = winnerSeat();
         if (winner == null) throw new IllegalStateException("round is not finished");
         List<Integer> cards = hands.get(winner);
-        int type = ZjhGameLogic.GetCardType(cards);
+        int type = ZjhGameLogic.GetCardType(new ArrayList<>(cards));
         if (type == ZjhGameLogic.ZJH_PAOZI) {
             boolean aaa = cards.stream().allMatch(card -> ZjhGameLogic.GetCardValue(card) == 14);
-            return aaa ? rules.aaaBonus() : rules.leopardBonus();
+            int rate = aaa ? rules.aaaBonus() : rules.leopardBonus();
+            return usesXqpProfile() ? Math.toIntExact(xqpRules.bonusPoints(rate)) : rate;
         }
-        return type == ZjhGameLogic.ZJH_SHUNJIN ? rules.straightFlushBonus() : 0;
+        if (type != ZjhGameLogic.ZJH_SHUNJIN) return 0;
+        return usesXqpProfile() ? Math.toIntExact(xqpRules.bonusPoints(rules.straightFlushBonus())) : rules.straightFlushBonus();
     }
     private void accumulateFinishedRound() {
         finishedRoundDeltas().forEach((actor,delta)->cumulativeScoreDeltas.merge(actor,delta,Math::addExact));
     }
 
-    synchronized List<SettlementEntry> finishedRoundEntries() {
+    synchronized Map<Long,Long> finishedRoundDeltas(){
+        Map<Long,Long> deltas=new LinkedHashMap<>();
         Integer winner = winnerSeat();
         if (winner == null) throw new IllegalStateException("finished round has no winner");
-        long bonus = winnerBonusPerOpponent();
-        List<SettlementEntry> entries = new ArrayList<>(players.size());
-        for (var seat : Map.copyOf(players).entrySet()) {
-            if (!seat.getKey().equals(winner)) {
-                entries.add(roundEntry(seat.getValue(), Math.negateExact(committedBet(seat.getKey())), -bonus));
-            }
+        int winnerBonus = winnerBonusPerOpponent();
+        long winnerDelta = pot - committedBet(winner);
+        for (Map.Entry<Integer, Long> seat : players.entrySet()) {
+            if (seat.getKey().equals(winner)) continue;
+            long loss = Math.negateExact(Math.addExact(committedBet(seat.getKey()), winnerBonus));
+            deltas.put(seat.getValue(),loss);
+            winnerDelta = Math.addExact(winnerDelta, winnerBonus);
         }
-        entries.add(roundEntry(players.get(winner), Math.subtractExact(pot, committedBet(winner)),
-                Math.multiplyExact(bonus, players.size() - 1)));
-        return List.copyOf(entries);
-    }
-
-    private static SettlementEntry roundEntry(long playerId, long base, long bonus) {
-        return new SettlementEntry(playerId, Math.addExact(base, bonus), Map.of("quanguo2997", base, "xi", bonus));
-    }
-
-    synchronized Map<Long, Long> finishedRoundDeltas() {
-        Map<Long, Long> deltas = new LinkedHashMap<>();
-        for (var entry : finishedRoundEntries()) deltas.put(entry.playerId(), entry.scoreDelta());
+        deltas.put(players.get(winner),winnerDelta);
         return Map.copyOf(deltas);
     }
-
     public synchronized Map<Long, Long> cumulativeScoreDeltas() { return Map.copyOf(cumulativeScoreDeltas); }
     public synchronized long stateVersion() { return stateVersion; }
     public synchronized int roundNo() { return roundNo; }

@@ -27,6 +27,10 @@ public final class GatewaySessionRegistry {
         connections.put(channel,identity);
         return closeOtherPageGroups(identity.userId(),identity.pageInstanceId(),channel,json,clock);
     }
+    boolean hasLiveRoomChannel(long room,long actor){
+        return connections.entrySet().stream().anyMatch(e -> e.getKey().isActive() && e.getValue().roomScoped()
+                && e.getValue().roomId()==room && (actor==0 || e.getValue().userId()==actor));
+    }
     public void disconnected(Channel channel){connections.remove(channel);retiring.remove(channel);}
     /**
      * Template mutations are club-scoped but the websocket registry intentionally owns no club

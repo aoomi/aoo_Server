@@ -75,13 +75,19 @@ public final class PaoDeKuaiFamily implements PokerRuleFamily {
     public PokerRuleProfile profile() { return profile; }
     public boolean allowPassByRoomRule() { return allowPassByRoomRule; }
 
+    private volatile String snapshotKey;
+
     /**
      * Durable recovery must not hash record {@code toString()}: nested set order is JVM-local.
      * This serializes every rule field with sorted maps and sets before hashing.
      */
     public String ruleSnapshotKey() {
+        String key = snapshotKey;
+        if (key != null) return key;
         String hash = sha256(canonical(snapshotIdentity()));
-        return publishedHundredthsBase ? HUNDREDTHS_KEY_PREFIX + (xmlOpening?"xml:":"") + hash : hash;
+        key = publishedHundredthsBase ? HUNDREDTHS_KEY_PREFIX + (xmlOpening?"xml:":"") + hash : hash;
+        snapshotKey = key;
+        return key;
     }
 
     /**

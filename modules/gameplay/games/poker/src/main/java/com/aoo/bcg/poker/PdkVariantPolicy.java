@@ -44,10 +44,14 @@ public record PdkVariantPolicy(String policyId, PaoDeKuaiFamily family,
      * 公共规则解析器能识别某些可选牌型，不代表某个玩法已经发布该能力。
      * 在进入状态机前再次检查不可变策略，避免客户端构造规则字段开启未发布能力。
      */
+    boolean patternAllowed(CardCombination combination) {
+        return !OPTIONAL_PATTERNS.contains(combination.type())
+                || enabledOptionalPatterns.contains(combination.type());
+    }
+
     public void validatePattern(com.aoo.bcg.gamespi.GameCommandRequest request,
             CardCombination combination, PaoDeKuaiContext context) {
-        if (OPTIONAL_PATTERNS.contains(combination.type())
-                && !enabledOptionalPatterns.contains(combination.type()))
+        if (!patternAllowed(combination))
             throw new IllegalArgumentException("optional PDK pattern is not enabled by variant policy");
         cardPatternPolicy.validate(request, combination, context);
     }

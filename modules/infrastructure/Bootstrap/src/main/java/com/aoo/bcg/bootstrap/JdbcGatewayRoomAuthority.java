@@ -263,6 +263,22 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
         requireHttpLeaveActor(dataSource, command);
         if (!Boolean.TRUE.equals(command.get("explicitWaitingExit")))
             requireUnfencedLeave(positive(command, "accountId"), positive(command, "roomId"));
+        if(command.containsKey("viewerTicketProof")){
+            long number=positive(command,"roomId"),actor=positive(command,"accountId");
+            synchronized(lock(number)){
+                var handle=rooms.require(number);
+                if(broadcasts.liveRoomViewer(number,actor))
+                    throw new RoomAuthorityBusinessError(409,"ROOM_VIEWER_CONNECTED","viewer connected");
+                if(!Boolean.TRUE.equals(command.get("explicitWaitingExit"))
+                        || !vacantViewer(handle.requireAuthoritativeSession().authoritativeState(),actor))
+                    throw new RoomAuthorityBusinessError(409,"ROOM_LEAVE_REJECTED","viewer retained");
+                var answer=new java.util.LinkedHashMap<>(leaveResponse(roomOrchestrator.leave(toLeaveCommand(command))));
+                if(!"ALREADY_LEFT".equals(answer.get("status")) || !Integer.valueOf(-1).equals(answer.get("seatNo")))
+                    throw new RoomAuthorityBusinessError(409,"ROOM_LEAVE_REJECTED","viewer admission changed");
+                answer.put("viewerExitVerified",true);
+                return answer;
+            }
+        }
         return leaveResponse(roomOrchestrator.leave(toLeaveCommand(command)));
     }
 
@@ -1435,8 +1451,9 @@ final class JdbcGatewayRoomAuthority implements GatewayRuntimeProvider.RoomAutho
                         "牌局进行中，不能退出房间");
             }
             if (route.firstRoundStartedAt() == null
-                    && session instanceof com.aoo.bcg.gamespi.WaitingSeatAuthority seats
-                    && Long.valueOf(command.accountId()).equals(seats.waitingSeats().get(seatNo))) {
+                    && ((session instanceof com.aoo.bcg.gamespi.WaitingSeatAuthority seats
+                    && Long.valueOf(command.accountId()).equals(seats.waitingSeats().get(seatNo)))
+                    || (seatNo==0 && FirstSettlementEvidence.undealtCreator(json.valueToTree(authorityState))))) {
                 var expected = stored.identity();
                 for (long delay : new long[]{350, 1800})
                     lifecycleWorker.schedule(() -> verifyWaitingDeparture(roomId, expected), delay, TimeUnit.MILLISECONDS);
@@ -2925,9 +2942,15 @@ public Map<String, Object> join(Map<String, Object> command) {
 
     private void finishVacatedRoom(long room,long fence,long version) {
         String key=VacatedWaitingRoom.request(room,version);
+        finishVacatedRoom(room,fence,version,key);
+    }
+
+    private void finishVacatedRoom(long room,long fence,long version,String key) {
+        var id=roomIdentityStore.require(room).identity();
+        if(id.fencingToken()!=fence || id.stateVersion()!=version)throw new SecurityException("WAITING_IDENTITY_CHANGED");
         hallLifecycle.close(room,key,key,"EMPTY_WAITING_ROOM");
+        VacatedWaitingRoom.seal(dataSource,roomIdentityStore,nodeId,room,id,key);
         rooms.remove(room);
-        transition(room,fence,"REMOVED");
         roomLocks.remove(room);
     }
 
@@ -2962,7 +2985,9 @@ public Map<String, Object> join(Map<String, Object> command) {
                 finishFinalSettlementExit(roomId,fence,priorRequest);
                 continue;
             }
-            if(snapshot.fencingToken()==fence && VacatedWaitingRoom.empty(snapshot.authoritativeState())
+            if(snapshot.fencingToken()==fence && (VacatedWaitingRoom.empty(snapshot.authoritativeState())
+                    || FirstSettlementEvidence.undealtCreator(json.valueToTree(snapshot.authoritativeState()))
+                    || FirstSettlementEvidence.waitingView(json.valueToTree(snapshot.authoritativeState())))
                     && VacatedWaitingRoom.request(roomId,snapshot.stateVersion()).equals(priorRequest)){
                 finishVacatedRoom(roomId,fence,snapshot.stateVersion());
                 continue;
@@ -2970,10 +2995,7 @@ public Map<String, Object> join(Map<String, Object> command) {
             if(snapshot.fencingToken()==fence
                     && VacatedWaitingRoom.closedClubRequest(roomId,snapshot.stateVersion()).equals(priorRequest)
                     && closedWaitingClub(roomId,fence,priorRequest)){
-                hallLifecycle.close(roomId,priorRequest,priorRequest,"EMPTY_WAITING_ROOM");
-                rooms.remove(roomId);
-                transition(roomId,fence,"REMOVED");
-                roomLocks.remove(roomId);
+                finishVacatedRoom(roomId,fence,snapshot.stateVersion(),priorRequest);
                 continue;
             }
             boolean terminalMahjong=snapshot.authoritativeState().get("mahjongAuthority") instanceof Map<?,?> core
@@ -3528,7 +3550,7 @@ public Map<String, Object> join(Map<String, Object> command) {
                      JOIN aoo_game_catalog g ON g.game_id=a.game_id
                      WHERE h.state IN ('OPEN','PLAYING')
                        AND a.lifecycle_state IN ('CREATING','ACTIVE','RECOVERING','FAILED')
-                       AND (a.node_id=? OR a.lease_expires_at<=CURRENT_TIMESTAMP(3))
+                       AND a.node_id=?
                      ORDER BY a.room_id LIMIT 10000
                      """))) {
             statement.setString(1, nodeId);
@@ -3608,7 +3630,7 @@ public Map<String, Object> join(Map<String, Object> command) {
                             lease_expires_at=DATE_ADD(CURRENT_TIMESTAMP(3),INTERVAL 90 SECOND),
                             updated_at=CURRENT_TIMESTAMP(3)
                         WHERE room_id=? AND fencing_token=? AND lifecycle_state=? AND node_id=?
-                          AND (node_id=? OR lease_expires_at<=CURRENT_TIMESTAMP(3))
+                          AND node_id=?
                         """)) {
                     q.setString(1,nodeId);q.setString(2,endpoint);q.setLong(3,Math.addExact(prior.fencingToken(),1));
                     q.setLong(4,room);q.setLong(5,prior.fencingToken());q.setString(6,current.state());
@@ -3685,7 +3707,8 @@ public Map<String, Object> join(Map<String, Object> command) {
             RoomOrderedExecutor.global().execute(roomId, () -> {
                 synchronized (lock(roomId)) {
                     var current = rooms.require(roomId);
-                    if (expected.equals(current.runtimeIdentity())) releaseWaitingMembers(current, expected);
+                    if (expected.equals(current.runtimeIdentity()) && !retireUnseated(current,expected))
+                        releaseWaitingMembers(current, expected);
                 }
                 return null;
             });
@@ -3693,6 +3716,129 @@ public Map<String, Object> join(Map<String, Object> command) {
             System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
                     "Waiting departure deferred until next admission for room " + roomId);
         }
+    }
+
+    static boolean vacantViewer(Map<String,Object> state,long actor){
+        if(!(state.get("players") instanceof Map<?,?> players)
+                || !state.containsKey("seatRandomSequence")
+                || !"WAITING".equals(state.get("phase")) || !Boolean.FALSE.equals(state.get("started"))
+                || state.containsKey("mahjongAuthority") || state.containsKey("dissolveVote")
+                || Boolean.TRUE.equals(state.get("dissolved"))
+                || !(state.get("round") instanceof Number round) || round.longValue()!=0)return false;
+        for(var pid:players.values())if(!(pid instanceof Number n)||n.longValue()<=0||n.longValue()==actor)return false;
+        for(String k:new String[]{"observers","seatRetentionDeadlineEpochMillis","reservations","handPlayers"})
+            if(state.containsKey(k) && (!(state.get(k) instanceof Map<?,?> m)||!m.isEmpty()))return false;
+        if(state.containsKey("cxTable") && (!(state.get("cxTable") instanceof Map<?,?> table)
+                || !(table.get("reservations") instanceof Map<?,?> reservations)||!reservations.isEmpty()))return false;
+        if(state.containsKey("carryBilling")){
+            if(!(state.get("carryBilling") instanceof Map<?,?> ledger))return false;
+            for(String k:new String[]{"pendingBySeat","appliedBySeat"})
+                if(!(ledger.get(k) instanceof Map<?,?> pending)||!pending.isEmpty())return false;
+            if(!(ledger.get("effects") instanceof java.util.List<?> effects)||!effects.isEmpty())return false;
+        }
+        return true;
+    }
+
+    // Only a committed final Hall departure can retire an untouched waiting table.
+    private boolean retireUnseated(GameRoomHandle room, RoomRuntimeIdentity id) {
+        var live=room.requireAuthoritativeSession().authoritativeState();
+        boolean creator=id.stateVersion()==0 && FirstSettlementEvidence.undealtCreator(json.valueToTree(live));
+        var view=json.valueToTree(live);
+        boolean roster=!creator && (FirstSettlementEvidence.waitingView(view)
+                || FirstSettlementEvidence.pendingViewerExits(view));
+        if (!creator && !roster && !VacatedWaitingRoom.initialUnseated(live)) return false;
+        long number=room.roomId();
+        try (var c=dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            try {
+                com.fasterxml.jackson.databind.JsonNode frozen;
+                try (var q=c.prepareStatement("""
+                        SELECT s.state_payload,h.scope_type,h.club_id FROM aoo_hall_room h
+                        JOIN aoo_room_snapshot s ON s.room_id=h.room_id AND s.release_id=h.release_id
+                          AND s.play_version=h.play_version AND s.game_id=h.game_id
+                        JOIN aoo_hall_room_member m ON m.room_id=h.room_id AND m.account_id=h.owner_account_id
+                        WHERE h.room_id=? AND h.state='OPEN' AND (h.scope_type='PERSONAL' OR
+                          (h.scope_type='CLUB' AND h.club_id>0 AND EXISTS(
+                            SELECT 1 FROM aoo_hall_room_member v JOIN aoo_hall_idempotency a
+                              ON a.account_id=v.account_id AND a.operation='LEAVE' AND a.created_at>=v.left_at
+                            WHERE v.room_id=h.room_id AND v.status='LEFT' AND v.left_at>=s.captured_at
+                              AND v.left_at>=v.joined_at AND JSON_UNQUOTE(a.response_json->'$.status')='LEFT'
+                              AND JSON_UNQUOTE(a.response_json->'$.roomId')=CAST(v.room_id AS CHAR)
+                              AND JSON_UNQUOTE(a.response_json->'$.accountId')=CAST(v.account_id AS CHAR)
+                              AND NOT COALESCE(a.response_json->'$._alreadyLeft'=TRUE,FALSE))
+                            AND NOT EXISTS(SELECT 1 FROM aoo_room_billing_reservation b WHERE b.room_id=h.room_id
+                                AND (b.state NOT IN ('RELEASED','CONFIRMED') OR b.refunded_minor<>b.amount))))
+                          AND h.game_id=? AND h.play_version=? AND s.fencing_token=? AND s.state_version=?
+                          AND m.status='LEFT' AND (m.left_at>=s.captured_at OR h.scope_type='CLUB')
+                          AND JSON_EXTRACT(s.state_payload,'$.ownerId')=h.owner_account_id FOR UPDATE
+                        """)) {
+                    q.setLong(1,number);q.setInt(2,room.gameId());q.setString(3,room.playVersion());
+                    q.setLong(4,id.fencingToken());q.setLong(5,id.stateVersion());
+                    try(var r=q.executeQuery()){
+                        if(!r.next()){c.rollback();return false;}
+                        String payload=r.getString(1);
+                        frozen=json.readTree(payload);
+                        if("CLUB".equals(r.getString(2)) && (creator || !frozen.path("players").isEmpty() || broadcasts.liveRoomViewer(number,0)
+                                || !vacantViewer(live,0) || !vacantViewer(json.convertValue(frozen,Map.class),0)
+                                || !FirstSettlementEvidence.noClubRound(c,number,r.getLong(3)))){
+                            c.rollback();return false;
+                        }
+                        if(r.next() || frozen.path("stateVersion").asLong(-1)!=id.stateVersion()
+                                || frozen.path("roomId").asLong(-1)!=number){c.rollback();return false;}
+                        if(roster) {
+                            var viewers=new java.util.HashSet<Long>();
+                            for(var e:view.path("observers").properties()) viewers.add(Long.parseLong(e.getKey()));
+                            if(broadcasts.liveRoomViewer(number,0) || !FirstSettlementEvidence.waitingView(frozen)
+                                    || !view.path("playVersion").equals(frozen.path("playVersion"))
+                                    || !view.path("gameCode").equals(frozen.path("gameCode"))
+                                    || (frozen.has("playVersion") ? !room.playVersion().equals(frozen.path("playVersion").asText())
+                                        : !FirstSettlementEvidence.initialRoster(frozen) || !frozen.has("gameCode"))
+                                    || !view.path("phase").equals(frozen.path("phase"))
+                                    || !view.path("stateVersion").isIntegralNumber()
+                                    || view.path("stateVersion").longValue()!=id.stateVersion()
+                                    || (!viewers.isEmpty() && !VacatedWaitingRoom.departedRoster(c,number,id,frozen,viewers))
+                                    || frozen.path("ownerId").asLong()!=((Number)live.get("ownerId")).longValue()
+                                    || !json.convertValue(frozen.path("players"),Map.class).equals(json.readValue(json.writeValueAsString(live.get("players")),Map.class))){
+                                c.rollback();return false;
+                            }
+                        } else if(creator) {
+                            if (!FirstSettlementEvidence.undealtCreator(frozen)
+                                    || !frozen.path("gameCode").asText().equals(live.get("gameCode"))
+                                    || frozen.path("ownerId").asLong()!=((Number)live.get("ownerId")).longValue()
+                                    || (frozen.has("playVersion") && !room.playVersion().equals(frozen.path("playVersion").asText()))) {
+                                c.rollback();return false;
+                            }
+                        } else if(!VacatedWaitingRoom.initialUnseated(json.readValue(payload,
+                                new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){}))
+                                || !room.playVersion().equals(frozen.path("playVersion").asText())){
+                            c.rollback();return false;
+                        }
+                    }
+                }
+                for(var attempt:frozen.path("carryBilling").path("attempts")){
+                    try(var q=c.prepareStatement("""
+                            SELECT 1 FROM aoo_room_carry_attempt
+                            WHERE attempt_id=? AND stage='TERMINATED_UNUSED' AND state_version<=?
+                              AND JSON_EXTRACT(attempt_json,'$.roomId')=?
+                              AND JSON_UNQUOTE(JSON_EXTRACT(attempt_json,'$.instanceId'))=?
+                              AND JSON_EXTRACT(attempt_json,'$.epoch')=? FOR UPDATE
+                            """)){
+                        q.setString(1,attempt.path("attemptId").asText());q.setLong(2,id.stateVersion());
+                        q.setLong(3,number);q.setString(4,id.roomInstanceId());q.setLong(5,id.lifecycleEpoch());
+                        try(var r=q.executeQuery()){if(!r.next()){c.rollback();return false;}}
+                    }
+                }
+                if(!VacatedWaitingRoom.unreserved(c,number) || !FirstSettlementEvidence.beforeFirst(c,number,room.playVersion(),frozen)) {c.rollback();return false;}
+                if(creator) {
+                    long owner=frozen.path("ownerId").longValue();
+                    if(!WaitingDeparture.confirmed(c,json,room,owner,owner,0,id)){c.rollback();return false;}
+                }
+                VacatedWaitingRoom.claim(c,nodeId,number,id,false,creator,roster ? frozen : null);
+                c.commit();
+            } catch(Exception failure){c.rollback();throw failure;}
+        } catch(Exception failure){throw new IllegalStateException("waiting vacancy claim failed",failure);}
+        finishVacatedRoom(number,id.fencingToken(),id.stateVersion());
+        return true;
     }
 
     private GameRoomHandle releaseWaitingMembers(GameRoomHandle room, RoomRuntimeIdentity expected) {

@@ -50,6 +50,7 @@ public final class PdkPublishedRuleOptions {
     private static final String SMALL_SETTLEMENT_POPUP_OPTION = "option_0001";
     private static final Set<String> PRESENTATION_ONLY_PLAY_RULE_OPTIONS = Set.of(
             SMALL_SETTLEMENT_POPUP_OPTION);
+    static final int DEFAULT_HOSTING_THRESHOLD = 5;
     private PdkPublishedRuleOptions() { }
 
     /** Only a Hall-locked, internally consistent tuple opts ordinary PDK into hundredths. */
@@ -69,9 +70,9 @@ public final class PdkPublishedRuleOptions {
     }
 
     static Map<String,Object> snapshot(PaoDeKuaiFamily family) {
-        Map<String,Object> standard = snapshot(family.rules().config(), family.profile(), family.allowPassByRoomRule());
-        if (!family.hasPublishedHundredthsBase()) return standard;
-        Map<String,Object> locked = new LinkedHashMap<>(standard);
+        Map<String,Object> locked = snapshotValues(family.rules().config(), family.profile());
+        locked.put("allowPassByRoomRule", family.allowPassByRoomRule());
+        if (!family.hasPublishedHundredthsBase()) return Map.copyOf(locked);
         locked.put("baseScoreDisplay", RoomBaseScoreValue.decimal(family.rules().config().advancedRules().baseScore()));
         locked.put("scoreScale", RoomBaseScoreValue.SCALE);
         return Map.copyOf(locked);
@@ -203,7 +204,7 @@ public final class PdkPublishedRuleOptions {
      */
     public static Map<String,Object> normalizePublishedRoomFields(
             Map<String,Object> source, int gameId, String playVersion) {
-        return normalizeRoomFields(source, true, null);
+        return normalizePublishedRoomFields(source);
     }
 
     /** Normalizes one explicitly authorized historical field migration. */
@@ -293,8 +294,8 @@ public final class PdkPublishedRuleOptions {
             rules.putIfAbsent("uniqueIpRequired", selected.contains("ip_limit"));
             rules.putIfAbsent("gpsAdmissionRequired", selected.contains("gps_limit"));
             if (selected.contains("timeout_auto_play")) {
-                int configuredThreshold = integer(rules, "hostingMissThreshold", 5);
-                rules.put("hostingMissThreshold", configuredThreshold > 0 ? configuredThreshold : 5);
+                int configuredThreshold = integer(rules, "hostingMissThreshold", DEFAULT_HOSTING_THRESHOLD);
+                rules.put("hostingMissThreshold", configuredThreshold > 0 ? configuredThreshold : DEFAULT_HOSTING_THRESHOLD);
             } else {
                 rules.put("hostingMissThreshold", -1);
             }
@@ -337,11 +338,14 @@ public final class PdkPublishedRuleOptions {
         }
     }
 
+    private static final java.util.regex.Pattern HISTORICAL_KEY =
+            java.util.regex.Pattern.compile("rule_[a-z0-9]+201_[0-9]+");
+
     private static void rejectUndeclaredHistoricalAliases(Map<String,Object> rules) {
         for (String key : rules.keySet()) {
             if (key == null) continue;
             String normalized = key.toLowerCase(Locale.ROOT);
-            if (!normalized.matches("rule_[a-z0-9]+201_[0-9]+")) continue;
+            if (!normalized.startsWith("rule_") || !HISTORICAL_KEY.matcher(normalized).matches()) continue;
             if (!HISTORICAL_FIELD_KEY_ALIASES.containsKey(key))
                 throw new IllegalArgumentException("historical room rule alias is not declared: " + key);
         }
@@ -382,7 +386,11 @@ public final class PdkPublishedRuleOptions {
     }
 
     public static Map<String,Object> snapshot(PaoDeKuaiConfig config) {
-        Map<String,Object> values = new LinkedHashMap<>();
+        return Map.copyOf(snapshotValues(config));
+    }
+
+    private static Map<String,Object> snapshotValues(PaoDeKuaiConfig config) {
+        Map<String,Object> values = new LinkedHashMap<>(128);
         values.put("minimumStraightLength", config.minimumStraightLength());
         values.put("minimumPairRunLength", config.minimumPairRunLength());
         values.put("tripleAttachmentMode", config.tripleAttachmentMode().name());
@@ -410,7 +418,7 @@ public final class PdkPublishedRuleOptions {
         values.put("specialTripleBombRanks", config.specialTripleBombRanks().stream().sorted().toList());
         values.put("playedCardVisibility", config.playedCardVisibility().name());
         snapshotAdvanced(values, config.advancedRules());
-        return Map.copyOf(values);
+        return values;
     }
 
     public static PokerRuleProfile profile(String playVersion, Map<String,Object> rules,
@@ -448,18 +456,22 @@ public final class PdkPublishedRuleOptions {
     }
 
     public static Map<String,Object> snapshot(PaoDeKuaiConfig config, PokerRuleProfile profile) {
-        Map<String,Object> values = new LinkedHashMap<>(snapshot(config));
+        return Map.copyOf(snapshotValues(config, profile));
+    }
+
+    private static Map<String,Object> snapshotValues(PaoDeKuaiConfig config, PokerRuleProfile profile) {
+        Map<String,Object> values = snapshotValues(config);
         values.put("deckCards", profile.deck());
         values.put("mustBeatWhenPossible", profile.mustBeatWhenPossible());
         values.put("allowTwoInRuns", profile.allowTwoInRuns());
         values.put("allowJokersInRuns", profile.allowJokersInRuns());
         values.put("firstLead", profile.firstLead().name());
-        return Map.copyOf(values);
+        return values;
     }
 
     public static Map<String,Object> snapshot(PaoDeKuaiConfig config, PokerRuleProfile profile,
             boolean allowPassByRoomRule) {
-        Map<String,Object> values = new LinkedHashMap<>(snapshot(config, profile));
+        Map<String,Object> values = snapshotValues(config, profile);
         values.put("allowPassByRoomRule", allowPassByRoomRule);
         return Map.copyOf(values);
     }

@@ -87,38 +87,7 @@ public final class PokerDispatchCommandHandler implements GameCommandHandler {
     }
 
     private static String requireBusinessCode(GameRoomHandle room, String msgId) {
-        String expected = switch (room.gameId()) {
-            case 2001 -> PdkBusinessCodes.CHENGDU;
-            case 2002 -> PdkBusinessCodes.NEIJIANG;
-            case 2003 -> PdkBusinessCodes.LIANGSHAN;
-            case 2004 -> PdkBusinessCodes.MIANNING;
-            case 2005 -> PdkBusinessCodes.ANYUE;
-            case 2006 -> PdkBusinessCodes.PANZHIHUA;
-            case 2007 -> PdkBusinessCodes.WANNIAN;
-            case 2008 -> PdkBusinessCodes.LEPING;
-            case 2009 -> PdkBusinessCodes.BOZHOU;
-            case 2010 -> PdkBusinessCodes.YUGAN;
-            case 2011 -> PdkBusinessCodes.JIAN;
-            case 2012 -> PdkBusinessCodes.GUSHI;
-            case 2013 -> PdkBusinessCodes.XIAOGAN;
-            case 2014 -> PdkBusinessCodes.NINGDU;
-            case 2015 -> PdkBusinessCodes.HUAIHUA;
-            case 2016 -> PdkBusinessCodes.XINXIAN;
-            case 2017 -> PdkBusinessCodes.JINGDEZHEN;
-            case 2018 -> PdkBusinessCodes.JIANGSU;
-            case 2019 -> PdkBusinessCodes.HENAN;
-            case 2020 -> PdkBusinessCodes.TAIZHOU;
-            case 2021 -> PdkBusinessCodes.HUAIBIN;
-            case 2022 -> PdkBusinessCodes.HUANGCHUAN;
-            case 2023 -> PdkBusinessCodes.POYANG;
-            case 2024 -> PdkBusinessCodes.JINTAN;
-            case 2025 -> PdkBusinessCodes.GAOAN;
-            case 2026 -> PdkBusinessCodes.YIXING;
-            case 2027 -> PdkBusinessCodes.XUANCHENG;
-            case 2028 -> PdkBusinessCodes.FUZHOU;
-            case 2031 -> PdkBusinessCodes.CHENGDU_TWO;
-            default -> null;
-        };
+        String expected = PdkBusinessCodes.codeFor(room.gameId());
         if (expected == null) return null;
         // Dedicated game ID, same deployed Chengdu wire envelope. The authenticated
         // room ID and playVersion are still checked by the authority.

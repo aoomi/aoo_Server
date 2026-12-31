@@ -258,8 +258,29 @@ final class JdbcRoomBillingLifecyclePort implements LobbyRoomCreateSaga.BillingP
         }
     }
 
+    // Called under the closing route, identity, rule and snapshot locks.
+    // The ordinary personal-table path needs its own complete departure proof.
+    static boolean joinedPersonalExit(Connection c,long room,RoomRuntimeIdentity id,long sourceClub,
+            String request,boolean started,String historicalBinding,com.fasterxml.jackson.databind.JsonNode state)
+            throws SQLException {
+        return sourceClub==0 && !started && historicalBinding==null && !c.getAutoCommit()
+                && VacatedWaitingRoom.request(room,id.stateVersion()).equals(request)
+                && state.path("roomId").asLong(-1)==room
+                && state.path("stateVersion").asLong(-1)==id.stateVersion()
+                && FirstSettlementEvidence.joinedBeforeDeal(state)
+                && VacatedWaitingRoom.departedRoster(c,room,id,state);
+    }
+
     @Override public void onDissolution(Connection c,long room) throws Exception {
         refundBeforeSettlement(c,room,null);
+    }
+
+    // A pre-deal roster is additional evidence only for the fenced final club exit.
+    // Expiration, historical reconciliation and unrelated callbacks cannot opt into it.
+    static boolean joinedClubExit(long room, long version, long club, String request, boolean started,
+                                  String historicalBinding) {
+        return club>0 && !started && historicalBinding==null
+                && VacatedWaitingRoom.closedClubRequest(room,version).equals(request);
     }
 
     // Only the offline reconciliation caller supplies a pinned historical opening fingerprint.
@@ -323,6 +344,13 @@ final class JdbcRoomBillingLifecyclePort implements LobbyRoomCreateSaga.BillingP
                         || r.getTimestamp(8)!=null || !VacatedWaitingRoom.empty(json.readValue(r.getString(6),
                         new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){}))))
                     throw new SecurityException("historical waiting exit not proven");
+                if(FirstSettlementEvidence.joinedBeforeDeal(state)
+                        && !joinedClubExit(room,id.stateVersion(),sourceClub,r.getString(7),r.getTimestamp(8)!=null,expectedBinding)
+                        && !joinedPersonalExit(c,room,id,sourceClub,r.getString(7),r.getTimestamp(8)!=null,expectedBinding,state)) {
+                    if (sourceClub==0 && VacatedWaitingRoom.request(room,id.stateVersion()).equals(r.getString(7)))
+                        throw new IllegalStateException("unproven personal waiting exit");
+                    return null;
+                }
                 if(!FirstSettlementEvidence.beforeFirst(c,room,op.playVersion(),state))return null;
                 if(sourceClub>0 && !FirstSettlementEvidence.noClubRound(c,room,sourceClub))return null;
             }

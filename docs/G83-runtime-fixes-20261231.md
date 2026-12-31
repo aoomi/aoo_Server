@@ -1,0 +1,61 @@
+# G83 现役源码差异归档
+
+以 Server main `d8458027f30abcc3d2441e48e3922c58cd5a16b3` 为对照。只供按模块审阅、三方合并和补测试。**不得以本分支整树覆盖 main、替换运行 JAR 或直接部署。**
+
+## 取证口径
+
+- 以 G83 的活动计划 `8ca06edce28eb657bbcc9f4b55e02ffd9dde9f8a1da4dff54467aaf0c64018ab` 为准。两服务的 files 均匹配发布 payload.sha256 摘要 `64f35ae1cbca9aa17d5f104ecc934b9179db1f6a21d17fe82301c54c9dfd14ec`。
+- 下表 SHA-256 按原始字节计算。来源槽对应历史计划 plan.json 的 SHA-256。每份业务源码与计划 inputs 中的 after 项和来源清单一致。逐个核对原计划与 G83 实际 JAR 的同名主类及其嵌套类，合计 71 份 class 一致。loaded 栏是役中服务的 JAR 加载摘要记录，payload 表示仅核到活动目录和双服务制品清单，不能据此断言 JVM 已执行该类。
+- 仅收录已定位的 22 份业务源和 3 份迁移材料。未覆盖所有历史组合、同一源文件中其他顶层类、独立配置及测试，不代表已复编或全量验收。main 已有独立演进，尤其房间权威、空桌回收和大厅仓库须对照来源前像逐段合并。保留主线其他功能、原有校验和历史版本兼容。
+- 先复核 C14 网关连接与 C15 选桌，再核 C16 扑克公共调度和跑得快、C17 金花、C19 大厅跨页入口、C22 首局退款、C23 空桌身份封存、C24 局间恢复、C25 旁观来源持久化。C25 读写依赖下述第 182 条迁移。合并后另走统一发布流程验证更新、回退与实桌。
+
+## 来源和制品
+
+|槽|来源计划 SHA-256|G83 制品|G83 JAR SHA-256|loaded|
+|---|---|---|---|---|
+|C14|ef58dae8fb220d434d74141893c02364c234d193810b422a507abbf1544e8206|runtime/lib/game-gateway-1.0.0-SNAPSHOT.jar|8e469720f9e256ca724d42d8891f2eacea1ec1bd8232b3bc08619afb2b62e91f|gateway|
+|C15|3760b02e9b0c13b78d7067d72eedc49a08d820399dc9087dd4e373a01353ea26|runtime/lib/game-lobby-1.0.0-SNAPSHOT.jar|071403e7fd060017a9372d6ef0068841f63d5a3c7f92c0392d0755314a45e68b|gateway,hall|
+|C16|57de31bb71070a2c4064d2379cf797706f4851adc94188d90b2adf4e88697a48|runtime/lib/game-category-poker-1.0.0-SNAPSHOT.jar|4740e027f3a6edf32bd031140ead42943e757a3a34e669dc8ff7b6bf2c8aed7d|gateway,hall|
+|C17|9eb8acf5091ea83e427a38844e8876ac69234b0b2de109a02c5f5a0668bc3a32|runtime/lib/zjh-1.0.0-SNAPSHOT.jar|b7e55d056164c326b5f2d2b5d2c41285a3ffb96569809552ad622c6efd112a6f|payload|
+|C19|2a68680c7e3a7585362472e2a45056148eab7ad4723eab2a4753bc2add7684cc|runtime/lib/game-lobby-1.0.0-SNAPSHOT.jar|071403e7fd060017a9372d6ef0068841f63d5a3c7f92c0392d0755314a45e68b|gateway,hall|
+|C22|19dee70a6942e08296b354f901048fe0cabe568639114be6d3d0350b40aea5d2|runtime/app.jar|fdf433bd963d18de5f5f948bf273597668c87db9fd4d0cbf032d852b9e320c15|gateway,hall|
+|C23|338ad2b39fcecfc3d3a76171a66b07cd349d0356abb32392259047ef99ec118a|runtime/app.jar|fdf433bd963d18de5f5f948bf273597668c87db9fd4d0cbf032d852b9e320c15|gateway,hall|
+|C24|55d4664d441bbf23165a095ef9f414a7bc328f50751f305c6c046f6f4eef6a78|runtime/lib/game-lobby-1.0.0-SNAPSHOT.jar|071403e7fd060017a9372d6ef0068841f63d5a3c7f92c0392d0755314a45e68b|gateway,hall|
+|C25|8ca06edce28eb657bbcc9f4b55e02ffd9dde9f8a1da4dff54467aaf0c64018ab|runtime/lib/game-lobby-1.0.0-SNAPSHOT.jar|071403e7fd060017a9372d6ef0068841f63d5a3c7f92c0392d0755314a45e68b|gateway,hall|
+
+## 逐文件差异
+
+|路径|槽|main SHA-256|归档 SHA-256|主类 SHA-256|含嵌套类数量|相对 main 新增/删除行|
+|---|---|---|---|---|---|---|
+|modules/social-ops/Lobby/src/main/java/com/aoo/bcg/lobby/JdbcLobbyRepository.java|C25|55fbe8beff4aca2b576128849f57a91b8ca495ff751f9386b37c8d4aed8c58a5|56a290478690709b95b848e9b56c1977621dde0801093706058d52c1703b8296|14c2764b2a14c077a84c031a5f1dfc22853648114e062655f9689a7bc193d15a|13|+216/-14|
+|modules/social-ops/Lobby/src/main/java/com/aoo/bcg/lobby/LobbyActiveRoomRecoveryPolicy.java|C24|136343de3a1fede451ac9439a71fe3200e0931790f3c08cf986eb666a562480c|a28e852ade4a21187ec7795a7d39934e4c3b5633bcb25f5b8573242b387d9d21|26aa43f52192b2002888fc8af02dc5b7a57e75e43d071954232a40c969c016bb|1|+10/-0|
+|modules/infrastructure/Bootstrap/src/main/java/com/aoo/bcg/bootstrap/JdbcGatewayRoomAuthority.java|C23|752256c0644d953ff2d71ff8c65faf70d6f088b9aaf595864aa7bc3d17dd8b47|83b66f031f283b0a4efd8d43ef8402a46e7a9642c802518161109217dd00c8fd|93e4721fa4d1d7df994c8334d284285175a5b4b923b18fcb5c76d41ca7b479a4|16|+4176/-4030|
+|modules/infrastructure/Bootstrap/src/main/java/com/aoo/bcg/bootstrap/VacatedWaitingRoom.java|C23|90d54e67f99c990ba43f08189a7c499c28cfad68de4f065c02b7ccd63782fb8f|1dcfbb02ecedc72283d77baa722f6b75c656ee91c8ec7495c4997b99e991b5cc|3b40c728c66adc2a0cbbfb9b8c565b8f9b9e68efee114b319ab0d2f9404aee9f|1|+144/-1|
+|modules/infrastructure/Bootstrap/src/main/java/com/aoo/bcg/bootstrap/FirstSettlementEvidence.java|C22|aed298b98ad6cb8297a01372af7c8a3d5dd1370252d38d2d2c80ba64f3216c13|ea69738a3cf35c6037bba1c7bd6db8e74e14d8c30cbd4ae4a49a0f7edddcb59b|4e4ed90d71c6235341fbfa77641ec86ad99fe18fe7708da3324d1df6a8fb15c7|1|+168/-0|
+|modules/infrastructure/Bootstrap/src/main/java/com/aoo/bcg/bootstrap/JdbcRoomBillingLifecyclePort.java|C22|62eb1889956a0c82378227e1c7db318eccb4e8b4257fcb986bd2949bb1fc5bba|5a96d7f0a95159df2429458a3151d902833f8561abd75bf9167ecaa02e7bf06a|bb1ba9ebdd3759ff0e2a46b3a81dfb1d8703ab474fe27027ea4812b9fccefbe1|5|+28/-0|
+|modules/social-ops/Lobby/src/main/java/com/aoo/bcg/lobby/LobbyHttpRoutes.java|C19|4ef954b9a20e5a7b402545058f89f04507de9955483bff4536ed496acd270947|f7fbf401d1df34c6eef6f41be0ce5f9a98e377d34803ffe3a2588e546c566764|60c8b0a76e169f423cf369b652c4481f464c96df98975016b83cbb1247f04836|4|+29/-4|
+|modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhAuthoritativeSession.java|C17|e39f15e300c5dcfca186078333224a9f452d90745a001955439768cf82ae7b69|62defae98ab935edc7bbce50ac4aac22b234ba8d906020534ac953a838bea131|cd3f08db636bade77378fd095ce4596cac49347fbffb6044936083ffbdca2036|1|+29/-28|
+|modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhCommandHandler.java|C17|32bcf191a6837a498689b57f9a818d303321dc98919ff35203130c3dce9ae5d0|3fb33d80394253770a6213f4e5fe1fa73cfc06641389f9da4d58a6dcb1979684|ff3ba4aece473fcf8ecf4858104b9fb10c6ad9db2774f6dd2a6785482b275d86|1|+23/-27|
+|modules/gameplay/games/poker/zjh/src/business/global/pk/zjh/ZjhTable.java|C17|7112920c47f5de324804b9f14a91da1625dd3af137688b635dd815ae0c12955f|22e3daa8999b0ed8d40d9aa58e526b017cb78cbfe73811f84056b260ad7aea04|adfb9ccb107b911806d745b8c08cedd1cc2cf21dc3af99d525cf24f1ab7c53fa|3|+316/-160|
+|modules/gameplay/games/poker/src/main/java/com/aoo/bcg/poker/PokerAuthoritativeSession.java|C16|5163b461096289abd421471de6a12610ebc710c7ec0a8fd929ba693990a95dc0|b5e25cd986e76aee36ae5705149455a19af87ca364eb9b3b0ec3c75eddd200bf|fc4da38516bdae4771a0b7dc1297cdcd0dca9b1daba2378b9cc0d466fb296d86|1|+87/-22|
+|modules/gameplay/games/poker/src/main/java/com/aoo/bcg/poker/PokerDispatchCommandHandler.java|C16|f2e16ec038c84546c4e8bdbacf97923f56fae3f17d86f6bad95de285968d6336|d73e2eea662c3036db8c0e2a8adacd8a99125ff022bbf26b9e7f3902dd04ed86|06526c0ae6fe6939fc45ed38c462404889efc1151387e7ffd6fcdf90a1ab74d9|1|+1/-32|
+|modules/gameplay/games/poker/src/main/java/com/aoo/bcg/poker/PaoDeKuaiFamily.java|C16|d0c2f587445b08b5e81f662b89230c3ec7c13e3d2b8030d343d93304f976950e|8b2fabf507cd2c98319e456f172a3e0a1476ee1ea1cf6923213e6e4fbdfef09d|97fdcba233c9684a427ef08692a883bbe16a913f13be360a114bf0985480e6a7|1|+7/-1|
+|modules/gameplay/games/poker/src/main/java/com/aoo/bcg/poker/PaoDeKuaiRuleSet.java|C16|87fedf6a232fb27f1ddb0b56f2f2655e4d5c589b8b0c737e95f143724be0c3a1|076205a526fc12d2172f2f49ae3c2d729fd34bbe1f529a32e35ac4990de40ec7|bf6bdc94db2c22fba8e30b041a6c110ddd6ee46f6c5cecc35f19f54718e6c583|1|+64/-40|
+|modules/gameplay/games/poker/src/main/java/com/aoo/bcg/poker/PdkBusinessCodes.java|C16|49f5afe3f9a1aaf1f1b3890bc33dfa5a4a49f89615f659f696659a1a49d79099|69bc617328a30cd682bb39eac959a3c166713f0c5ed488496a93b90adc720f7f|661075d40251672fa88dd88ca5fede44c4d8b2eca493065df617cbfb00406aa1|1|+18/-0|
+|modules/gameplay/games/poker/src/main/java/com/aoo/bcg/poker/PdkPublishedRuleOptions.java|C16|f0025426ca01123411eb254fa6a25c4b44fc23b981c4bd286d17fabcee056adf|0a924298c570913ef8058f8e21beb506af5eebf4f29c2483baf545208efbd1bf|47de89b83ae7a4f09884dcb7267b3092e94114e24f01ecc2464b133591fc36cc|3|+24/-12|
+|modules/gameplay/games/poker/src/main/java/com/aoo/bcg/poker/PdkRegionRules.java|C16|1c2a1d91657d6274e257f4412352bcbc24bbd366057af6ccba876087305b4cc8|ebae5dec2d6db5437b2a1b1e8820c1842a2d9f4737c027e20b93b71b7d758632|06904b26e07e8771a2f55763c5bc547987ba8779028b879baf063bdcac3ac0dd|3|+20/-3|
+|modules/gameplay/games/poker/src/main/java/com/aoo/bcg/poker/PdkVariantPolicy.java|C16|70dedfcdd11b3e834c4a09291ca09a22d15946cb12c1cfe95570c50b9535d7c4|3a64fc6b26158bc3353aede68d08b1ac31e273d9575587924b52a0712973fa74|3776f15781f4c79e16c940090b32a874d4a56155171e66fae135312a30f7eb85|1|+6/-2|
+|modules/gameplay/games/poker/src/main/java/com/aoo/bcg/poker/PokerCatalogRuntimeRegistry.java|C16|0b1b65d4cc1d19160da0736e51ea37f89587df394ae62c239532749616927c41|bb8a32da75ef55bc0c51449005fc1a3b86514cc4a5f88daac56eb92d0d6f4d83|c8445e61328ada55380b36d5d84c0fec2c4432dadf4932a22b63f7fd48d341d1|1|+34/-34|
+|modules/social-ops/Lobby/src/main/java/com/aoo/bcg/lobby/LobbyActiveRoomSelection.java|C15|b71bd7ffb4b86ee70ca337725f983547c6255ccf20a2d81a7dcf1809a8c66e22|38d5e125566352ccd99c81f5c012646c9dad2ee6c1e71a1201bca4e998fa8024|9efeb5f9aab56b17bf365835213e8976af74ff63047dac057783762f13e1a7f5|3|+42/-2|
+|modules/infrastructure/Gateway/src/main/java/com/aoo/bcg/gateway/GatewayRoomBroadcastHub.java|C14|66fbf411030693d4e1a5e1554f8282e5e7007cd85e91bee9b56d404568739cb8|f6444175f1c516b15c09d7292e6038cf8a3cfdb7660e292f2e1ac68b3a265861|4ef32429abd3648bfa835992dc2b86dfffb7f17fd8ce3a40e8b179ea59a6ded3|8|+10/-5|
+|modules/infrastructure/Gateway/src/main/java/com/aoo/bcg/gateway/GatewaySessionRegistry.java|C14|0565000b7311871c6a6da1d73d206202eab71837de74608f5494124175338c7b|a81f5813b2e12cd6a52ed7bf30c3d180ecb97f031a3067cca669d5f284c91c39|87e7e0bea26622929cbf3cda8e09c950f5b6d18bee8961a68082d36fcb6bd9e7|1|+4/-0|
+
+## 迁移材料
+
+正式第 182 条为 viewer_origin。SQL 与当次实际迁移目录一致，Java 与 Python 与该轮技术交接源码一致。两者仅供审阅，未附授权原件、私有环境、运行数据或本地发布工具依赖。Java 依赖 CatalogFence、CatalogPrices、Flyway 与 MySQL 驱动，Python 依赖统一发布器和原维护锁及授权核验。不得复用旧核准或直接运行脚本。合并时须按目标库真实版本校验前序及并发保护，不可用早期 viewer_scope 草稿替换。
+
+|文件|SHA-256|
+|---|---|
+|engineering/release/local33/V20261221_47__viewer_origin.sql|6e969552e9900ddf6ecc9599ed155ebfbcf0b21d9ff650896800c179f3dd0b72|
+|engineering/release/local33/catalog/CatalogViewerOrigin.java|8e18734113d2a226b5f5c3b908d9b8afc0c4624200315572598b2c7413855e32|
+|engineering/release/local33/catalog_viewer_origin.py|376c83409c20b557c68d470e6e0e1985c1dc4ee1cb24540e2588cd7bb9ea294a|

@@ -95,22 +95,13 @@ final class PdkGameProvider extends RegionalPokerProvider implements PokerGamePr
 
  /** Resolve the locked fields once before constructing a room. */
  private Opening readOpening(RoomCreationContext c, Map<String,Object> input){
-  if(!published&&input.containsKey(PdkFrozenOpening.KEY))
-   throw new IllegalArgumentException("unsupported frozen PDK opening provider");
-  var fields=published?PdkFrozenOpening.compile(c,code)
-    :PdkPublishedRuleOptions.normalizePublishedRoomFields(c.immutableRules(),id,playVersion);
+  var fields=PdkRegionRules.openingFields(c,code,regionalRules);
   int seats=number(fields,"playerCount",regionalRules==null?3:regionalRules.defaultPlayers());
   int rounds=number(fields,"roundCount",8);
   if(fixedChengduSeats>0 && seats!=fixedChengduSeats)
     throw new IllegalArgumentException("Chengdu PDK variant seat count differs from Hall");
   var minor=PdkPublishedRuleOptions.publishedMinorBaseScore(input);
-  if(published){
-   if(!Objects.equals(input.get("playerCount"),fields.get("playerCount"))
-       ||!Objects.equals(input.get("roundCount"),fields.get("roundCount"))
-       ||fields.get("playerCount")==null||fields.get("roundCount")==null)
-    throw new IllegalArgumentException("frozen PDK dimensions differ from Hall");
-   if(minor.isEmpty())throw new IllegalArgumentException("missing PDK locked base score");
-  }
+  if(published && minor.isEmpty())throw new IllegalArgumentException("missing PDK locked base score");
   // Pass policy comes from the validated checkbox vocabulary. The
   // compiled hand-pattern rows alone cannot grant a voluntary pass.
   var pass=OpeningPassSelection.from(fields);
@@ -171,23 +162,21 @@ final class PdkGameProvider extends RegionalPokerProvider implements PokerGamePr
    Map<String,Object>corrected=new LinkedHashMap<>(s);
    corrected.put("pdkRuleOptions",Map.copyOf(options));
    corrected.put("ruleSnapshotKey",restoredFamily.ruleSnapshotKey());
-   if(repairLegacyRequiredFirstCardRounds){
-    int roundNo=number(corrected,"roundNo",0);
-    if(roundNo>1)corrected.remove("activeRequiredFirstCard");
-    int previousWinner=number(corrected,"previousWinnerSeat",-1);
-    boolean repairedOpeningTurn=roundNo>1&&previousWinner>=0&&isCleanOpeningState(corrected);
-    if(repairedOpeningTurn){
-     corrected.put("bankerSeat",previousWinner);
-     corrected.put("initialLeadSeat",previousWinner);
-     corrected.put("state",withCurrentSeat(corrected.get("state"),previousWinner));
-     corrected.put("operationDeadline",withDeadlineSeat(
-       corrected.get("operationDeadline"),previousWinner));
-    }
-    LOGGER.log(System.Logger.Level.INFO,
-      "[PdkRequiredFirstCardMigration] repaired gameCode={0} roomId={1} roundNo={2} stateVersion={3} previousWinnerSeat={4} openingTurnRepaired={5}",
-      code,corrected.get("roomId"),roundNo,corrected.get("stateVersion"),previousWinner,
-      repairedOpeningTurn);
+   int roundNo=number(corrected,"roundNo",0);
+   if(roundNo>1)corrected.remove("activeRequiredFirstCard");
+   int previousWinner=number(corrected,"previousWinnerSeat",-1);
+   boolean repairedOpeningTurn=roundNo>1&&previousWinner>=0&&isCleanOpeningState(corrected);
+   if(repairedOpeningTurn){
+    corrected.put("bankerSeat",previousWinner);
+    corrected.put("initialLeadSeat",previousWinner);
+    corrected.put("state",withCurrentSeat(corrected.get("state"),previousWinner));
+    corrected.put("operationDeadline",withDeadlineSeat(
+      corrected.get("operationDeadline"),previousWinner));
    }
+   LOGGER.log(System.Logger.Level.INFO,
+     "[PdkRequiredFirstCardMigration] repaired gameCode={0} roomId={1} roundNo={2} stateVersion={3} previousWinnerSeat={4} openingTurnRepaired={5}",
+     code,corrected.get("roomId"),roundNo,corrected.get("stateVersion"),previousWinner,
+     repairedOpeningTurn);
    restoredState=Map.copyOf(corrected);
   }else if(published)restoredState=s;
   else restoredState=PdkPublishedRuleOptions.migrateVerifiedLegacySnapshotIdentity(s,restoredFamily);
@@ -253,13 +242,24 @@ final class PdkGameProvider extends RegionalPokerProvider implements PokerGamePr
   return new PaoDeKuaiFamily(config,
     PdkPublishedRuleOptions.profile(playVersion,rules,config,base),allowPassByRoomRule);
  }
- StatePayload replay(StatePayload b,List<Object>e){return PokerAuthoritativeSession.replay(b,e);}
- public Map<String,Object>defaultConfiguration(){return Map.of("enabled",true,
-   "playVersion",playVersion,"provider",regionalRules==null||published?"native-pdk":regionalRules.providerKey(),
-   "gameCode",code,"deckSize",family.profile().deckSize(),
-   "deckMode",published?"PUBLISHED":regionalRules==null?"GENERIC_48":regionalRules.defaultDeckMode(),
-   "minimumStraightLength",family.rules().config().minimumStraightLength(),"allowFourWithTwo",family.rules().config().allowFourWithTwo(),
-   "cardsPerPlayer",regionalRules==null?16:regionalRules.defaultCardsPerPlayer());}
+ StatePayload replay(StatePayload base, List<Object> events) {
+  return PokerAuthoritativeSession.replay(base, events);
+ }
+
+ @Override
+ public Map<String,Object> defaultConfiguration() {
+  return Map.of(
+      "enabled", true,
+      "playVersion", playVersion,
+      "provider", regionalRules == null || published ? "native-pdk" : regionalRules.providerKey(),
+      "gameCode", code,
+      "deckSize", family.profile().deckSize(),
+      "deckMode", published ? "PUBLISHED" : regionalRules == null ? "GENERIC_48" : regionalRules.defaultDeckMode(),
+      "minimumStraightLength", family.rules().config().minimumStraightLength(),
+      "allowFourWithTwo", family.rules().config().allowFourWithTwo(),
+      "cardsPerPlayer", regionalRules == null ? 16 : regionalRules.defaultCardsPerPlayer()
+  );
+ }
 }
 
 final class CpGameProvider extends RegionalPokerProvider{static final int GAME_ID=392;static final String VERSION="1.0.0";CpGameProvider(){super("cp",GAME_ID,VERSION,"poker:compare-hand","chongqing");}AuthoritativeGameSession create(RoomCreationContext c){return new CpSession(c.roomId(),c.ownerId(),c.immutableRules());}AuthoritativeGameSession restore(Map<String,Object>s){return CpSession.restore(s);}StatePayload replay(StatePayload b,List<Object>e){return CpSession.replay(b,e);}public Map<String,Object>defaultConfiguration(){return Map.of("enabled",true,"playVersion",VERSION,"provider","native-cp","players",3,"deckSize",84,"moshi",0,"fanshushangxian",0,"difen",0);}}

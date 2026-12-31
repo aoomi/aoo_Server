@@ -43,5 +43,23 @@ final class PdkBusinessCodes {
             HENAN, TAIZHOU, HUAIBIN, HUANGCHUAN, POYANG, JINTAN, GAOAN,
             YIXING, XUANCHENG, FUZHOU);
 
+    private static final java.util.Map<Integer,String> BY_ID = identities();
+
+    private static java.util.Map<Integer,String> identities() {
+        var result = new java.util.HashMap<Integer,String>();
+        var codes = new java.util.HashSet<>(ALL);
+        codes.add(CHENGDU_TWO);
+        for (String code : codes) {
+            var identity = com.aoo.bcg.gamespi.GameIdentityPolicy.currentByCode(code)
+                    .orElseThrow(() -> new IllegalStateException("Missing registered PDK identity " + code));
+            if (!PaoDeKuaiFamily.CODE.equals(identity.family()) || !code.equals(identity.gameCode())
+                    || result.putIfAbsent(identity.gameId(), code) != null)
+                throw new IllegalStateException("Conflicting registered PDK identity " + code);
+        }
+        return java.util.Map.copyOf(result);
+    }
+
+    static String codeFor(int gameId) { return BY_ID.get(gameId); }
+
     private PdkBusinessCodes() { }
 }
