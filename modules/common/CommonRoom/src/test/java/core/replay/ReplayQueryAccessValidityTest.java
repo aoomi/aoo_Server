@@ -75,12 +75,57 @@ class ReplayQueryAccessValidityTest {
         }
     }
 
+    @Test void duplicatePrivateRowsForOneSequenceFailClosed() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.privateEvent(false, 188002, 1);
+            f.privateEvent(true, 188002, 1);
+            assertThrows(SecurityException.class, () -> f.service.replay(188002, 1901, 0, 0, 10));
+        }
+    }
+
+    @Test void sharedReplayDoesNotBorrowAnyParticipantsView() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.code("ACTIVE", "NULL");
+            f.privateEvent(false, 188002, 1);
+            f.privateEvent(true, 188002, 2);
+            var page = f.service.replay(188001, 1901, 0, 0, 1);
+            assertEquals(0L, page.perspectivePlayerId());
+            assertEquals(java.util.List.of("fixture.terminal"), page.events().stream()
+                    .map(RecordReplayQueryService.ReplayEvent::messageId).toList());
+            assertFalse(page.hasMore());
+            assertTrue(page.completedRoundHands().isEmpty());
+            assertTrue(f.service.replay(188001, 1901, 0, 1, 1).events().isEmpty());
+        }
+    }
+
+    @Test void privateRowsAreFilteredBeforeRankingAndPagination() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.execute("INSERT INTO replay_participant_archive VALUES(1901,0,188003,1)");
+            f.privateEvent(false, 188002, 1);
+            f.privateEvent(true, 188003, 2);
+            f.privateEvent(false, 188002, 3);
+            f.privateEvent(true, 188003, 3);
+            var first = f.service.replay(188002, 1901, 0, 0, 1);
+            assertEquals(2, first.events().size());
+            assertEquals(1, first.nextSequence());
+            assertTrue(first.hasMore());
+            var last = f.service.replay(188002, 1901, 0, first.nextSequence(), 1);
+            assertEquals(3, last.nextSequence());
+            assertFalse(last.hasMore());
+            assertEquals("own.188002", last.events().getFirst().messageId());
+            var archived = f.service.replay(188003, 1901, 0, 0, 10);
+            assertEquals(188003L, archived.perspectivePlayerId());
+            assertEquals(java.util.List.of("fixture.terminal","own.188003","own.188003"),
+                    archived.events().stream().map(RecordReplayQueryService.ReplayEvent::messageId).toList());
+        }
+    }
+
     private static final class Fixture implements AutoCloseable {
         private final JdbcDataSource source = new JdbcDataSource();
         private final Connection keeper;
         private final RecordReplayQueryService service;
         Fixture() throws Exception {
-            source.setURL("jdbc:h2:mem:query-validity-" + UUID.randomUUID() + ";MODE=MySQL");
+            source.setURL("jdbc:h2:mem:query-validity-" + UUID.randomUUID() + ";MODE=MySQL;TIME ZONE=UTC");
             keeper = source.getConnection();
             execute("SET TIME ZONE 'UTC'");
             execute("CREATE TABLE replay_participant(room_id BIGINT,set_id INT,player_id BIGINT,seat_id INT)");
@@ -98,6 +143,18 @@ class ReplayQueryAccessValidityTest {
                 q.executeUpdate();
             }
             service = new RecordReplayQueryService(source, new ObjectMapper());
+        }
+        void privateEvent(boolean archived, long owner, int seq) throws Exception {
+            var table = archived ? "perspective_replay_event_archive" : "perspective_replay_event";
+            try (var q = keeper.prepareStatement("INSERT INTO " + table +
+                    " VALUES(1901,0,?,'PLAYER_PRIVATE',?,?,1,'test-v1',?,?,CURRENT_TIMESTAMP)")) {
+                q.setInt(1, seq);
+                q.setLong(2, owner);
+                q.setString(3, "own." + owner);
+                q.setBytes(4, "{}".getBytes(StandardCharsets.UTF_8));
+                q.setString(5, "0".repeat(64));
+                q.executeUpdate();
+            }
         }
         void code(String status, String expires) throws Exception {
             execute("INSERT INTO replay_short_code VALUES('234561',1901,0,'" + status + "'," + expires + ")");

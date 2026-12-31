@@ -411,19 +411,30 @@ public final class RecordReplayQueryService {
             long perspectivePlayerId=replayPerspective(c,playerId,roomId,setId);
             // The cursor names an authority sequence, not an individual row.
             // Keep its public event and authorized perspective on the same page.
-            String sql="SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash,page_group,created_at FROM ("
+            // A shared code authorizes public rows only. Never select a different
+            // seat to fill a missing frame. Apply visibility before ranking pages.
+            String publicRows = "SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash,created_at,0 AS private_view FROM %s WHERE room_id=? AND set_id=? AND visibility='PUBLIC' AND owner_player_id=0";
+            String ownRows = "SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash,created_at,1 AS private_view FROM %s WHERE room_id=? AND set_id=? AND visibility='PLAYER_PRIVATE' AND owner_player_id=?";
+            boolean own = perspectivePlayerId == playerId;
+            String eventsSql = publicRows.formatted("perspective_replay_event")
+                    + " UNION ALL " + publicRows.formatted("perspective_replay_event_archive");
+            if (own) eventsSql += " UNION ALL " + ownRows.formatted("perspective_replay_event")
+                    + " UNION ALL " + ownRows.formatted("perspective_replay_event_archive");
+            String sql="SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash,page_group,created_at,private_view FROM ("
                     +"SELECT selected.*,DENSE_RANK() OVER(ORDER BY event_sequence) page_group FROM ("
-                    +"SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash,created_at,1 private_view FROM ("
-                    +"SELECT e.*,ROW_NUMBER() OVER(PARTITION BY event_sequence ORDER BY (owner_player_id=?) DESC,owner_player_id) preferred FROM ("
-                    +"SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash,created_at,owner_player_id FROM perspective_replay_event WHERE room_id=? AND set_id=? AND visibility='PLAYER_PRIVATE' UNION ALL "
-                    +"SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash,created_at,owner_player_id FROM perspective_replay_event_archive WHERE room_id=? AND set_id=? AND visibility='PLAYER_PRIVATE') e) ranked WHERE preferred=1 "
-                    +"UNION ALL SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash,created_at,0 FROM perspective_replay_event WHERE room_id=? AND set_id=? AND visibility='PUBLIC' AND owner_player_id=0 "
-                    +"UNION ALL SELECT event_sequence,message_id,schema_version,play_version,payload,content_hash,created_at,0 FROM perspective_replay_event_archive WHERE room_id=? AND set_id=? AND visibility='PUBLIC' AND owner_player_id=0) selected "
-                    +"WHERE event_sequence>?) page WHERE page_group<=? ORDER BY event_sequence,private_view";
-            try(var q=c.prepareStatement(sql)){q.setLong(1,perspectivePlayerId);q.setLong(2,roomId);q.setInt(3,setId);q.setLong(4,roomId);q.setInt(5,setId);q.setLong(6,roomId);q.setInt(7,setId);q.setLong(8,roomId);q.setInt(9,setId);q.setLong(10,afterSequence);q.setInt(11,limit+1);
-                List<ReplayEvent> events=new ArrayList<>();boolean more=false;
+                    + eventsSql + ") selected WHERE event_sequence>?) page WHERE page_group<=? ORDER BY event_sequence,private_view";
+            try(var q=c.prepareStatement(sql)){
+                int i=1;
+                for(int table=0;table<2;table++){q.setLong(i++,roomId);q.setInt(i++,setId);}
+                if(own) for(int table=0;table<2;table++){
+                    q.setLong(i++,roomId);q.setInt(i++,setId);q.setLong(i++,playerId);
+                }
+                q.setLong(i++,afterSequence);q.setInt(i,limit+1);
+                List<ReplayEvent> events=new ArrayList<>();boolean more=false;long lastPrivate=-1;
                 try(var r=q.executeQuery()){while(r.next()){
                     if(r.getLong(7)>limit){more=true;break;}
+                    if(r.getInt("private_view")==1 && lastPrivate==r.getLong(1)) throw new SecurityException("ambiguous replay owner frame");
+                    if(r.getInt("private_view")==1) lastPrivate=r.getLong(1);
                     var recordedAt=r.getTimestamp(8);
                     events.add(new ReplayEvent(r.getLong(1),r.getString(2),r.getInt(3),r.getString(4),r.getBytes(5),r.getString(6),
                             recordedAt==null?0:recordedAt.getTime()));
@@ -443,7 +454,7 @@ public final class RecordReplayQueryService {
 
     /**
      * A participant may review completed Chengdu rounds with all recorded faces.
-     * A shared replay-code viewer still sees only the original authorized perspective.
+     * A shared replay-code viewer sees public events only.
      * Extra fields are derived from archived seat-owner views, not from live
      * game state; the original replay payload and its content hash stay intact.
      */
@@ -573,16 +584,14 @@ public final class RecordReplayQueryService {
             q.setLong(1,roomId);q.setInt(2,setId);q.setLong(3,playerId);
             try(var r=q.executeQuery()){if(r.next())return playerId;}
         }
-        String sharedSql="SELECT p.player_id FROM ("
-                +"SELECT player_id,seat_id FROM replay_participant WHERE room_id=? AND set_id=? UNION ALL "
-                +"SELECT player_id,seat_id FROM replay_participant_archive WHERE room_id=? AND set_id=?) p "
-                +"JOIN replay_short_code c ON c.room_id=? AND c.set_id=? AND c.status='ACTIVE' AND (c.expires_at IS NULL OR c.expires_at>CURRENT_TIMESTAMP(3)) "
-                +"JOIN replay_short_code_access a ON a.short_code=c.short_code AND a.player_id=? "
-                +"ORDER BY p.seat_id,p.player_id LIMIT 1";
+        String sharedSql="SELECT 1 FROM replay_short_code c JOIN replay_short_code_access a ON a.short_code=c.short_code "
+                +"WHERE a.player_id=? AND c.room_id=? AND c.set_id=? AND c.status='ACTIVE' "
+                +"AND (c.expires_at IS NULL OR c.expires_at>CURRENT_TIMESTAMP(3)) "
+                +"AND (EXISTS (SELECT 1 FROM replay_participant p WHERE p.room_id=c.room_id AND p.set_id=c.set_id) "
+                +"OR EXISTS (SELECT 1 FROM replay_participant_archive p WHERE p.room_id=c.room_id AND p.set_id=c.set_id)) LIMIT 1";
         try(var q=c.prepareStatement(sharedSql)){
-            q.setLong(1,roomId);q.setInt(2,setId);q.setLong(3,roomId);q.setInt(4,setId);
-            q.setLong(5,roomId);q.setInt(6,setId);q.setLong(7,playerId);
-            try(var r=q.executeQuery()){if(r.next())return r.getLong(1);}
+            q.setLong(1,playerId);q.setLong(2,roomId);q.setInt(3,setId);
+            try(var r=q.executeQuery()){if(r.next())return 0L;}
         }
         throw new SecurityException("record access denied");
     }

@@ -96,9 +96,10 @@ final class SharedOpeningRuleBook {
     String unavailableReason(int id,Element game){
         Element rule=definitions.get(id);
         if(rule==null||!rule.hasAttribute("openingCapability"))return "";
-        boolean registered=Boolean.parseBoolean(game.getAttribute(required(rule,"openingCapability")));
-        boolean legacy=rule.hasAttribute("supportedGameIds")&&ids(rule,"supportedGameIds").contains(openingBookId(game));
-        return registered||legacy?"":required(rule,"unavailableReason");
+        String key=required(rule,"openingCapability");
+        boolean enabled=game.hasAttribute(key) ? Boolean.parseBoolean(game.getAttribute(key))
+                : rule.hasAttribute("supportedGameIds") && ids(rule,"supportedGameIds").contains(openingBookId(game));
+        return enabled?"":required(rule,"unavailableReason");
     }
 
     List<Map<String,Object>> nativeFields(Element game,Set<String> existing,List<Map<String,Object>> unavailable,int firstOrder){

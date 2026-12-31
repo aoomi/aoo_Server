@@ -82,14 +82,19 @@ public final class RoomTrusteeClock {
             if(room==null || accountId<=0 || seat<0 || seat>63) throw new IllegalArgumentException("invalid trustee owner");
         }
     }
-    public record Checkpoint(Owner owner, long turn, long deadline, int threshold, int count, boolean resolved) {}
+    public record Checkpoint(Owner owner, long turn, long deadline, int threshold, int count, boolean resolved,
+                             boolean manualWindow, boolean extended) {
+        public Checkpoint(Owner owner,long turn,long deadline,int threshold,int count,boolean resolved) {
+            this(owner,turn,deadline,threshold,count,resolved,false,false);
+        }
+    }
 
     /** The owning serialized room supplies strictly increasing operation IDs and the server's clock. */
     public static final class SeatTimer {
         private final RoomTrusteeClock clock=new RoomTrusteeClock();
         private final Owner owner;
         private long turn, deadline;
-        private boolean resolved=true;
+        private boolean resolved=true, manualWindow, extended;
         public SeatTimer(Owner owner,Map<String,Object> lockedRules) {
             this.owner=Objects.requireNonNull(owner);
             if(lockedRules.containsKey(LOCK))clock.read(Map.of(LOCK,lockedRules.get(LOCK)));
@@ -101,33 +106,71 @@ public final class RoomTrusteeClock {
                     || saved.turn()<0 || saved.count()<0 || saved.count()>saved.threshold()
                     || saved.deadline()<0 || saved.resolved()!=(saved.deadline()==0)
                     || (saved.turn()==0 && (!saved.resolved() || saved.count()!=0))
-                    || (!timer.clock.enabled() && !saved.resolved()))
+                    || (saved.turn()==0 && (saved.extended() || saved.manualWindow()))
+                    || (!timer.clock.enabled() && !saved.resolved() && !saved.manualWindow()))
                 throw new IllegalStateException("stale trustee checkpoint");
             timer.turn=saved.turn();
             timer.deadline=saved.deadline();
             timer.resolved=saved.resolved();
+            timer.manualWindow=saved.manualWindow();
+            timer.extended=saved.extended();
             if(saved.count()>0)timer.clock.misses.put(expected.seat(),saved.count());
             return timer;
         }
         public Checkpoint checkpoint(){
-            return new Checkpoint(owner,turn,deadline,clock.threshold,clock.misses.getOrDefault(owner.seat(),0),resolved);
+            return new Checkpoint(owner,turn,deadline,clock.threshold,clock.misses.getOrDefault(owner.seat(),0),resolved,manualWindow,extended);
         }
         public OptionalLong begin(long operation,int seconds,long now) {
+            return open(operation,seconds,now,false);
+        }
+        /** Use only for a game-authorized, observable manual action window. */
+        public OptionalLong beginWindow(Owner live,long operation,int seconds,long now) {
+            requireOwner(live);
+            return open(operation,seconds,now,true);
+        }
+        private void requireOwner(Owner live) {
+            if(!owner.equals(live))throw new IllegalStateException("stale timer generation");
+        }
+        private OptionalLong open(long operation,int seconds,long now,boolean observable) {
             if(operation<=0 || operation<turn)throw new IllegalStateException("stale operation");
-            if(operation>turn){
+            if(observable && (seconds<=0 || seconds>86400 || now<0))
+                throw new IllegalArgumentException("invalid operation window");
+            if(operation>turn) {
                 var due=clock.deadlineMillis(owner.seat(),seconds,now);
+                if(observable && due.isEmpty())due=OptionalLong.of(Math.addExact(now,1000L*seconds));
                 turn=operation;
+                manualWindow=observable;
+                extended=false;
                 deadline=due.orElse(0);
                 resolved=due.isEmpty();
             }
-            return resolved ? OptionalLong.empty() : OptionalLong.of(deadline);
+            return resolved || (!observable && !clock.enabled()) ? OptionalLong.empty() : OptionalLong.of(deadline);
+        }
+        /** Authority supplies the extension from locked rules, never from a request body. */
+        public long extendOnce(Owner live,long operation,long account,long expectedVersion,
+                               long currentVersion,long now,int seconds) {
+            requireOwner(live);
+            if(operation!=turn || account!=owner.accountId() || currentVersion<0 || expectedVersion!=currentVersion
+                    || !manualWindow || resolved || extended || now<0 || now>=deadline || seconds<=0 || seconds>86400)
+                throw new IllegalStateException("invalid trustee extension");
+            deadline=Math.addExact(deadline,1000L*seconds);
+            extended=true;
+            return deadline;
+        }
+        public boolean expire(Owner live,long operation,long now) {
+            requireOwner(live);
+            return expire(operation,now);
         }
         public boolean expire(long operation,long now) {
-            if(operation!=turn || resolved || now<deadline)return false;
+            if(!clock.enabled() || operation!=turn || resolved || now<deadline)return false;
             resolved=true;
             deadline=0;
             clock.expired(owner.seat());
             return true;
+        }
+        public void manual(Owner live,long operation,long authenticatedAccount) {
+            requireOwner(live);
+            manual(operation,authenticatedAccount);
         }
         public void manual(long operation,long authenticatedAccount) {
             if(authenticatedAccount!=owner.accountId() || operation!=turn || operation<=0 || resolved)
