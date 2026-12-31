@@ -11,7 +11,7 @@ import java.util.Map;
 
 /** Persists authoritative ZJH events and recovery snapshots as one ordered boundary. */
 public final class ZjhPersistenceService {
-    public static final int GAME_ID = 9;
+    public static final int GAME_ID = ZjhGameProvider.GAME_ID;
     public static final String PLAY_VERSION = ZjhGameProvider.PLAY_VERSION;
     public static final String COMPONENT_VERSION = "zjh-table-v1";
 

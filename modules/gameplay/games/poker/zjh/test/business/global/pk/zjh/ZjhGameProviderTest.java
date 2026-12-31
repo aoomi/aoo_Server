@@ -21,8 +21,8 @@ class ZjhGameProviderTest {
         var room=provider.roomFactory().create(new RoomCreationContext(14,2004,Map.of()));
         var authority=room.requireAuthoritativeSession();
         var table=room.requireLegacyRoom(ZjhTable.class);
-        table.join(0,2004);
-        table.join(1,2005);
+        table.sit(2004);
+        table.sit(2005);
         int source=table.seatOf(2004),target=table.seatOf(2005);
         var projection=(com.aoo.bcg.gamespi.CommonRoomPublicViewProvider)authority;
         assertEquals(source,projection.commonRoomPublicView(2004).localSeatId());
@@ -53,6 +53,8 @@ class ZjhGameProviderTest {
             assertEquals(0,table.roundNo());
             assertEquals(0,table.pot());
         }
+        assertThrows(IllegalStateException.class, table::start);
+        ZjhReadyFixture.readyAll(table);
         long version=table.stateVersion();
         assertThrows(SecurityException.class,()->handler.handle(room,command(roomId,"guest-start",9,"302",
                 table.seatOf(302),ZjhCommandHandler.START,Map.of())));
@@ -73,6 +75,7 @@ class ZjhGameProviderTest {
         handler.handle(room,command(roomId,"sit-owner",1,"201",-1,ZjhCommandHandler.SIT,Map.of()));
         handler.handle(room,command(roomId,"sit-peer",2,"202",-1,ZjhCommandHandler.SIT,Map.of()));
         var table=room.requireLegacyRoom(ZjhTable.class);
+        ZjhReadyFixture.readyAll(table);
         int ownerSeat=table.seatOf(201);
         handler.handle(room,command(roomId,"start",3,"201",ownerSeat,ZjhCommandHandler.START,Map.of()));
         assertEquals(ownerSeat,table.operatorSeat());
@@ -135,7 +138,7 @@ class ZjhGameProviderTest {
         ZjhTable table = provider.roomFactory().create(new RoomCreationContext(10, 20,
                 Map.of("seatLimit", 8, "mustBlindRounds", 0, "randomSeed", 88L))).requireLegacyRoom(ZjhTable.class);
         table.scopeBinding.bind(table.creatorAccount(),20,true);
-        table.join(0, 20); table.join(1, 21); table.join(2, 22);
+        table.sit(20); table.sit(21); table.sit(22);
         table.ready(table.seatOf(20), true); table.ready(table.seatOf(21), true);
         table.ready(table.seatOf(22), true); table.start();
         assertEquals(ZjhTable.State.PLAYING, table.state());
@@ -158,6 +161,7 @@ class ZjhGameProviderTest {
                 ZjhCommandHandler.SIT, Map.of()));
         authority.execute(command(14, "sit-member", 2, "2005", 1,
                 ZjhCommandHandler.SIT, Map.of()));
+        ZjhReadyFixture.readyAll(table);
         authority.execute(command(14, "start", 3, "2004", 0,
                 ZjhCommandHandler.START, Map.of()));
 
@@ -168,6 +172,7 @@ class ZjhGameProviderTest {
 
         AuthoritativeGameSession restored = provider.restoreAuthoritativeSession(authority.authoritativeState())
                 .orElseThrow();
+        com.aoo.bcg.common.room.RoomOwnerBinding.copyVerified(authority, restored);
         assertEquals(authority.authoritativeState(), restored.authoritativeState());
         assertEquals(authority.viewFor(2004), restored.viewFor(2004));
         assertInstanceOf(ZjhTable.class, ((com.aoo.bcg.gamespi.LegacyCompatibleRoom) restored).legacyRoom());

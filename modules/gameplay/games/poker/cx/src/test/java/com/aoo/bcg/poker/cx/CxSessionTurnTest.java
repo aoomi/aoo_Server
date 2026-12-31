@@ -151,7 +151,7 @@ class CxSessionTurnTest {
         CxSession session = bettingSession(4, 45L);
         session.bet(0, CxSession.BetAction.FOLLOW, 0, "follow-0");
         session.bet(1, CxSession.BetAction.FOLLOW, 0, "follow-1");
-        session.bet(2, CxSession.BetAction.RAISE, 6, "raise-2");
+        session.bet(2, CxSession.BetAction.RAISE, 23, "raise-2");
         assertTurn(session, "BETTING", 3);
         session.bet(3, CxSession.BetAction.FOLLOW, 0, "follow-3");
         assertTurn(session, "BETTING", 0);
@@ -215,7 +215,7 @@ class CxSessionTurnTest {
     @Test
     void firstRoundRaiseFollowedByAllOtherDropsTriggersBeatMango() {
         CxSession session = bettingSessionWithCarry(4, 148L, 100L);
-        session.bet(0, CxSession.BetAction.RAISE, 6, "raise-0");
+        session.bet(0, CxSession.BetAction.RAISE, 11, "raise-0");
         session.bet(1, CxSession.BetAction.DROP, 0, "drop-1");
         session.bet(2, CxSession.BetAction.DROP, 0, "drop-2");
         session.bet(3, CxSession.BetAction.DROP, 0, "drop-3");
@@ -242,16 +242,16 @@ class CxSessionTurnTest {
     void quickRaiseTargetsMatchXqpDynamicMultipliers() {
         CxSession session = bettingSessionWithCarry(2, 249L, 100L);
         Map<String, Object> view = session.viewFor(100L);
-        assertEquals(3, view.get("followAmount"));
-        assertEquals(3, view.get("minimumRaiseTarget"));
-        // N=max(openingBet=3, two players' mango total=6); when 休 is legal XQP shows N/2-adjusted 1x/2x/4x.
-        assertEquals(List.of(6, 12, 24), view.get("quickRaiseTargets"));
+        assertEquals(5, view.get("followAmount"));
+        assertEquals(5, view.get("minimumRaiseTarget"));
+        // N=max(openingBet=3, two players' mango total=6); when 休 is legal XQP shows 1x/2x/4x; the wire excludes the ante.
+        assertEquals(List.of(5, 11, 23), view.get("quickRaiseTargets"));
         assertEquals(96L, view.get("viewerAvailableScore"));
 
         session.bet(0, CxSession.BetAction.RAISE, 6, "quick-big-1");
         Map<String, Object> follower = session.viewFor(101L);
         assertEquals(6, follower.get("followAmount"));
-        assertEquals(List.of(12, 24, 48), follower.get("quickRaiseTargets"));
+        assertEquals(List.of(13, 27, 55), follower.get("quickRaiseTargets"));
     }
 
     @Test
@@ -670,7 +670,7 @@ class CxSessionTurnTest {
         int first = (int) state(session).get("currentSeat");
         int raiser = (first + 1) % 6, third = (first + 3) % 6, fourth = (first + 4) % 6;
         session.bet(first, CxSession.BetAction.DROP, 0, "drop-first");
-        session.bet(raiser, CxSession.BetAction.RAISE, 6, "raise");
+        session.bet(raiser, CxSession.BetAction.RAISE, 35, "raise");
         session.bet((first + 2) % 6, CxSession.BetAction.DROP, 0, "drop-second");
         session.bet(third, CxSession.BetAction.ALL_IN, 0, "all-in-third");
         session.bet(fourth, CxSession.BetAction.ALL_IN, 0, "all-in-fourth");

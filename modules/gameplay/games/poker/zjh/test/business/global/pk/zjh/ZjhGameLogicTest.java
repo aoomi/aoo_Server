@@ -57,10 +57,10 @@ class ZjhGameLogicTest {
     }
 
     @Test void dealsWithoutDuplicates() {
-        ZjhSetCard deck = new ZjhSetCard(null);
+        ZjhSetCard deck = new ZjhSetCard(new com.aoo.bcg.common.random.SeededGameRandomSource(42L));
         List<Integer> dealt = deck.popList(3);
         assertEquals(3, dealt.size());
         assertEquals(3, dealt.stream().distinct().count());
-        assertEquals(49, deck.leftCards.size());
+        assertEquals(49, deck.remaining());
     }
 }

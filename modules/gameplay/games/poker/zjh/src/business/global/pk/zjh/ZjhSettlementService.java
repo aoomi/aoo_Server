@@ -5,7 +5,6 @@ import com.aoo.bcg.common.settlement.SettlementEntry;
 import com.aoo.bcg.common.settlement.SettlementResult;
 import com.aoo.bcg.common.settlement.SettlementValidator;
 import com.aoo.bcg.gamespi.SettlementPayload;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -14,22 +13,8 @@ public final class ZjhSettlementService {
         if (roundNo != table.roundNo()) throw new IllegalArgumentException("roundNo does not match authoritative table state");
         Integer winner = table.winnerSeat();
         if (winner == null) throw new IllegalStateException("room is not finished");
-        @SuppressWarnings("unchecked") Map<Integer, Object> seats =
-                (Map<Integer, Object>) table.authoritativeSnapshot().get("seats");
-        List<SettlementEntry> entries = new ArrayList<>();
+        List<SettlementEntry> entries = table.finishedRoundEntries();
         int winnerBonus = table.winnerBonusPerOpponent();
-        long winnerDelta = table.pot() - table.committedBet(winner);
-        for (Map.Entry<Integer, Object> seat : seats.entrySet()) {
-            @SuppressWarnings("unchecked") Map<String, Object> state = (Map<String, Object>) seat.getValue();
-            long playerId = ((Number) state.get("playerId")).longValue();
-            if (seat.getKey().equals(winner)) continue;
-            long loss = Math.negateExact(Math.addExact(table.committedBet(seat.getKey()), winnerBonus));
-            entries.add(new SettlementEntry(playerId, loss, Map.of("quanguo2997", loss, "xi", (long) -winnerBonus)));
-            winnerDelta = Math.addExact(winnerDelta, winnerBonus);
-        }
-        @SuppressWarnings("unchecked") Map<String, Object> winnerState = (Map<String, Object>) seats.get(winner);
-        entries.add(new SettlementEntry(((Number) winnerState.get("playerId")).longValue(), winnerDelta,
-                Map.of("quanguo2997", winnerDelta, "xi", (long) winnerBonus * (seats.size() - 1))));
         List<SettlementEntry> cumulativeEntries = table.cumulativeScoreDeltas().entrySet().stream()
                 .map(entry -> new SettlementEntry(entry.getKey(), entry.getValue(),
                         Map.of("quanguo2997", entry.getValue(), "xi", 0L)))

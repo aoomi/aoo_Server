@@ -1,16 +1,16 @@
 ﻿<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <objects>
   <sample sid="29990001" key="29990001" rule="52990105|52990107|52990113" isCheckBox="0" defaultIndex="0" show="1" text="全桌统一结算局数" />
-  <sample sid="29990002" key="29990002" rule="52990201|52990202|52990203" isCheckBox="0" defaultIndex="0" show="1" text="8人房2人开始|8人房4人开始|8人房6人开始" />
+  <sample sid="29990002" key="29990002" rule="52990201|52990202|52990203" isCheckBox="0" defaultIndex="0" show="1" text="2人|4人|6人" />
   <sample sid="29990003" key="29990003" rule="52991001|52991002|52991003" isCheckBox="0" defaultIndex="0" show="1" text="个人结算时间(30/45/60分钟)" />
-  <sample sid="29990004" key="29990004" rule="52997401|52997402|52997403" isCheckBox="0" defaultIndex="0" show="1" text="最大操作时间(10/15/30秒)" />
+  <sample sid="29990004" key="29990004" rule="52997401|52997402|52997403" isCheckBox="0" defaultIndex="0" show="1" text="10秒|15秒|30秒" />
   <sample sid="29990005" key="29990005" rule="52991102|52991101|52991103" isCheckBox="0" defaultIndex="0" show="1" text="输可站起|都可站起|都不可站起" />
-  <sample sid="29990006" key="29990006" rule="52991201|52991202|52991203|52991204|52991205|52991206" isCheckBox="0" defaultIndex="4" show="1" text="不升芒|升1芒|升2芒|升3芒|升4芒|升5芒" />
-  <sample sid="29990007" key="29990007" rule="52991301|52991401|52991501|52991601|52991701|52991801|52991901|52992001" isCheckBox="1" defaultIndex="-1" show="1" text="地九王|手手芒|防火牌|休芒|揍芒|首轮可休|挨家必挨|头大不输底" />
+  <sample sid="29990006" key="29990006" rule="52991202|52991203|52991204|52991205|52991206|52991201" isCheckBox="0" defaultIndex="2" show="1" text="1芒|2芒|3芒|4芒|5芒|不升芒" />
+  <sample sid="29990007" key="29990007" rule="52991301|52991401|52991501|52991601|52991701|52991801|52991901|52992001" isCheckBox="1" defaultIndex="-1" openDefaultRuleIds="52991301|52991401|52991501|52991601|52991701" show="1" text="地九王|手手芒|防火牌|休芒|揍芒|首轮可休|挨家必挨|头大不输底" />
   <sample sid="29990009" key="29990009" rule="52990402|52990401|52990403" isCheckBox="0" defaultIndex="2" show="1" text="房主支付|平摊支付(值)|每人支付(比例)" />
   <sample sid="29990010" key="29990010" rule="52997301" isCheckBox="0" defaultIndex="0" show="1" text="离线解散时间" />
   <sample sid="29990011" key="29990011" rule="52998101" isCheckBox="0" defaultIndex="0" show="1" text="每局最大时间" />
-  <sample sid="29990012" key="29990012" rule="52997701|52997702" isCheckBox="0" defaultIndex="0" show="1" text="小结算方式(飘分|弹窗)" />
+  <sample sid="29990012" key="29990012" rule="52997701|52997702" isCheckBox="0" defaultIndex="0" show="0" text="小结算方式(飘分|弹窗)" />
   <sample sid="29990013" key="29990013" rule="52996701" isCheckBox="0" defaultIndex="0" show="1" text="底注" />
   <sample sid="29990014" key="29990014" rule="52997801|52997802" isCheckBox="0" defaultIndex="1" show="1" text="参与者方式进入|观战者方式进入" />
   <sample sid="29990015" key="29990015" rule="52992301" isCheckBox="0" defaultIndex="0" show="1" text="留座时间" />

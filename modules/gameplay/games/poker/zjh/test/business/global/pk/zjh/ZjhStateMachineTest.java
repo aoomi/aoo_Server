@@ -9,8 +9,8 @@ final class ZjhStateMachineTest {
         ZjhRules rules = ZjhRules.from(Map.of("seatLimit", 8, "minimumPlayers", 4,
                 "mustBlindRounds", 1, "compareStartRound", 1, "baseBet", 1, "maximumBet", 50));
         ZjhTable table = new ZjhTable(77, 1001, rules, 8);
-        for (int seat = 0; seat < 4; seat++) table.sit(seat, 1001 + seat);
-        table.start();
+        for (int seat = 0; seat < 4; seat++) table.sit(1001 + seat);
+        ZjhReadyFixture.start(table);
         int ownerSeat = table.seatOf(1001);
         assertEquals(4, table.pot());
         assertThrows(IllegalStateException.class, () -> table.look(ownerSeat));
@@ -28,10 +28,11 @@ final class ZjhStateMachineTest {
     @Test void reconnectSnapshotRestoresRulesPotVisibilityAndVersion() {
         ZjhRules rules = ZjhRules.from(Map.of("seatLimit", 8, "mustBlindRounds", 0));
         ZjhTable table = new ZjhTable(88, 2001, rules, 9);
-        table.sit(0, 2001); table.sit(1, 2002); table.start();
+        table.sit(2001); table.sit(2002); ZjhReadyFixture.start(table);
         int ownerSeat = table.seatOf(2001);
         table.look(ownerSeat); table.preBet(table.seatOf(2002), 2); table.bet(ownerSeat, 2);
         ZjhTable restored = ZjhTable.restore(88, table.authoritativeSnapshot());
+        restored.scopeBinding.bind(restored.creatorAccount(), table.creatorAccount(), true);
         assertEquals(table.authoritativeSnapshot(), restored.authoritativeSnapshot());
         assertEquals(table.viewFor(2001), restored.viewFor(2001));
     }
@@ -40,8 +41,8 @@ final class ZjhStateMachineTest {
         ZjhRules rules = ZjhRules.from(Map.of("seatLimit", 8, "minimumPlayers", 4,
                 "mustBlindRounds", 0, "baseBet", 1, "maximumBet", 50));
         ZjhTable table = new ZjhTable(99, 3001, rules, 10);
-        for (int seat = 0; seat < 4; seat++) table.sit(seat, 3001 + seat);
-        table.start();
+        for (int seat = 0; seat < 4; seat++) table.sit(3001 + seat);
+        ZjhReadyFixture.start(table);
         int ownerSeat = table.seatOf(3001);
         int queuedSeat = nextSeat(table, ownerSeat);
         table.preBet(queuedSeat, 3);
@@ -66,8 +67,8 @@ final class ZjhStateMachineTest {
         ZjhRules rules = ZjhRules.from(Map.of("seatLimit", 8, "minimumPlayers", 4,
                 "mustBlindRounds", 0, "baseBet", 1, "maximumBet", 50));
         ZjhTable table = new ZjhTable(100, 4001, rules, 11);
-        for (int seat = 0; seat < 4; seat++) table.sit(seat, 4001 + seat);
-        table.start();
+        for (int seat = 0; seat < 4; seat++) table.sit(4001 + seat);
+        ZjhReadyFixture.start(table);
         table.bet(table.seatOf(4001), 1);
         int foldedSeat = table.operatorSeat();
         int expectedNext = nextSeat(table, foldedSeat);
@@ -79,8 +80,8 @@ final class ZjhStateMachineTest {
         ZjhRules rules = ZjhRules.from(Map.of("seatLimit", 8, "minimumPlayers", 4,
                 "mustBlindRounds", 0, "baseBet", 1, "maximumBet", 50));
         ZjhTable table = new ZjhTable(101, 5001, rules, 12);
-        for (int seat = 0; seat < 4; seat++) table.sit(seat, 5001 + seat);
-        table.start();
+        for (int seat = 0; seat < 4; seat++) table.sit(5001 + seat);
+        ZjhReadyFixture.start(table);
         int ownerSeat = table.seatOf(5001);
         table.bet(ownerSeat, 5);
         assertThrows(IllegalArgumentException.class, () -> table.bet(table.operatorSeat(), 4));
@@ -98,8 +99,8 @@ final class ZjhStateMachineTest {
         ZjhRules rules = ZjhRules.from(Map.of("seatLimit", 8, "minimumPlayers", 4,
                 "mustBlindRounds", 0, "compareStartRound", 3, "baseBet", 1, "maximumBet", 10));
         ZjhTable table = new ZjhTable(102, 6001, rules, 13);
-        for (int seat = 0; seat < 4; seat++) table.sit(seat, 6001 + seat);
-        table.start();
+        for (int seat = 0; seat < 4; seat++) table.sit(6001 + seat);
+        ZjhReadyFixture.start(table);
         int ownerSeat = table.seatOf(6001);
         int memberSeat = table.seatOf(6002);
         assertThrows(IllegalStateException.class, () -> table.bet(memberSeat, 1));
@@ -114,13 +115,14 @@ final class ZjhStateMachineTest {
         ZjhRules rules = ZjhRules.from(Map.of("seatLimit", 8, "minimumPlayers", 4,
                 "mustBlindRounds", 0, "baseBet", 1, "maximumBet", 50));
         ZjhTable table = new ZjhTable(103, 7001, rules, 14);
-        table.sit(0, 7001); table.sit(2, 7002); table.sit(5, 7003); table.sit(7, 7004);
-        table.start();
+        table.sit(7001); table.sit(7002); table.sit(7003); table.sit(7004);
+        ZjhReadyFixture.start(table);
         int firstSeat = table.seatOf(7001);
         for (int turn = 0; turn < 4; turn++) table.bet(table.operatorSeat(), 1);
         assertEquals(firstSeat, table.operatorSeat());
         assertEquals(2, table.bettingRound());
         ZjhTable restored = ZjhTable.restore(103, table.authoritativeSnapshot());
+        restored.scopeBinding.bind(restored.creatorAccount(), table.creatorAccount(), true);
         assertEquals(firstSeat, restored.operatorSeat());
         assertEquals(table.viewFor(7001), restored.viewFor(7001));
     }
@@ -140,7 +142,7 @@ final class ZjhStateMachineTest {
             }
             if (!nonSequential) continue;
             exercisedNonSequentialJoin = true;
-            table.start();
+            ZjhReadyFixture.start(table);
             for (int turn = 0; turn < joinedSeats.length; turn++) {
                 int actingSeat = table.operatorSeat();
                 int expectedNext = nextSeat(table, actingSeat);
@@ -165,8 +167,8 @@ final class ZjhStateMachineTest {
             exercisedHigherFirstJoin = true;
 
             ZjhTable restored = ZjhTable.restore(107, table.authoritativeSnapshot());
-            table.start();
-            restored.start();
+            ZjhReadyFixture.start(table);
+            ZjhReadyFixture.start(restored);
             assertEquals(firstJoinSeat, table.operatorSeat());
             assertNotEquals(firstClockwiseSeat, table.operatorSeat());
             assertEquals(table.operatorSeat(), restored.operatorSeat());
@@ -191,8 +193,8 @@ final class ZjhStateMachineTest {
         ZjhRules rules = ZjhRules.from(Map.of("seatLimit", 8, "minimumPlayers", 4,
                 "mustBlindRounds", 0, "operationSeconds", 10, "baseBet", 1, "maximumBet", 50));
         ZjhTable table = new ZjhTable(104, 8001, rules, 15);
-        for (int seat = 0; seat < 4; seat++) table.sit(seat, 8001 + seat);
-        table.start();
+        for (int seat = 0; seat < 4; seat++) table.sit(8001 + seat);
+        ZjhReadyFixture.start(table);
         int ownerSeat = table.seatOf(8001);
         int expectedNext = nextSeat(table, ownerSeat);
         long deadline = ((Number) table.viewFor(8001).get("operationDeadlineEpochMillis")).longValue();
@@ -211,8 +213,8 @@ final class ZjhStateMachineTest {
         ZjhRules rules = ZjhRules.from(Map.of("seatLimit", 8, "minimumPlayers", 4,
                 "totalRounds", 10, "mustBlindRounds", 0, "baseBet", 2, "maximumBet", 50));
         ZjhTable table = new ZjhTable(105, 9001, rules, 16);
-        for (int seat = 0; seat < 4; seat++) table.sit(seat, 9001 + seat);
-        table.start();
+        for (int seat = 0; seat < 4; seat++) table.sit(9001 + seat);
+        ZjhReadyFixture.start(table);
         Map<Long, Long> expectedTotals = new java.util.LinkedHashMap<>();
         for (long playerId = 9001; playerId <= 9004; playerId++) expectedTotals.put(playerId, 0L);
         for (int round = 1; round <= 10; round++) {

@@ -53,14 +53,18 @@ final class CxXmlRules {
         var flags=List.of("earthNineKing","everyHandMango","fireproofCard","restMango",
                 "beatMango","firstRoundCanRest","eachPlayerMustFollow","bigHeadKeepsBase");
         var features=new ArrayList<Map<String,Object>>();
-        for(int id:ids(groups,7)){
+        int[] featureIds=ids(groups,7);
+        Set<Integer> checked=featureDefaults(groups.get(29990007),featureIds);
+        var defaultsForFeatures=new ArrayList<String>();
+        for(int id:featureIds){
             Element def=definitions.get(id);
             int index=Integer.parseInt(def.getAttribute("type"))/100-13;
-            features.add(option(flags.get(index),def.getAttribute("memo")));
+            String feature=flags.get(index);
+            features.add(option(feature,def.getAttribute("memo")));
+            if(checked.contains(id))defaultsForFeatures.add(feature);
         }
-        int checked=Integer.parseInt(groups.get(29990007).getAttribute("defaultIndex"));
         out.add(Map.of("key","cxFeatures","label","玩法","control","checkbox","options",features,
-                "defaultValue",checked<0?List.of():List.of(features.get(checked).get("value")),"order",out.size()));
+                "defaultValue",List.copyOf(defaultsForFeatures),"order",out.size()));
         for(int group:List.of(27,28)){
             int id=ids(groups,group)[0];
             var bounds=array(definitions,id);
@@ -97,6 +101,20 @@ final class CxXmlRules {
                 throw new IllegalArgumentException("unsupported or duplicate CX hand count");
             choices.add(option(mode+":"+value[0],label+value[0]+"局"));
         }
+    }
+
+    private static Set<Integer> featureDefaults(Element group,int[] ids){
+        int index=Integer.parseInt(group.getAttribute("defaultIndex"));
+        if(index < -1 || index>=ids.length)throw new IllegalArgumentException("invalid CX feature default index");
+        if(!group.hasAttribute("openDefaultRuleIds"))return index<0?Set.of():Set.of(ids[index]);
+        if(index!=-1)throw new IllegalArgumentException("conflicting CX feature defaults");
+        Set<Integer> checked=new HashSet<>();
+        for(String value:group.getAttribute("openDefaultRuleIds").split("[|]",-1)){
+            int id=Integer.parseInt(value);
+            if(Arrays.stream(ids).noneMatch(option->option==id) || !checked.add(id))
+                throw new IllegalArgumentException("unknown or repeated CX feature default "+id);
+        }
+        return checked;
     }
 
     static void normalize(Map<String,Object> selected) {

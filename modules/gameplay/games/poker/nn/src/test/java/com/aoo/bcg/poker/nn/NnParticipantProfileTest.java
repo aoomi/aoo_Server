@@ -12,6 +12,26 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class NnParticipantProfileTest {
+  @Test void restoredRobWindowKeepsLockedCarryThresholdAndRejectsMissingLedger() {
+    var game = new NnSession(298007, 1001, 77, NnRules.defaults());
+    game.scopeBinding.bind(game.creatorAccount(), 1001, true);
+    int seat = game.sit(1001, "owner");
+    game.sit(1002, "peer");
+    NnSessionTest.readyAll(game);
+    game.start(1001, "start");
+    var saved = new NnAuthority(game, NnRules.PLAY_VERSION, 60).authoritativeState();
+    var restored = provider().restoreAuthoritativeSession(saved).orElseThrow();
+    var rob = new GameCommandRequest("poker.quanguo2998.rob_req", "rob", 1, 298007, 1,
+        NnRules.PLAY_VERSION, "1001", seat, Map.of("multiplier", 4));
+    assertEquals("NN rob threshold requires carry score data",
+        assertThrows(IllegalStateException.class, () -> restored.execute(rob)).getMessage());
+    assertEquals(saved, restored.authoritativeState());
+    assertEquals(60L, ((Map<?, ?>) restored.viewFor(1001).get("rules")).get("minCarryToRob"));
+    var invalid = new LinkedHashMap<>(saved);
+    invalid.put("minCarryToRob", "invalid");
+    assertThrows(IllegalArgumentException.class, () -> provider().restoreAuthoritativeSession(invalid));
+  }
+
   @Test @SuppressWarnings("unchecked") void defaultSnapshotPublishesDisplayRulesAndEmptyNames() {
     var session=new NnSession(298001,1001,1,NnRules.defaults());
     Map<String,Object> snapshot=session.snapshotFor(1001);

@@ -16,22 +16,22 @@ class CxReferenceGameplayTest {
     private CxSettlementEngine.Player player(int seat,int head,int tail,long bet){return new CxSettlementEngine.Player(seat,100+seat,100,0,bet,false,false,rank(head,tail));}
 
     @Test void crossedHeadAndTailDoNotTransferCompetitiveStakes(){
-        var result=engine.settle(List.of(player(0,2,9,500),player(1,5,7,500)),false);
+        var result=engine.settle(List.of(player(0,9,2,500),player(1,7,5,500)),false);
         assertEquals(Map.of(100L,0L,101L,0L),result.scoreDelta());
     }
     @Test void sameTailIsBrokenByHeadAndBothBiggerPairsWin(){
-        assertEquals(Map.of(100L,600L,101L,-600L),engine.settle(List.of(player(0,5,9,500),player(1,2,9,500)),false).scoreDelta());
-        assertEquals(Map.of(100L,600L,101L,-600L),engine.settle(List.of(player(0,5,9,500),player(1,2,7,500)),false).scoreDelta());
+        assertEquals(Map.of(100L,600L,101L,-600L),engine.settle(List.of(player(0,9,5,500),player(1,8,5,500)),false).scoreDelta());
+        assertEquals(Map.of(100L,600L,101L,-600L),engine.settle(List.of(player(0,9,5,500),player(1,7,2,500)),false).scoreDelta());
     }
     @Test void mangoPayoutIncludesBaseAndContinuesToNextTailWhenTopStakeIsCapped(){
-        var result=engine.settle(List.of(player(0,3,9,100),player(1,2,8,900)),false,2000);
+        var result=engine.settle(List.of(player(0,9,3,100),player(1,8,2,900)),false,2000);
         assertEquals(1000,result.mangoPool());
         // Top receives 200 mango and wins 200; second receives the remaining 800 mango.
         assertEquals(Map.of(100L,400L,101L,600L),result.scoreDelta());
     }
     @Test void headBigReferenceRefundIsExplicitAndNotSilentlyChargedToOtherPlayers(){
-        var result=engine.settle(List.of(player(0,2,9,500),player(1,5,7,500)),true);
-        assertEquals(Map.of(100L,0L,101L,100L),result.scoreDelta());
+        var result=engine.settle(List.of(player(0,9,2,500),player(1,7,5,500)),true);
+        assertEquals(Map.of(100L,100L,101L,0L),result.scoreDelta());
         assertEquals(100,result.baseRefund());
     }
     @Test void generatedSettlementsMatchFrozenReferenceIncludingTiesDropsFlowersAndUnequalStakes(){
@@ -39,7 +39,7 @@ class CxReferenceGameplayTest {
         for(int sample=0;sample<1500;sample++){
             List<CxSettlementEngine.Player> players=new ArrayList<>();int count=2+random.nextInt(7);
             for(int seat=0;seat<count;seat++){
-                int h=random.nextInt(6),t=h+random.nextInt(10-h);
+                int t=random.nextInt(6),h=t+random.nextInt(10-t);
                 boolean drop=seat>1&&random.nextInt(5)==0,flower=!drop&&seat>1&&random.nextInt(8)==0;
                 players.add(new CxSettlementEngine.Player(seat,100+seat,100,random.nextInt(4)*100,
                         (1+random.nextInt(15))*100,drop,flower,drop||flower?null:rank(h,t)));
@@ -62,7 +62,7 @@ class CxReferenceGameplayTest {
     }
     @Test void singleSurvivorAndThreeFlowerRefundBranchesMatchReference(){
         for(int sample=0;sample<60;sample++){
-            var a=player(0,2,9,100*(1+sample%8));
+            var a=player(0,9,2,100*(1+sample%8));
             var drop=new CxSettlementEngine.Player(1,101,100,100,700,true,false,null);
             var flower=new CxSettlementEngine.Player(2,102,100,100,900,false,true,null);
             for(var players:List.of(List.of(a,drop),List.of(a,drop,flower),List.of(drop,flower,
@@ -89,7 +89,7 @@ class CxReferenceGameplayTest {
         CxSession session=start(Map.of(),4);List<Integer> seats=seats(session);
         int first=number(session,"currentSeat");session.bet(first,CxSession.BetAction.FOLLOW,0,"follow-first");
         int second=next(first,seats);assertEquals(second,number(session,"currentSeat"));
-        session.bet(second,CxSession.BetAction.RAISE,6,"raise-second");
+        session.bet(second,CxSession.BetAction.RAISE,23,"raise-second");
         assertEquals(next(second,seats),number(session,"currentSeat"));
         int third=number(session,"currentSeat");session.bet(third,CxSession.BetAction.DROP,0,"drop-third");
         assertEquals(next(third,seats),number(session,"currentSeat"));
@@ -110,7 +110,7 @@ class CxReferenceGameplayTest {
     }
     @Test void beatMangoOffDoesNotRaiseAndNoRaiseModeStillKeepsMangoContributions(){
         CxSession session=start(Map.of("beatMango",false),4);
-        int first=number(session,"currentSeat");session.bet(first,CxSession.BetAction.RAISE,6,"raise-no-beat");
+        int first=number(session,"currentSeat");session.bet(first,CxSession.BetAction.RAISE,11,"raise-no-beat");
         while("BETTING".equals(session.authoritativeState().get("phase")))session.bet(number(session,"currentSeat"),CxSession.BetAction.DROP,0,"drop-no-beat-"+session.stateVersion());
         assertEquals(0,number(session,"upMangoLevel"));assertEquals(-1,number(session,"mangoExemptSeat"));
         CxSession noRaise=start(Map.of("mangoRaise",0),2);restAll(noRaise);
@@ -134,7 +134,7 @@ class CxReferenceGameplayTest {
     }
     @Test void beatenMangoWinnerIsExemptFromRaisedMangoAndRestoreKeepsExemption(){
         CxSession session=start(Map.of(),4);int winner=number(session,"currentSeat");
-        session.bet(winner,CxSession.BetAction.RAISE,6,"raise-winner");
+        session.bet(winner,CxSession.BetAction.RAISE,11,"raise-winner");
         while("BETTING".equals(session.authoritativeState().get("phase")))session.bet(number(session,"currentSeat"),CxSession.BetAction.DROP,0,"drop-"+session.stateVersion());
         assertEquals(winner,number(session,"mangoExemptSeat"));session=CxSession.restore(session.authoritativeState());
         command(session,winner,"continue",Map.of());
@@ -168,7 +168,7 @@ class CxReferenceGameplayTest {
         int seat=seats(session).getFirst();assertEquals(hand(session,seat).get(2),((List<?>)((Map<?,?>)session.viewFor(99999).get("hands")).get(seat)).get(2));
     }
     @Test void splitCanonicalizationKeepsOriginallyHiddenCardsHiddenUntilReveal(){
-        CxSession session=start(Map.of("fireproofCard",false),4);
+        CxSession session=start(Map.of("fireproofCard",false,"mangoScore",1),4);
         followPhase(session);followPhase(session);followPhase(session);
         assertEquals("SPLITTING",session.authoritativeState().get("phase"));
         int target=seats(session).getFirst(),viewer=seats(session).getLast();

@@ -75,14 +75,14 @@ final class ZjhRandomSeatTest {
             first.sit(playerId);
             second.sit(playerId);
         }
-        first.start(); second.start();
+        ZjhReadyFixture.start(first); ZjhReadyFixture.start(second);
         for (long playerId = 1001; playerId <= 1004; playerId++) {
             assertEquals(cardsFor(first, playerId), cardsFor(second, playerId));
         }
     }
 
     @Test void seededDeckPreservesCanonicalCardSet() {
-        ZjhSetCard cards = new ZjhSetCard(null);
+        ZjhSetCard cards = new ZjhSetCard(new com.aoo.bcg.common.random.SeededGameRandomSource(42L));
         cards.onXiPai();
         java.util.List<Integer> drawn = cards.popList(jsproto.c2s.cclass.pk.BasePocker.PockerList_AEnd.length);
         assertEquals(jsproto.c2s.cclass.pk.BasePocker.PockerList_AEnd.length, drawn.size());
@@ -98,7 +98,7 @@ final class ZjhRandomSeatTest {
             first.sit(playerId);
             second.sit(playerId);
         }
-        first.start(); second.start();
+        ZjhReadyFixture.start(first); ZjhReadyFixture.start(second);
         assertNotEquals(cardsFor(first, 1001), cardsFor(second, 1001));
     }
 

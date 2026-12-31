@@ -105,7 +105,10 @@ final class NnGameProvider implements GameProvider, RoomScoreLedgerAware, Partic
     return Optional.of(create(context));
   }
   @Override public Optional<AuthoritativeGameSession> restoreAuthoritativeSession(Map<String, Object> state) {
-    return Optional.of(register(new NnAuthority(NnSession.restore(state), descriptor.version(), 0,
+    Object threshold = state.getOrDefault("minCarryToRob", 0L);
+    if (!(threshold instanceof Long || threshold instanceof Integer))
+      throw new IllegalArgumentException("invalid NN rob threshold");
+    return Optional.of(register(new NnAuthority(NnSession.restore(state), descriptor.version(), ((Number) threshold).longValue(),
         RoundSettlementPresentation.fromLockedMode(state.get("settlementPresentation"), RoundSettlementPresentation.FLOATING)).withTimeout(state)));
   }
   @Override public Map<String, Object> defaultConfiguration() {
@@ -273,6 +276,7 @@ final class NnAuthority implements com.aoo.bcg.gamespi.RoomLifecycleAuthority, A
   }
   @Override public synchronized Map<String,Object> authoritativeState(){
     var result=new LinkedHashMap<>(withSettlementPresentation(session.authoritativeState()));
+    if (minCarryToRob > 0) result.put("minCarryToRob", minCarryToRob);
     if(timeoutSeconds>0){
       result.put("_timeoutTrusteeV1",1);
       result.put("operationTimeoutSeconds",timeoutSeconds);
@@ -285,7 +289,13 @@ final class NnAuthority implements com.aoo.bcg.gamespi.RoomLifecycleAuthority, A
   }
   @Override public Optional<com.aoo.bcg.gamespi.AutomaticNextRoundAuthority> automaticNextRound() {
     return Optional.of(com.aoo.bcg.gamespi.AutomaticNextRoundAuthority.nativeSettlement(
-        now -> session.nextRoundOffer(), (expected, now) -> session.automaticReady(expected),
+        now -> session.nextRoundOffer(), (expected, now) -> {
+          synchronized (NnAuthority.this) {
+            var advance = session.automaticReady(expected);
+            if (advance.isPresent()) refreshClock(now);
+            return advance;
+          }
+        },
         session::nativeSettledRound, settlementPresentation));
   }
   @Override public long stateVersion(){return session.stateVersion();}

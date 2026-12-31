@@ -35,6 +35,10 @@ final class ZjhUnifiedProtocolTest {
         assertEquals("SEATED", owner.get("viewerRole"));
         assertEquals("SEATED", member.get("viewerRole"));
         assertNotEquals(ownerSeat, memberSeat);
+        assertEquals(false, ((Map<?, ?>)((Map<?, ?>)member.get("seats")).get(ownerSeat)).get("ready"));
+        assertEquals(false, ((Map<?, ?>)((Map<?, ?>)member.get("seats")).get(memberSeat)).get("ready"));
+        ZjhReadyFixture.readyAll(table);
+        member = new ZjhReconnectViewService().build(table, 1002);
         assertEquals(true, ((Map<?, ?>)((Map<?, ?>)member.get("seats")).get(ownerSeat)).get("ready"));
         assertEquals(true, ((Map<?, ?>)((Map<?, ?>)member.get("seats")).get(memberSeat)).get("ready"));
         assertThrows(IllegalStateException.class, () -> handler.handle(room,
@@ -47,8 +51,10 @@ final class ZjhUnifiedProtocolTest {
         assertTrue(table.seatOf(1004) >= 0 && table.seatOf(1004) < 8);
         assertEquals("SPECTATOR", new ZjhReconnectViewService().build(table, 1005).get("viewerRole"));
         assertEquals("SEATED", new ZjhReconnectViewService().build(table, 1002).get("viewerRole"));
+        table.ready(table.seatOf(1003), true);
+        table.ready(table.seatOf(1004), true);
         handler.handle(room, request(ZjhCommandHandler.START, "owner-start", 8, "1001", 0, Map.of()));
-        assertEquals(ZjhTable.State.PLAYING, table.state(), "two seated humans automatically meet the start condition");
+        assertEquals(ZjhTable.State.PLAYING, table.state(), "all seated players explicitly confirmed readiness");
     }
 
     @Test void ownerAuthorityComesFromSnapshotsAndSurvivesReconnect() {
@@ -88,6 +94,7 @@ final class ZjhUnifiedProtocolTest {
         ZjhCommandHandler handler = new ZjhCommandHandler();
         handler.handle(room, request(ZjhCommandHandler.JOIN, "j1", 1, "1001", 0, Map.of()));
         handler.handle(room, request(ZjhCommandHandler.JOIN, "j2", 2, "1002", 1, Map.of()));
+        ZjhReadyFixture.readyAll(table);
         handler.handle(room, request(ZjhCommandHandler.START, "s1", 3, "1001", 0, Map.of()));
         handler.handle(room, request(ZjhCommandHandler.LOOK, "l1", 4, "1001", 0, Map.of()));
         int ownerSeat = table.seatOf(1001);
@@ -106,7 +113,7 @@ final class ZjhUnifiedProtocolTest {
     @Test void persistsRestoresAndReplaysAuthoritativeState() {
         ZjhTable table = new ZjhTable(88, 1001, 8, 77);
         table.scopeBinding.bind(table.creatorAccount(),1001,true);
-        table.join(0, 1001); table.join(1, 1002); table.join(2, 1003);
+        table.sit(1001); table.sit(1002); table.sit(1003);
         table.ready(table.seatOf(1001), true); table.ready(table.seatOf(1002), true);
         table.ready(table.seatOf(1003), true); table.start();
         InMemoryRoomEventJournal events = new InMemoryRoomEventJournal();
@@ -168,7 +175,7 @@ final class ZjhUnifiedProtocolTest {
 
     private static GameCommandRequest request(String msgId, String requestId, long seq,
             String playerId, int seatId, Map<String, Object> body) {
-        return new GameCommandRequest(msgId, requestId, seq, 88, 1,
+        return new GameCommandRequest(msgId, requestId, seq, 88, ZjhCommandHandler.READY.equals(msgId) ? 0 : 1,
                 ZjhGameProvider.PLAY_VERSION, playerId, seatId, body);
     }
 }

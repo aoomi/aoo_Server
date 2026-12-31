@@ -1,10 +1,11 @@
 package com.aoo.bcg.poker.cx;
 
+import com.aoo.bcg.gamespi.RoundSettlementPresentation;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
-/** Immutable, gameplay-only room rules for 成都扯旋. */
+/** Immutable room rules for 成都扯旋. */
 public record CxRules(EndMode endMode, int endValue, int maxPlayers, int startPlayers,
         int operationSeconds, StandPolicy standPolicy, FlipMode flipMode, int mangoRaise,
         int mangoScore, int openingBet, int splitSeconds, int splitExtensionSeconds,
@@ -13,7 +14,8 @@ public record CxRules(EndMode endMode, int endValue, int maxPlayers, int startPl
         boolean supplementNextRound, boolean mute, boolean interactionDisabled,
         boolean distanceTips, boolean restMango, boolean beatMango,
         boolean everyHandMango, boolean firstRoundCanRest, boolean eachPlayerMustFollow,
-        boolean earthNineKing, boolean fireproofCard, boolean headBigKeepsBase) {
+        boolean earthNineKing, boolean fireproofCard, boolean headBigKeepsBase,
+        RoundSettlementPresentation settlementPresentation) {
     public static final String GAME_CODE = "chengdu2999";
     public static final String FAMILY = "poker:cx";
     public static final String VERSION = "cx-v1.0.0";
@@ -91,10 +93,13 @@ public record CxRules(EndMode endMode, int endValue, int maxPlayers, int startPl
         mode=rounds?EndMode.ROUND_COUNT:EndMode.DURATION_MINUTES;
         endValue=rounds?number(r,"roundCount",10):number(r,"roomDurationMinutes",30);
         }
+        int mango=number(r,"mangoScore",3),opening=number(r,"openingBet",3);
+        // Historical room locks may contain zero. Never convert them into new room defaults.
+        if(!restoring&&(mango<1||opening<1))throw new IllegalArgumentException("CX minimum mango and opening bet is 1");
         return new CxRules(mode,endValue,number(r,"maxPlayers",8),number(r,"startPlayers",2),
                 number(r,"operationSeconds",10),enumValue(r,"standPolicy",StandPolicy.class,StandPolicy.LOSER_ONLY),
                 enumValue(r,"mangoFlipMode",FlipMode.class,FlipMode.LADDER),number(r,"mangoRaise",3),
-                number(r,"mangoScore",3),number(r,"openingBet",3),number(r,"splitSeconds",30),
+                mango,opening,number(r,"splitSeconds",30),
                 number(r,"splitExtensionSeconds",30),number(r,"splitExtensionLimit",1),
                 number(r,"splitExtensionRoomCards",0),
                 number(r,"seatConfirmationSeconds",30),number(r,"seatRetentionSeconds",120),
@@ -103,9 +108,12 @@ public record CxRules(EndMode endMode, int endValue, int maxPlayers, int startPl
                 bool(r,"interactionDisabled",false),bool(r,"distanceTips",true),
                 bool(r,"restMango",true),bool(r,"beatMango",true),bool(r,"everyHandMango",true),
                 bool(r,"firstRoundCanRest",true),bool(r,"eachPlayerMustFollow",false),
-                bool(r,"earthNineKing",true),bool(r,"fireproofCard",true),bool(r,"bigHeadKeepsBase",false));
+                bool(r,"earthNineKing",true),bool(r,"fireproofCard",true),bool(r,"bigHeadKeepsBase",false),
+                enumValue(r,"settlementPresentation",RoundSettlementPresentation.class,null));
     }
     public Map<String,Object> toMap(){Map<String,Object>rules=new LinkedHashMap<>();
+        // Never infer a presentation for a historical room that did not lock one.
+        if(settlementPresentation!=null)rules.put("settlementPresentation",settlementPresentation.name());
             if(modern())rules.put("settlementMode",endMode.name());
         // Pre-fee snapshots keep their original rule set across recovery.
         if(splitExtensionRoomCards>0)rules.put("splitExtensionRoomCards",splitExtensionRoomCards);

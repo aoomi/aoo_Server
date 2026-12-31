@@ -134,7 +134,9 @@ class NnRandomSeatTest {
     restored.scopeBinding.bind(restored.creatorAccount(),1001,true);
     assertEquals(original.authoritativeState(), restored.authoritativeState());
 
+    NnSessionTest.readyAll(original);
     original.start(1001, "start");
+    NnSessionTest.readyAll(restored);
     restored.start(1001, "start");
     finishRoundAndContinue(original);
     finishRoundAndContinue(restored);
@@ -172,8 +174,11 @@ class NnRandomSeatTest {
       second.sit(playerId, "sit-" + playerId);
       differentDeck.sit(playerId, "sit-" + playerId);
     }
+    NnSessionTest.readyAll(first);
     first.start(1001, "start");
+    NnSessionTest.readyAll(second);
     second.start(1001, "start");
+    NnSessionTest.readyAll(differentDeck);
     differentDeck.start(1001, "start");
     boolean deckChanged = false;
     for (long playerId : List.of(1001L, 1002L)) {

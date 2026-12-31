@@ -17,6 +17,6 @@
   <sample sid="29980016" key="29980016" rule="52993001|52993002|52993003" isCheckBox="0" defaultIndex="0" show="1" text="经典翻倍|激情翻倍|疯狂翻倍" />
   <sample sid="29980017" key="29980017" rule="52993501" isCheckBox="0" defaultIndex="0" show="1" text="所有牌型" />
   <sample sid="29980018" key="29980018" rule="52997902|52997903" isCheckBox="1" defaultIndex="-1" show="1" text="自动化流程" />
-  <sample sid="29980019" key="29980019" rule="52993601|52993602|52993603" isCheckBox="0" defaultIndex="2" show="1" text="输可站起|都可站起|都不可站起" />
+  <sample sid="29980019" key="29980019" rule="52993602|52993601|52993603" isCheckBox="0" defaultIndex="2" show="1" text="输可站起|都可站起|不可站起" />
   <sample sid="29980020" key="29980020" rule="52993101|52993102|52993103" isCheckBox="0" defaultIndex="0" show="1" text="抢庄倍数3倍|抢庄倍数4倍|抢庄倍数5倍" />
 </objects>

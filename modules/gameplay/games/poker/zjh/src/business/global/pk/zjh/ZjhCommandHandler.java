@@ -20,29 +20,40 @@ public final class ZjhCommandHandler implements GameCommandHandler {
     public static final String LOOK = COMMAND_PREFIX + "look_req";
     public static final String BET = COMMAND_PREFIX + "bet_req";
     public static final String PRE_BET = COMMAND_PREFIX + "prebet_req";
+    public static final String CANCEL_HOSTING = COMMAND_PREFIX + "trusteeship_req";
     public static final String TIMEOUT = COMMAND_PREFIX + "timeout_req";
     public static final String FOLD = COMMAND_PREFIX + "fold_req";
     public static final String COMPARE = COMMAND_PREFIX + "compare_req";
     public static final String STATE = COMMAND_PREFIX + "state_req";
-    public static final String STATE_REQUEST = STATE;
     public static final String SETTLE = COMMAND_PREFIX + "settle_req";
 
     @Override public GameCommandResult handle(GameRoomHandle room, GameCommandRequest request) {
         ZjhTable table = room.requireLegacyRoom(ZjhTable.class);
+        synchronized (table) {
+            return apply(room, table, request);
+        }
+    }
+
+    private GameCommandResult apply(GameRoomHandle room, ZjhTable table, GameCommandRequest request) {
         requireAuthorityIdentity(room, table, request);
         GameCommandRequest command = normalizeDispatch(table, request);
         long playerId = playerId(command.authenticatedUserId());
         Map<String, Object> body;
         switch (command.msgId()) {
-            case SIT -> { table.sit(playerId); body = table.viewFor(playerId); }
-            // Legacy JOIN reserves a seat; READY is a separate authenticated command.
-            case JOIN -> { table.sit(playerId); body = table.viewFor(playerId); }
+            // JOIN, like SIT, reserves a random seat. READY remains a separate command.
+            case SIT, JOIN -> { table.sit(playerId); body = table.viewFor(playerId); }
             case READY -> { if (command.roundNo() != 0) throw new IllegalArgumentException("ZJH_INVALID_FIRST_READY"); requireSeat(table, playerId, command.seatId()); table.ready(command.seatId(), booleanValue(command.body(), "ready")); body = table.viewFor(playerId); }
             case START -> { requireRoundControl(table, playerId); requireSeated(table, playerId); table.start(); body = table.viewFor(playerId); }
             case CONTINUE -> { requireRoundControl(table, playerId); requireSeated(table, playerId); table.continueRound(); body = table.viewFor(playerId); }
             case LOOK -> { table.look(requireSeated(table, playerId)); body = table.viewFor(playerId); }
             case BET -> { table.bet(requireSeated(table, playerId), number(command.body(), "amount")); body = table.viewFor(playerId); }
             case PRE_BET -> { table.preBet(requireSeated(table, playerId), number(command.body(), "amount")); body = table.viewFor(playerId); }
+            case CANCEL_HOSTING -> {
+                if (!DISPATCH.equals(request.msgId()) || command.roundNo() != table.roundNo())
+                    throw new SecurityException("trustee cancellation requires current authority");
+                table.cancelHosting(command.seatId(), playerId, command.body().asMap(), request.body().get("expectedStateVersion"));
+                body = table.viewFor(playerId);
+            }
             case TIMEOUT -> { table.timeout(requireSeated(table, playerId), System.currentTimeMillis()); body = table.viewFor(playerId); }
             case FOLD -> { table.fold(requireSeated(table, playerId)); body = table.viewFor(playerId); }
             case COMPARE -> {
@@ -67,8 +78,9 @@ public final class ZjhCommandHandler implements GameCommandHandler {
             throw new IllegalArgumentException("unsupported ZJH dispatch action: " + action);
         }
         Object expected = dispatch.get("expectedStateVersion");
-        if (!(expected instanceof Number number) || number.longValue() < 0
-                || (!STATE.equals(action) && number.longValue() != table.stateVersion())) {
+        if (!(expected instanceof Integer || expected instanceof Long)
+                || ((Number) expected).longValue() < 0
+                || (!STATE.equals(action) && ((Number) expected).longValue() != table.stateVersion())) {
             throw new SecurityException("ZJH stale or missing expectedStateVersion");
         }
         Map<String, Object> payload = map(dispatch.get("payload"), "command payload");
@@ -89,8 +101,10 @@ public final class ZjhCommandHandler implements GameCommandHandler {
     }
     private static int number(Map<String, Object> body, String name) {
         Object value = body.get(name);
-        if (!(value instanceof Number number)) throw new IllegalArgumentException(name + " is required");
-        return number.intValue();
+        if (value instanceof Integer integer) return integer;
+        if (value instanceof Long integer && integer >= Integer.MIN_VALUE && integer <= Integer.MAX_VALUE)
+            return integer.intValue();
+        throw new IllegalArgumentException(name + " must be an integer in range");
     }
     private static boolean booleanValue(Map<String, Object> body, String name) {
         Object value = body.get(name);

@@ -1,5 +1,6 @@
 package com.aoo.bcg.poker.cx;
 
+import com.aoo.bcg.common.random.SeededGameRandomSource;
 import com.aoo.bcg.gamespi.*;
 import java.util.List;
 import java.util.Map;
@@ -41,7 +42,10 @@ public final class CxGameProvider implements GameProvider {
     public Map<String,Object>defaultConfiguration(){var config=new java.util.LinkedHashMap<String,Object>();config.put("enabled",true);config.put("gameCode",CxRules.GAME_CODE);config.put("family",CxRules.FAMILY);config.put("playVersion",descriptor.version());config.put("provider","cx-native");config.putAll(CxRules.forCreation(Map.of()).toMap());return Map.copyOf(config);}
     private CxSession create(RoomCreationContext c){
         var locked=c.immutableRules().asMap();
-        return new CxSession(c.roomId(),c.ownerId(),c.roomId(),CxRules.forCreation(locked),Boolean.TRUE.equals(locked.get("mute"))).withTimeoutTrustee(locked.get("_timeoutTrusteeV1"));
+        // Allocate once per new room. Restore always uses the persisted private seed and deck.
+        return new CxSession(c.roomId(), c.ownerId(), SeededGameRandomSource.create().seed(),
+                CxRules.forCreation(locked), Boolean.TRUE.equals(locked.get("mute")))
+                .withTimeoutTrustee(locked.get("_timeoutTrusteeV1"));
     }
     public static boolean isSplitDelay(GameCommandRequest request) {
         return "poker.chengdu2999.delay_split_req".equals(DISPATCH.equals(request.msgId())

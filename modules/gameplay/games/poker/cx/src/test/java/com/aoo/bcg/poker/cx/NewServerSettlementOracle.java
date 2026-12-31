@@ -36,7 +36,17 @@ final class NewServerSettlementOracle {
     private static class RoomRole {}
     private static final class CXRole extends RoomRole {
         final CxSettlementEngine.Player p;double delta;
-        CXRole(CxSettlementEngine.Player p){this.p=p;delta=-(p.exposure()+p.mango())/100.0;}
+        private final List<CXSplitPokerType> splits=new ArrayList<>();
+        CXRole(CxSettlementEngine.Player p){
+            this.p=p;
+            delta=-(p.exposure()+p.mango())/100.0;
+            if(p.rank()!=null){
+                // Independently reproduce CXRoom:945. Never trust the engine's head/tail assignment.
+                splits.add(new CXSplitPokerType(p.seat(),p.rank().head()));
+                splits.add(new CXSplitPokerType(p.seat(),p.rank().tail()));
+                CXSplitPokerType.splitPokerTypeSort(splits);
+            }
+        }
         boolean isValid(){return true;}
         double getMangoNum(){return p.mango()/100.0;}
         double getBetNum(){return p.exposure()/100.0;}
@@ -45,12 +55,17 @@ final class NewServerSettlementOracle {
         int getIndex(){return p.seat();}
         void modifyCurNum(int ignored,double value){delta+=value;}
         void setUpMangNum(int ignored){}
-        CXSplitPokerType getSplitPoker(int pair){return new CXSplitPokerType(p.seat(),pair==0?p.rank().head():p.rank().tail());}
+        CXSplitPokerType getSplitPoker(int pair){return splits.get(pair);}
     }
     private record RoomRule(boolean headBig,double base){double getBaseNum(){return base;}boolean isExistType(int ignored){return headBig;}}
     private record CXSplitPokerType(int index,CxHandEvaluator.PairRank rank){
         int getIndex(){return index;}
-        static int compare(CXSplitPokerType a,CXSplitPokerType b){return a.rank.compareTo(b.rank);}
+        static int compare(CXSplitPokerType a,CXSplitPokerType b){
+            if(a.rank.type()!=b.rank.type())return Integer.compare(a.rank.type(),b.rank.type());
+            if(a.rank.point()!=b.rank.point())return Integer.compare(b.rank.point(),a.rank.point());
+            if(a.rank.point()==0)return 0;
+            return Integer.compare(a.rank.singleOrder(),b.rank.singleOrder());
+        }
         static void splitPokerTypeSort(List<CXSplitPokerType> list){list.sort(CXSplitPokerType::compare);}
     }
     private record CXTailPokerSort(CXSplitPokerType head,CXSplitPokerType tail){

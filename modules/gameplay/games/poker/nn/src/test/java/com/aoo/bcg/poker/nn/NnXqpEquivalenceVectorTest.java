@@ -171,7 +171,8 @@ class NnXqpEquivalenceVectorTest {
     continuing.leave(seats.get(0), "leave-one");
     assertFalse(continuing.players().containsKey(seats.get(0)));
     continuing.continueNextRound(seats.get(1), "continue-one");
-    assertEquals(NnSession.Phase.ROBBING, continuing.phase());
+    assertEquals(NnSession.Phase.SETTLEMENT, continuing.phase());
+    assertEquals(1, continuing.round());
     assertEquals(1, continuing.players().size());
 
     NnSession empty = settledSession(298105);
@@ -241,6 +242,7 @@ class NnXqpEquivalenceVectorTest {
     NnSession session = session(NnRules.defaults(), roomId);
     sit(session, 1001, "sit-owner");
     sit(session, 1002, "sit-guest");
+    NnSessionTest.readyAll(session);
     session.start(1001, "start");
     return session;
   }
@@ -249,6 +251,7 @@ class NnXqpEquivalenceVectorTest {
   private static Map<Integer, List<Integer>> reachBetting(NnSession session) {
     sit(session, 1001, "sit-owner");
     sit(session, 1002, "sit-guest");
+    NnSessionTest.readyAll(session);
     session.start(1001, "start");
     List<Integer> seats = session.players().keySet().stream().sorted().toList();
     seats.forEach(seat -> session.rob(seat, 4, "rob-" + seat));

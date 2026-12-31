@@ -26,7 +26,7 @@ public final class ZjhConfigMgr {
     private final List<Integer> robotJiaZhuList;
 
     public ZjhConfigMgr() {
-        this(resolveDefault());
+        this(Path.of(filePath, fileName));
     }
 
     public ZjhConfigMgr(Path configFile) {
@@ -49,10 +49,6 @@ public final class ZjhConfigMgr {
         robotJiaZhuList = requiredList(values, "robotJiaZhuList");
     }
 
-    private static Path resolveDefault() {
-        Path serviceConfig = Path.of(filePath, fileName);
-        return Files.isRegularFile(serviceConfig) ? serviceConfig : Path.of("server", "ZJH", filePath, fileName);
-    }
 
     private static List<Integer> requiredList(Map<String, String> values, String key) {
         String raw = values.get(key);

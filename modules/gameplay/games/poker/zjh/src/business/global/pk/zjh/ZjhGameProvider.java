@@ -20,11 +20,12 @@ import com.aoo.bcg.gamespi.AuthoritativeGameSession;
 
 public final class ZjhGameProvider implements PokerGameProvider {
     public static final String GAME_CODE = "quanguo2997";
+    public static final int GAME_ID = 9;
     public static final String PLAY_VERSION = "zjh-v1.0.0";
     /** Explicit current-release provider identity, issued from this production provider. */
     public static final String PROVIDER_KEY = "zjh-native";
     private static final GameDescriptor DESCRIPTOR = new GameDescriptor(
-            9, GAME_CODE, "金花", GameCategory.POKER,
+            GAME_ID, GAME_CODE, "金花", GameCategory.POKER,
             ComparePokerFamily.CODE, RegionScope.NATIONAL, "", "", PLAY_VERSION);
     private static final SecureRandom SEEDS = new SecureRandom();
 
@@ -64,6 +65,7 @@ public final class ZjhGameProvider implements PokerGameProvider {
         long seed = SEEDS.nextLong();
         long seatSeed = SEEDS.nextLong();
         ZjhTable table = new ZjhTable(context.roomId(), context.ownerId(), rules, seed, seatSeed);
-        return new ZjhAuthoritativeSession(table, context.immutableRules().asMap());
+        table.bindOpeningRules(context.immutableRules().asMap());
+        return new ZjhAuthoritativeSession(table);
     }
 }

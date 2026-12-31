@@ -42,6 +42,19 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
     private final Map<Integer,Long> restartCarryScores=new LinkedHashMap<>();
     private static final class CarryAttempt {
         final Proposal proposal; final String id; boolean applied,used,terminated;
+        // A used or terminated receipt can no longer transition. Share only these immutable rows.
+        private Map<String,Object> finalRow;
+        Map<String,Object> snapshot() {
+            if(finalRow!=null)return finalRow;
+            Map<String,Object> row=Map.of(
+                "attemptId",id,"originalRequestId",proposal.originalRequestId(),
+                "roomId",proposal.roomId(),"actorId",proposal.authenticatedActorId(),
+                "seatId",proposal.seatId(),"carryScore",proposal.carryScore(),
+                "kind",proposal.kind().name(),"applied",applied,
+                "used",used,"terminated",terminated);
+            if(used||terminated)finalRow=row;
+            return row;
+        }
         CarryAttempt(Proposal proposal){this.proposal=proposal;this.id=CarryBillingEffectSource.attemptId(proposal.roomId(),proposal.authenticatedActorId(),proposal.originalRequestId(),proposal.kind());}
     }
     private final Map<String,CarryAttempt> carryAttempts=new LinkedHashMap<>();
@@ -62,11 +75,13 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
 
 
     private final Set<Integer> playedSeats=new LinkedHashSet<>(),roundSeats=new LinkedHashSet<>();
+    // Before each extra card all continuing non-all-in players have matched this total.
+    // The wire contract excludes the ante; XQP compares totals including it.
+    private int streetStart;
     private final Map<Integer,BetAction> lastBetActions=new LinkedHashMap<>(); private final Set<Integer> allInSeats=new LinkedHashSet<>();
     private final Set<String> operations=new LinkedHashSet<>(); private final Set<Integer> phaseActedSeats=new LinkedHashSet<>(); private final List<Object> events=new ArrayList<>(),replayEvents=new ArrayList<>();
     private final OperationDeadlineArbiter arbiter=new OperationDeadlineArbiter(); private Phase phase=Phase.WAITING;
-    // Historical snapshot fields only: old hidden defaults could populate these without consent.
-    // They must never authorize automatic gameplay.
+    // Counters can also exist in historical snapshots. Only the locked trustee setting authorizes them.
     private final Map<Integer,Integer> timeoutCounts=new LinkedHashMap<>(),splitDelayCounts=new LinkedHashMap<>(); private final Set<Integer> hostingSeats=new LinkedHashSet<>();
     private final Map<Integer,Long> splitDeadlineEpochMillis=new LinkedHashMap<>();
     private final Map<Integer,Long> seatRetentionDeadlineEpochMillis=new LinkedHashMap<>();
@@ -164,6 +179,18 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
         ready.remove(seat);
     }
 
+    private void clearTrustee(int seat) {
+        hostingSeats.remove(seat);
+        timeoutCounts.remove(seat);
+    }
+
+    // A retained chair can outlive its personal cycle. A top-up within a
+    // running cycle still uses retain() and keeps that cycle's trustee state.
+    private void retainClosedCycle(int seat,long now) {
+        clearTrustee(seat);
+        retain(seat,now);
+    }
+
     private void finishFixed(long now,String reason) {
         for(var entry:(mangoPool>0?CxSettlementLedger.refund(table):Map.<Long,Long>of()).entrySet()) {
             int seat=table.dealt.entrySet().stream().filter(e->e.getValue().equals(entry.getKey()))
@@ -196,6 +223,8 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
         currentSeat=-1;
         operationDeadline=OperationDeadline.none();
         splitDeadlineEpochMillis.clear();
+        splitDelayCounts.clear();
+        presetBetTypes.clear();
         table.nextAction=0;
         for(var participant:table.dealt.entrySet()){
             int seat=participant.getKey();
@@ -209,7 +238,7 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
             if(cycle.stand||cycle.due(now,rules)){
                 boolean stand=cycle.stand;
                 table.close(seat,scores.get(seat),now,stand?"STAND":"LIMIT",stateVersion);
-                if(stand)release(seat);else retain(seat,now);
+                if(stand)release(seat);else retainClosedCycle(seat,now);
             } else if(!canFundNextRound(seat))retain(seat,now);
         }
         // A player who bought in while the hand was in progress may now owe a higher mango.
@@ -225,6 +254,7 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
         var cycle=table.cycles.get(seat);
         boolean renew=cycle.settled;
         if(renew){
+            clearTrustee(seat);
             removeSeatDisplayState(seat);
             table.join(seat,player,amount);
             scores.put(seat,amount);
@@ -252,7 +282,7 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
             if(cycle!=null&&!cycle.settled&&cycle.due(now,rules)){
                 changed(op,"personal-limit",seat);
                 table.close(seat,scores.get(seat),now,"LIMIT",stateVersion);
-                retain(seat,now);
+                retainClosedCycle(seat,now);
                 armStart(now);
                 return true;
             }
@@ -295,11 +325,6 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
         return true;
     }
     private void projectTable(Map<String,Object> out,long viewer,int seat) {
-        out.remove("cxTable");
-        out.remove("operations");
-        out.remove("phaseActedSeats");
-        out.remove("timeoutCounts");
-        out.remove("fireproofSeats");
         out.put("presetBetTypes",presetBetTypes.containsKey(seat)?Map.of(seat,presetBetTypes.get(seat)):Map.of());
         out.put("canSit",seat<0&&acceptingSeats()&&players.size()<rules.maxPlayers());
         out.put("canStand",canStandNow(seat));
@@ -318,7 +343,26 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
         if(cycle!=null)out.put("playerSession",cycle.snapshot());
         if(rules.loop()&&table.summaries.containsKey(viewer))out.put("playerSettlement",table.summaries.get(viewer));
         if(!rules.loop()&&phase==Phase.FINISHED)out.put("roomSettlement",Map.copyOf(table.summaries));
+        if(betweenHands() || phase==Phase.FINISHED){
+            // Scores have already been settled. Keep the wager history for the
+            // settlement view, but it is no longer money reserved for betting.
+            out.put("viewerAvailableScore",scores.getOrDefault(seat,0L));
+            out.put("followAmount",0);
+            out.put("minimumRaiseTarget",0);
+            out.put("betTarget",0);
+            out.put("splitDelayCounts",Map.of());
+            out.put("presetBetTypes",Map.of());
+            if(!roundSeats.contains(bankerSeat))out.put("bankerSeat",-1);
+        }
         if(phase==Phase.BASE_AND_MANGO){
+            // The real banker cursor and last hand remain in authority for
+            // rotation, history and possible return to the settlement screen.
+            out.put("bankerSeat",-1);
+            out.put("lastDelta",Map.of());
+            out.put("handPlayers",Map.of());
+            out.put("roundSeats",List.of());
+            out.put("lastBaseRefund",0L);
+            out.put("lastUnallocatedDroppedStake",0L);
             var eligible=fundedSeats();
             Map<Integer,Integer> preview=new LinkedHashMap<>(),base=new LinkedHashMap<>();
             eligible.keySet().forEach(s->{preview.put(s,requiredMango(s));base.put(s,1);});
@@ -382,7 +426,72 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
     }
     /** XQP PREBET: a non-current player may toggle automatic REST(1) or DROP(2). */
     public synchronized void presetBet(int seat,int type,String op){mutating(op);requireSeat(seat);if(!roundSeats.contains(seat)||phase!=Phase.BETTING||currentSeat==seat||dropped.contains(seat)||allInSeats.contains(seat)||type<0||type>2)throw new IllegalStateException("CX preset bet unavailable");presetBetTypes.put(seat,type);changed(op,"presetBet:"+type,seat);}
-    public synchronized void bet(int seat,BetAction action,int amount,String op){mutating(op);requireTurn(seat,Phase.BETTING);Objects.requireNonNull(action,"action");int previous=bets.getOrDefault(seat,0);long available=availableScore(seat);if(rules.eachPlayerMustFollow()&&hands.get(seat).size()==2&&previous==0&&(action==BetAction.DROP||action==BetAction.REST))throw new IllegalArgumentException("CX first follow required");switch(action){case DROP->dropped.add(seat);case REST->{if(!mayRest(seat))throw new IllegalArgumentException("CX rest unavailable");}case FOLLOW->{int value=Math.max(0,betTarget-previous);if(value>available)throw new IllegalArgumentException("CX cannot follow: insufficient score");bets.put(seat,previous+value);committed.merge(seat,value,Integer::sum);}case RAISE->{int minimum=minimumRaiseTarget();int value=Math.subtractExact(amount,previous);if(amount<minimum||amount<=previous||value>available)throw new IllegalArgumentException("invalid CX raise");bets.put(seat,amount);committed.merge(seat,value,Integer::sum);betTarget=amount;phaseActedSeats.clear();}case ALL_IN->{long allInTotal=Math.addExact(previous,available);if(allInTotal<=previous||allInTotal>Integer.MAX_VALUE)throw new IllegalArgumentException("invalid CX all-in");int authoritativeAmount=(int)allInTotal;int value=authoritativeAmount-previous;bets.put(seat,authoritativeAmount);committed.merge(seat,value,Integer::sum);allInSeats.add(seat);if(authoritativeAmount>betTarget){betTarget=authoritativeAmount;phaseActedSeats.clear();}}}lastBetActions.put(seat,action);changed(op,"bet:"+action,seat);advanceBetting(seat);unlockFireproof();openOperationWindow();}
+    public synchronized void bet(int seat,BetAction action,int amount,String op){
+        mutating(op);
+        requireTurn(seat,Phase.BETTING);
+        Objects.requireNonNull(action,"action");
+        int previous=bets.getOrDefault(seat,0);
+        long available=availableScore(seat);
+        if(!allowedBetActions(seat).contains(action.name()))
+            throw new IllegalArgumentException("CX unavailable bet: "+action);
+        if(action==BetAction.DROP)dropped.add(seat);
+        if(isWager(action)){
+            long target=switch(action){
+                case FOLLOW -> followTarget();
+                case RAISE -> amount;
+                case ALL_IN -> previous+available;
+                default -> throw new IllegalArgumentException("invalid CX wager");
+            };
+            long increment=target-previous;
+            if(increment<=0||increment>available||target>Integer.MAX_VALUE
+                    ||(action==BetAction.RAISE&&target<minimumRaiseTarget()))
+                throw new IllegalArgumentException("invalid CX wager");
+            // Following or raising with the last chip closes this seat just like an explicit knock.
+            if(increment==available)action=BetAction.ALL_IN;
+            int total=(int)target;
+            if(!wagered()||total>betTarget)betTarget=total;
+            bets.put(seat,total);
+            committed.merge(seat,(int)increment,Math::addExact);
+            if(action==BetAction.ALL_IN)allInSeats.add(seat);
+        }
+        lastBetActions.put(seat,action);
+        changed(op,"bet:"+action,seat);
+        advanceBetting(seat);
+        unlockFireproof();
+        openOperationWindow();
+    }
+
+    private static boolean isWager(BetAction action){
+        return action==BetAction.FOLLOW||action==BetAction.RAISE||action==BetAction.ALL_IN;
+    }
+
+    private boolean wagered(){
+        return lastBetActions.values().stream().anyMatch(CxSession::isWager);
+    }
+
+    private boolean forcedOpening(){
+        return rules.eachPlayerMustFollow()&&phaseActedSeats.isEmpty()
+                &&currentSeat>=0&&hands.get(currentSeat).size()==2;
+    }
+
+    private long totalMango(){
+        return mangoPool+roundSeats.stream().mapToLong(s->mangos.getOrDefault(s,0)).sum();
+    }
+
+    private long openingWithBase(){
+        // XQP carries the one-point base even when both players followed for zero.
+        if(streetStart>0||hands.values().stream().anyMatch(hand->hand.size()>2))
+            return 2L*(streetStart+1L);
+        return rules.eachPlayerMustFollow()||!rules.everyHandMango()?rules.openingBet():totalMango();
+    }
+
+    private boolean comparisonOpen(){
+        return wagered()&&betTarget-streetStart+1L>=openingWithBase();
+    }
+
+    private static int cappedTarget(long value){
+        return (int)Math.clamp(value,0L,Integer.MAX_VALUE);
+    }
     public synchronized void addCard(int seat,String op){mutating(op);requireTurn(seat,Phase.ADD_CARD);List<Integer> hand=new ArrayList<>(hands.get(seat));hand.add(drawCard());hands.put(seat,List.copyOf(hand));if(hand.size()==3&&evaluator.isThreeFlower(hand))threeFlowerSeats.add(seat);changed(op,"addCard",seat);if(activeSeats().size()<=1){phase=Phase.REVEAL;settle();return;}advanceOr(seat,hand.size()>=4?Phase.SPLITTING:Phase.BETTING);if(phase==Phase.BETTING)beginBettingPhase();else if(phase==Phase.SPLITTING)currentSeat=activeSeats().stream().filter(s->!split.contains(s)).findFirst().orElse(-1);openOperationWindow();}
     public synchronized void split(int seat,List<Integer> ordered,String op){mutating(op);requireSeat(seat);if(phase!=Phase.SPLITTING||dropped.contains(seat)||threeFlowerSeats.contains(seat)||split.contains(seat)||!splitDeadlineEpochMillis.containsKey(seat)||!sameCards(hands.get(seat),ordered))throw new IllegalArgumentException("invalid CX split");List<Integer>canonical=evaluator.bigLeftOrder(ordered,rules.earthNineKing());splitDealOrder.put(seat,List.copyOf(hands.get(seat)));hands.put(seat,canonical);split.add(seat);splitDeadlineEpochMillis.remove(seat);changed(op,"split",seat);LOG.info("[CX] split canonicalized big-left roomId={} playerId={} seatId={} operationId={} stateVersion={} bigCards={} smallCards={}",roomId,players.get(seat),seat,op,stateVersion,canonical.subList(0,2),canonical.subList(2,4));if(split.containsAll(activeSeats())){phase=Phase.REVEAL;settle();return;}currentSeat=activeSeats().stream().filter(s->!split.contains(s)).findFirst().orElse(-1);}
     /** XQP delay-split equivalent: extend only the caller's live split window and enforce the configured limit. */
@@ -416,11 +525,12 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
         String op="cx-auto-"+roomId+"-"+stateVersion;
         if(rules.modern()&&tickTable(now.toEpochMilli(),op))return true;
         if(phase==Phase.SPLITTING){
+            if(!timeoutTrustee)return false;
             for(var entry:splitDeadlineEpochMillis.entrySet()){
                 int seat=entry.getKey();
                 if(entry.getValue()<=now.toEpochMilli() && !split.contains(seat)
                         && !dropped.contains(seat) && !threeFlowerSeats.contains(seat)){
-                    split(seat,List.copyOf(hands.get(seat)),op);
+                    split(seat,evaluator.automaticSplit(hands.get(seat),rules.earthNineKing()),op);
                     return true;
                 }
             }
@@ -428,34 +538,40 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
         }
         if(rules.modern()&&phase==Phase.BETTING&&currentSeat>=0){
             int preset=presetBetTypes.getOrDefault(currentSeat,0);
-            boolean forced=rules.eachPlayerMustFollow()&&hands.get(currentSeat).size()==2&&phaseActedSeats.isEmpty();
-            boolean hosted=hostingSeats.contains(currentSeat);
-            if(forced || hosted || (preset==1&&mayRest(currentSeat)) || preset==2) {
+            boolean firstFollow=forcedOpening();
+            boolean hosted=timeoutTrustee&&hostingSeats.contains(currentSeat);
+            if(firstFollow || hosted || preset!=0) {
                 var allowed=allowedBetActions(currentSeat);
-                var automatic=forced?(allowed.contains("FOLLOW")?BetAction.FOLLOW:BetAction.ALL_IN)
-                    :preset==2&&allowed.contains("DROP")?BetAction.DROP
-                    :allowed.contains("REST")?BetAction.REST:allowed.contains("DROP")?BetAction.DROP
-                    :allowed.contains("FOLLOW")?BetAction.FOLLOW:BetAction.ALL_IN;
-                presetBetTypes.remove(currentSeat);
-                bet(currentSeat,automatic,0,op);
-                return true;
+                BetAction action=null;
+                if(preset==1 && allowed.contains("REST"))action=BetAction.REST;
+                else if(preset==2 && allowed.contains("DROP"))action=BetAction.DROP;
+                else if(firstFollow && allowed.size()==1)action=BetAction.valueOf(allowed.getFirst());
+                else if(hosted)action=timeoutAction(allowed);
+                if(action!=null){
+                    presetBetTypes.remove(currentSeat);
+                    bet(currentSeat,action,0,op);
+                    return true;
+                }
             }
         }
         if(!operationDeadline.open() || now.isBefore(operationDeadline.deadline())
                 || currentSeat!=operationDeadline.seatId())return false;
         if(phase==Phase.ADD_CARD){addCard(currentSeat,op);return true;}
-        if(phase!=Phase.BETTING)return false;
-        var allowed=allowedBetActions(currentSeat);
-        for(var action:List.of(BetAction.REST,BetAction.DROP,BetAction.FOLLOW,BetAction.ALL_IN)){
-            if(allowed.contains(action.name())){
-                if(rules.modern()&&timeoutCounts.merge(currentSeat,1,Integer::sum)>=rules.autoOperateAfterTimeouts())
-                    hostingSeats.add(currentSeat);
-                bet(currentSeat,action,0,op);
-                return true;
-            }
-        }
-        return false;
+        if(phase!=Phase.BETTING || !timeoutTrustee)return false;
+        var action=timeoutAction(allowedBetActions(currentSeat));
+        if(action==null)return false;
+        if(rules.modern()&&timeoutCounts.merge(currentSeat,1,Integer::sum)>=rules.autoOperateAfterTimeouts())
+            hostingSeats.add(currentSeat);
+        bet(currentSeat,action,0,op);
+        return true;
     }
+
+    private static BetAction timeoutAction(List<String> allowed) {
+        for(var action:List.of(BetAction.REST,BetAction.DROP,BetAction.FOLLOW,BetAction.ALL_IN))
+            if(allowed.contains(action.name()))return action;
+        return null;
+    }
+
     public synchronized void timeout(int seat,String op){
         long now=time.epochMillis();
         if(rules.modern())throw new IllegalStateException("CX server timer");
@@ -478,7 +594,7 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
         Set<Integer>nextRoundSeats=new LinkedHashSet<>(roundSeats);
         resetRoundDisplayState();
         roundSeats.addAll(nextRoundSeats);
-        round++;lastBaseRefund=0;lastUnallocatedDroppedStake=0;betTarget=0;deck.clear();deck.addAll(CX_DECK);Collections.shuffle(deck,new Random(seed+round));deckCursor=0;
+        round++;streetStart=0;lastBaseRefund=0;lastUnallocatedDroppedStake=0;betTarget=0;deck.clear();deck.addAll(CX_DECK);new SeededGameRandomSource(seed+round).shuffle(deck);deckCursor=0;
         for(int seat:roundSeats){int mango=requiredMango(seat);int openingCommit=Math.addExact(1,mango);if(scores.getOrDefault(seat,0L)<=openingCommit)continue;bases.put(seat,1);mangos.put(seat,mango);committed.put(seat,openingCommit);playedSeats.add(seat);hands.put(seat,List.of(drawCard(),drawCard()));if(rules.fireproofCard())fireproofSeats.add(seat);useCarry(seat);}
         roundSeats.retainAll(hands.keySet());if(roundSeats.size()<2){finishRoom();return;}if(rules.modern()){
             var dealt=new LinkedHashMap<Integer,Long>();
@@ -495,10 +611,15 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
         events.add(Map.of("type","deal","stateVersion",stateVersion+1,"bankerSeat",bankerSeat));beginBettingPhase(nextAfter(bankerSeat,actionSeats()));unlockFireproof();stateVersion++;commitSceneOpening();openOperationWindow();LOG.info("[CX] round banker selected roomId={} roundNo={} bankerSeat={} bankerPlayerId={} stateVersion={}",roomId,round,bankerSeat,players.get(bankerSeat),stateVersion);
     }
     /** First round is random; NewServer subsequently advances toward larger physical seat IDs. */
-    private int nextBankerSeat(Set<Integer> eligible){List<Integer>seats=eligible.stream().sorted().toList();if(seats.isEmpty())return -1;if(round==0||bankerSeat<0)return seats.get(new Random(seed^roomStartedAtEpochMillis).nextInt(seats.size()));for(int seat:seats)if(seat>bankerSeat)return seat;return seats.getFirst();}
+    private int nextBankerSeat(Set<Integer> eligible){List<Integer>seats=eligible.stream().sorted().toList();if(seats.isEmpty())return -1;if(round==0||bankerSeat<0)return seats.get(new SeededGameRandomSource(seed^roomStartedAtEpochMillis).nextInt(seats.size()));for(int seat:seats)if(seat>bankerSeat)return seat;return seats.getFirst();}
     private void finishRoom(){openTerminalRetention();stateVersion++;LOG.info("[CX] terminal retention opened roomId={} roundNo={} stateVersion={} deadlineEpochMillis={} playerCount={}",roomId,round,stateVersion,terminalDeadlineEpochMillis,players.size());}
     /** Initializes the single authoritative terminal window without owning the caller's version transition. */
-    private void openTerminalRetention(){abortUnopenedScene("TERMINAL");terminateAllUnusedCarry();phase=Phase.FINISHED;currentSeat=-1;operationDeadline=OperationDeadline.none();restartCarryScores.clear();terminalDeadlineEpochMillis=Math.addExact(time.epochMillis(),Duration.ofSeconds(rules.seatRetentionSeconds()).toMillis());}
+    private void openTerminalRetention(){
+        if(rules.modern()){
+            hostingSeats.clear();
+            timeoutCounts.clear();
+        }
+        abortUnopenedScene("TERMINAL");terminateAllUnusedCarry();phase=Phase.FINISHED;currentSeat=-1;operationDeadline=OperationDeadline.none();restartCarryScores.clear();terminalDeadlineEpochMillis=Math.addExact(time.epochMillis(),Duration.ofSeconds(rules.seatRetentionSeconds()).toMillis());}
     private void restart(int seat,long playerId,long carryScore,String op){
         if(rules.modern())throw new IllegalStateException("CX completed fixed match");
         terminalMutation(seat,playerId,carryScore,op);validateSceneRequest(op);new Proposal(op,roomId,playerId,seat,carryScore,Kind.RESTART);restartCarryScores.put(seat,carryScore);changed(op,"restart-ready",seat);requestCarry(Kind.RESTART,seat,playerId,carryScore,op);acceptSceneRequest(op,playerId,seat);
@@ -523,11 +644,59 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
     private void terminalMutation(int seat,long playerId,long carryScore,String op){if(op==null||op.isBlank()||operations.contains(op)||phase!=Phase.FINISHED)throw new IllegalStateException("[CX] terminal action unavailable");if(players.get(seat)==null||players.get(seat)!=playerId)throw new IllegalArgumentException("[CX] authenticated seat mismatch");if(time.epochMillis()>=terminalDeadlineEpochMillis)throw new IllegalStateException("[CX] terminal retention expired");if(carryScore<0||carryScore>1_000_000_000L)throw new IllegalArgumentException("[CX] invalid carry score");}
     private void resetRoomSeries(){splitDealOrder.clear();fireproofSeats.clear();mangoExemptSeat=-1;lastBaseRefund=0;lastUnallocatedDroppedStake=0;for(String id:List.copyOf(pendingCarryBySeat.values()))terminateUnusedCarry(id);pendingCarryBySeat.clear();round=0;roomStartedAtEpochMillis=0;roomEndsAtEpochMillis=0;terminalDeadlineEpochMillis=0;roundSettlementDeadlineEpochMillis=0;roundSettlementTriggerSeat=-1;mangoPool=0;upMangoLevel=0;lastMangoEvent="NONE";lastDelta=Map.of();playedSeats.clear();roundSeats.clear();hands.clear();committed.clear();bases.clear();mangos.clear();bets.clear();presetBetTypes.clear();mangoCursors.clear();lastBetActions.clear();allInSeats.clear();dropped.clear();split.clear();threeFlowerSeats.clear();phaseActedSeats.clear();timeoutCounts.clear();splitDelayCounts.clear();hostingSeats.clear();splitDeadlineEpochMillis.clear();seatRetentionDeadlineEpochMillis.clear();deck.clear();deckCursor=0;betTarget=0;currentSeat=-1;bankerSeat=-1;restartCarryScores.clear();phase=Phase.WAITING;operationDeadline=OperationDeadline.none();}
     private void beginBettingPhase(){beginBettingPhase(nextAfter(bankerSeat,actionSeats()));}
-    private void beginBettingPhase(int firstSeat){phase=Phase.BETTING;phaseActedSeats.clear();lastBetActions.clear();int cards=activeSeats().isEmpty()?2:hands.get(activeSeats().getFirst()).size();int previousMax=bets.values().stream().mapToInt(Integer::intValue).max().orElse(0);betTarget=cards<=2?rules.openingBet():Math.multiplyExact(Math.max(1,previousMax),2);for(int seat:threeFlowerSeats)if(!dropped.contains(seat)&&!allInSeats.contains(seat)){phaseActedSeats.add(seat);lastBetActions.put(seat,BetAction.REST);}currentSeat=actionSeats().contains(firstSeat)?firstSeat:nextAfter(firstSeat,actionSeats());applyPresetIfPossible();if(currentSeat<0&&shouldAutoDealAfterAllIn(activeSeats()))autoDealToSplit(activeSeats());}
+    private void beginBettingPhase(int firstSeat){
+        phase=Phase.BETTING;
+        phaseActedSeats.clear();
+        lastBetActions.clear();
+        streetStart=activeSeats().stream().mapToInt(s->bets.getOrDefault(s,0)).max().orElse(0);
+        betTarget=cappedTarget(streetStart+Math.max(1,openingWithBase()-1));
+        currentSeat=actionSeats().contains(firstSeat)?firstSeat:nextAfter(firstSeat,actionSeats());
+        if(currentSeat<0&&shouldAutoDealAfterAllIn(activeSeats()))autoDealToSplit(activeSeats());
+        else handleNextAction();
+    }
+
+    // Three flowers make a rule-driven move in turn order, independent of timeout hosting.
+    private void handleNextAction(){
+        if(currentSeat>=0&&threeFlowerSeats.contains(currentSeat)){
+            int seat=currentSeat;
+            boolean rest=mayRest(seat)&&!phaseActedSeats.contains(seat);
+            if(!rest)dropped.add(seat);
+            lastBetActions.put(seat,rest?BetAction.REST:BetAction.DROP);
+            advanceBetting(seat);
+        } else applyPresetIfPossible();
+    }
     private void applyPresetIfPossible(){if(rules.modern())return;while(phase==Phase.BETTING&&currentSeat>=0){int type=presetBetTypes.getOrDefault(currentSeat,0);if(type==0)break;if(type==1&&mayRest(currentSeat)){presetBetTypes.put(currentSeat,0);bet(currentSeat,BetAction.REST,0,"auto-prebet-"+round+"-"+stateVersion+"-"+currentSeat);}else if(type==2){presetBetTypes.put(currentSeat,0);bet(currentSeat,BetAction.DROP,0,"auto-prebet-"+round+"-"+stateVersion+"-"+currentSeat);}else break;}}
     private boolean mayRest(int seat){if(hands.get(seat).size()==2&&!rules.firstRoundCanRest())return false;List<Integer>acted=new ArrayList<>(phaseActedSeats);for(int i=acted.size()-1;i>=0;i--){int prior=acted.get(i);if(dropped.contains(prior))continue;return lastBetActions.get(prior)==BetAction.REST;}return true;}
     private long availableScore(int seat){return Math.max(0L,scores.getOrDefault(seat,0L)-committed.getOrDefault(seat,0));}
-    private void advanceBetting(int actedSeat){phaseActedSeats.add(actedSeat);List<Integer>active=activeSeats();if(active.size()<=1){phase=Phase.REVEAL;boolean beat=rules.beatMango()&&!active.isEmpty()&&hands.values().stream().allMatch(hand->hand.size()==2)&&lastBetActions.get(active.getFirst())!=BetAction.REST;if(beat){raiseMango("BEAT");mangoExemptSeat=active.getFirst();}settle(beat);return;}boolean allRest=active.stream().allMatch(s->phaseActedSeats.contains(s)&&lastBetActions.get(s)==BetAction.REST);if(allRest){phase=Phase.REVEAL;if(rules.restMango())settleRestMango();else settleRestWithoutMango();return;}if(shouldAutoDealAfterAllIn(active)){autoDealToSplit(active);return;}List<Integer>remaining=active.stream().filter(s->!allInSeats.contains(s)&&!threeFlowerSeats.contains(s)).filter(s->!phaseActedSeats.contains(s)||bets.getOrDefault(s,0)<betTarget).toList();if(remaining.isEmpty()){if(active.stream().allMatch(seat->hands.get(seat).size()>=4))beginSplitting(active);else dealNextCardRound(active);return;}currentSeat=remaining.stream().filter(s->s>actedSeat).findFirst().orElse(remaining.getFirst());applyPresetIfPossible();}
+    private void advanceBetting(int actedSeat){
+        phaseActedSeats.remove(actedSeat);
+        phaseActedSeats.add(actedSeat);
+        List<Integer> active=activeSeats();
+        boolean beat=active.size()==1&&rules.beatMango()&&hands.get(active.getFirst()).size()==2
+                &&lastBetActions.get(active.getFirst())!=BetAction.REST;
+        // Check rest/drop before a sole survivor wins: a player who checked did not beat the table.
+        if(!beat&&!active.isEmpty()&&active.stream().allMatch(s->lastBetActions.get(s)==BetAction.REST)){
+            phase=Phase.REVEAL;
+            settleRest();
+            return;
+        }
+        if(active.size()<=1){
+            phase=Phase.REVEAL;
+            if(beat){raiseMango("BEAT");mangoExemptSeat=active.getFirst();}
+            settle(beat);
+            return;
+        }
+        if(shouldAutoDealAfterAllIn(active)){autoDealToSplit(active);return;}
+        List<Integer> remaining=actionSeats().stream()
+                .filter(s->!phaseActedSeats.contains(s)||bets.getOrDefault(s,0)<betTarget).toList();
+        if(remaining.isEmpty()){
+            if(active.stream().allMatch(seat->hands.get(seat).size()>=4))beginSplitting(active);
+            else dealNextCardRound(active);
+            return;
+        }
+        currentSeat=nextAfter(actedSeat,remaining);
+        handleNextAction();
+    }
     /** XQP addPoker(1): a closed betting round makes the server deal one card to every survivor. */
     private void dealNextCardRound(List<Integer> active){
         phase=Phase.ADD_CARD;phaseActedSeats.clear();int first=-1,bestOrder=Integer.MAX_VALUE;
@@ -540,10 +709,16 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
         }
         lastBetActions.clear();beginBettingPhase(first);
     }
-    private List<Integer> actionSeats(){return activeSeats().stream().filter(s->!allInSeats.contains(s)&&!threeFlowerSeats.contains(s)).toList();}
+    private List<Integer> actionSeats(){return activeSeats().stream().filter(s->!allInSeats.contains(s)).toList();}
     private static int nextAfter(int seat,List<Integer> seats){return seats.stream().filter(s->s>seat).findFirst().orElse(seats.isEmpty()?-1:seats.getFirst());}
     private static List<Integer> seatsAfter(int seat,Collection<Integer> seats){List<Integer> ordered=new ArrayList<>(seats);ordered.sort(Comparator.comparingInt((Integer s)->s>seat?0:1).thenComparingInt(Integer::intValue));return ordered;}
     /** Reference unmasks the current player and the next valid player in the first betting round. */
+    private boolean visibleDuringDeal(int seat){
+        if(phase!=Phase.DEALING)return false;
+        List<Integer> seats=actionSeats();
+        int first=nextAfter(bankerSeat,seats);
+        return seat==first||seat==nextAfter(first,seats);
+    }
     private void unlockFireproof(){
         if(!rules.fireproofCard()||phase!=Phase.BETTING||currentSeat<0||hands.get(currentSeat).size()!=2)return;
         fireproofSeats.remove(currentSeat);
@@ -571,8 +746,23 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
     private void beginSplitting(List<Integer> candidates){phase=Phase.SPLITTING;operationDeadline=OperationDeadline.none();long deadline=Math.addExact(time.epochMillis(),Duration.ofSeconds(rules.splitSeconds()).toMillis());for(int seat:candidates){if(threeFlowerSeats.contains(seat)){split.add(seat);continue;}splitDeadlineEpochMillis.put(seat,deadline);}if(split.containsAll(activeSeats())){phase=Phase.REVEAL;settle();return;}currentSeat=candidates.stream().filter(s->!split.contains(s)).findFirst().orElse(-1);}
     private void settle(){settle(false);}
     private void settle(boolean keepRaisedMango){List<CxSettlementEngine.Player>input=new ArrayList<>();for(int seat:roundSeats){long playerId=players.get(seat);boolean drop=dropped.contains(seat),flower=threeFlowerSeats.contains(seat)||evaluator.isThreeFlower(hands.get(seat));CxHandEvaluator.SplitRank rank=drop||flower||hands.get(seat).size()!=4?null:evaluator.split(hands.get(seat),rules.earthNineKing());input.add(new CxSettlementEngine.Player(seat,playerId,bases.getOrDefault(seat,1),mangos.getOrDefault(seat,rules.mangoScore()),bets.getOrDefault(seat,0),drop,flower,rank));}CxSettlementEngine.Result result=new CxSettlementEngine().settle(input,rules.headBigKeepsBase(),mangoPool,!keepRaisedMango||activeSeats().stream().anyMatch(lastBetActions::containsKey));mangoPool=result.mangoPool();lastBaseRefund=result.baseRefund();lastUnallocatedDroppedStake=result.unallocatedDroppedStake();if(!keepRaisedMango)clearRaisedMango();completeSettlement(result.scoreDelta());}
-    private void settleRestMango(){raiseMango("REST");Map<Long,Long>delta=new LinkedHashMap<>();long contributed=0;for(int seat:roundSeats){long mango=mangos.getOrDefault(seat,rules.mangoScore());delta.put(players.get(seat),-mango);contributed=Math.addExact(contributed,mango);}mangoPool=Math.addExact(mangoPool,contributed);completeSettlement(delta);}
-    private void settleRestWithoutMango(){clearRaisedMango();lastMangoEvent="REST_NO_RAISE";Map<Long,Long>delta=new LinkedHashMap<>();for(int seat:roundSeats){long mango=mangos.getOrDefault(seat,0);delta.put(players.get(seat),-mango);mangoPool=Math.addExact(mangoPool,mango);}completeSettlement(delta);}
+    private void settleRest() {
+        boolean raise=rules.restMango();
+        if(raise)raiseMango("REST");
+        else {
+            clearRaisedMango();
+            lastMangoEvent="REST_NO_RAISE";
+        }
+        Map<Long,Long> delta=new LinkedHashMap<>();
+        long contributed=0;
+        for(int seat:roundSeats){
+            long mango=mangos.getOrDefault(seat,raise?rules.mangoScore():0);
+            delta.put(players.get(seat),-mango);
+            contributed=Math.addExact(contributed,mango);
+        }
+        mangoPool=Math.addExact(mangoPool,contributed);
+        completeSettlement(delta);
+    }
     private void raiseMango(String event){lastMangoEvent=event;mangoExemptSeat=-1;if(rules.mangoRaise()>0)upMangoLevel=Math.incrementExact(upMangoLevel);roundSeats.forEach(seat->mangoCursors.put(seat,Math.max(0,upMangoLevel-1)));}
     private void clearRaisedMango(){mangoExemptSeat=-1;upMangoLevel=0;lastMangoEvent="NONE";mangoCursors.clear();}
     private int requiredMango(int seat){int base=rules.mangoScore();if(seat==mangoExemptSeat||upMangoLevel<=0)return rules.everyHandMango()?base:0;long total=0;int cursor=mangoCursors.getOrDefault(seat,0),end=rules.everyHandMango()?upMangoLevel:upMangoLevel-1;for(int level=cursor;level<end;level++){int n=Math.min(level+1,rules.mangoRaise());total=Math.addExact(total,rules.flipMode()==CxRules.FlipMode.LADDER?Math.multiplyExact((long)base,n+1):Math.multiplyExact((long)base,1L<<n));}if(rules.everyHandMango()&&!playedSeats.contains(seat))total=Math.addExact(total,base);if(total>Integer.MAX_VALUE)throw new IllegalStateException("CX mango exceeds integer range");return(int)total;}
@@ -640,7 +830,7 @@ public final class CxSession implements ScoredRoundAuthority, com.aoo.bcg.gamesp
             table.departed.clear();
         }
         operations.add(op);events.add(Map.of("operationId",op,"type",type,"seat",seat,"stateVersion",stateVersion+1));stateVersion++;LOG.info("[CX] state changed roomId={} playerId={} seatId={} operationId={} action={} phase={} stateVersion={}",roomId,players.get(seat),seat,op,type,phase,stateVersion);}
-    private static boolean sameCards(List<Integer>a,List<Integer>b){return a!=null&&b!=null&&a.size()==b.size()&&new HashSet<>(a).equals(new HashSet<>(b));} private static long longValue(Integer v){return v==null?0:v.longValue();}
+    private static boolean sameCards(List<Integer>a,List<Integer>b){return a!=null&&b!=null&&a.size()==b.size()&&new HashSet<>(a).equals(new HashSet<>(b));}
     public synchronized GameCommandResult execute(GameCommandRequest r){
         if(r.roomId()!=roomId||!r.playVersion().equals(CxRules.VERSION))throw new IllegalArgumentException("CX identity mismatch");
         Map<String,Object>b=r.body().asMap();long playerId=Long.parseLong(r.authenticatedUserId());
@@ -665,7 +855,7 @@ case"poker.chengdu2999.sit_req"->sit(playerId,requiredLong(b,"carryScore"),r.req
             case"poker.chengdu2999.rebuy_req"->rebuy(r.seatId(),playerId,requiredLong(b,"carryScore"),r.requestId());
             case"poker.chengdu2999.stand_req"->stand(r.seatId(),playerId,r.requestId());
             case"poker.chengdu2999.preset_req"->{requireAuthenticatedSeat(r,playerId);presetBet(r.seatId(),number(b,"betType",0),r.requestId());}
-            case"poker.chengdu2999.bet_req"->{requirePlayerOperation(r,playerId);bet(r.seatId(),BetAction.valueOf(String.valueOf(b.get("action"))),number(b,"amount",0),r.requestId());if(rules.modern()){hostingSeats.remove(r.seatId());timeoutCounts.remove(r.seatId());}}
+            case"poker.chengdu2999.bet_req"->{requirePlayerOperation(r,playerId);bet(r.seatId(),BetAction.valueOf(String.valueOf(b.get("action"))),number(b,"amount",0),r.requestId());if(rules.modern())clearTrustee(r.seatId());}
             case"poker.chengdu2999.add_card_req"->{requirePlayerOperation(r,playerId);addCard(r.seatId(),r.requestId());}
             case"poker.chengdu2999.split_req"->{requireAuthenticatedSeat(r,playerId);split(r.seatId(),intList(b.get("cards")),r.requestId());}
             case"poker.chengdu2999.delay_split_req"->{requireAuthenticatedSeat(r,playerId);delaySplit(r.seatId(),r.requestId());}
@@ -683,35 +873,211 @@ case"poker.chengdu2999.sit_req"->sit(playerId,requiredLong(b,"carryScore"),r.req
             throw new IllegalStateException("[CX] operation unavailable");
     }
     private void requireAuthenticatedSeat(GameCommandRequest request,long playerId){Long seatedPlayer=players.get(request.seatId());if(seatedPlayer==null||seatedPlayer!=playerId)throw new IllegalArgumentException("[CX] authenticated seat mismatch");}
-    public synchronized Map<String,Object>viewFor(long viewer){Map<Integer,List<Integer>>visible=new LinkedHashMap<>();hands.forEach((s,c)->{boolean reveal=Objects.equals(players.get(s),viewer)||phase==Phase.REVEAL||phase==Phase.ROUND_SETTLEMENT||phase==Phase.FINISHED;List<Integer>display=reveal?c:splitDealOrder.getOrDefault(s,c);List<Integer>cards=new ArrayList<>(display.size());for(int i=0;i<display.size();i++){boolean shown=phase==Phase.REVEAL||phase==Phase.ROUND_SETTLEMENT||phase==Phase.FINISHED||(i>=2&&(!split.contains(s)||splitDealOrder.containsKey(s)))||(reveal&&!fireproofSeats.contains(s));cards.add(shown?display.get(i):0);}visible.put(s,List.copyOf(cards));});Map<String,Object>m=new LinkedHashMap<>(authoritativeState());m.remove("carryBilling");m.remove("sceneProgress");m.remove("splitDealOrder");m.remove("seed");m.remove("deck");m.remove("deckCursor");m.remove("seatRandomSeed");m.remove("seatRandomSequence");m.remove("seatJoinOrder");m.remove("explicitReadySeats");int viewerSeat=players.entrySet().stream().filter(e->e.getValue()==viewer).map(Map.Entry::getKey).findFirst().orElse(-1);m.put("viewerRole",viewerSeat>=0?"SEATED":"SPECTATOR");m.put("viewerSeat",viewerSeat);m.put("manualFirstReady",!rules.modern());m.put("firstRoundReady",firstRoundReady());m.put("hands",visible);m.put("allowedBetActions",allowedBetActions(viewerSeat));m.put("followAmount",viewerSeat<0?0:Math.max(0,betTarget-bets.getOrDefault(viewerSeat,0)));m.put("minimumRaiseTarget",viewerSeat<0?0:minimumRaiseTarget());m.put("quickRaiseTargets",quickRaiseTargets(viewerSeat));m.put("viewerAvailableScore",viewerSeat<0?0:availableScore(viewerSeat));m.put("canStand",viewerSeat>=0&&(phase==Phase.WAITING||phase==Phase.FINISHED||(phase==Phase.ROUND_SETTLEMENT&&mayStand(viewerSeat))));if(rules.modern())projectTable(m,viewer,viewerSeat);
-        m.put("commonRoom",commonRoomPublicView(viewer).asMap());return Map.copyOf(m);}
+    public synchronized Map<String,Object> viewFor(long viewer) {
+        Map<Integer,List<Integer>> visible=new LinkedHashMap<>();
+        boolean revealed=phase==Phase.REVEAL||phase==Phase.ROUND_SETTLEMENT||phase==Phase.FINISHED;
+        hands.forEach((seat,hand)->{
+            boolean own=Objects.equals(rules.modern()?table.dealt.get(seat):players.get(seat),viewer);
+            List<Integer> display=revealed||own?hand:splitDealOrder.getOrDefault(seat,hand);
+            boolean publicExtras=!split.contains(seat)||splitDealOrder.containsKey(seat);
+            // Only a completed public split reveals an opponent's original two cards.
+            boolean publicSplit=revealed&&split.contains(seat)&&!dropped.contains(seat);
+            boolean visibleHand=publicSplit||(own&&(revealed||!fireproofSeats.contains(seat)||visibleDuringDeal(seat)));
+            List<Integer> cards=new ArrayList<>(display.size());
+            for(int i=0;i<display.size();i++)
+                cards.add(visibleHand||(i>=2&&publicExtras)?display.get(i):0);
+            visible.put(seat,List.copyOf(cards));
+        });
+        Map<String,Object> m=stateFields(false);
+        int viewerSeat=players.entrySet().stream().filter(e->e.getValue()==viewer)
+                .map(Map.Entry::getKey).findFirst().orElse(-1);
+        m.put("viewerRole",viewerSeat>=0?"SEATED":"SPECTATOR");
+        m.put("viewerSeat",viewerSeat);
+        m.put("manualFirstReady",!rules.modern());
+        m.put("firstRoundReady",firstRoundReady());
+        m.put("hands",visible);
+        m.put("allowedBetActions",allowedBetActions(viewerSeat));
+        m.put("followAmount",viewerSeat<0?0:Math.max(0,followTarget()-bets.getOrDefault(viewerSeat,0)));
+        m.put("minimumRaiseTarget",viewerSeat<0?0:minimumRaiseTarget());
+        m.put("quickRaiseTargets",quickRaiseTargets(viewerSeat));
+        m.put("viewerAvailableScore",viewerSeat<0?0:availableScore(viewerSeat));
+        if(rules.modern())projectTable(m,viewer,viewerSeat);
+        else m.put("canStand",viewerSeat>=0&&(phase==Phase.WAITING||phase==Phase.FINISHED
+                ||(phase==Phase.ROUND_SETTLEMENT&&mayStand(viewerSeat))));
+        m.put("commonRoom",commonRoomPublicView(viewer).asMap());
+        return Map.copyOf(m);
+    }
 
     @Override public synchronized CommonRoomPublicView commonRoomPublicView(long viewerPlayerId) {
         return CommonRoomPublicView.fromOccupiedSeats(rules.maxPlayers(),viewerPlayerId,players,seat -> null,
                 seat -> Objects.requireNonNull(scores.get(seat), "occupied CX seat score missing"));
     }
-    private List<String>allowedBetActions(int seat){if(seat<0||phase!=Phase.BETTING||currentSeat!=seat)return List.of();List<String>actions=new ArrayList<>();int previous=bets.getOrDefault(seat,0);long available=availableScore(seat);boolean firstFollowRequired=rules.eachPlayerMustFollow()&&hands.get(seat).size()==2&&previous==0;if(!firstFollowRequired)actions.add(BetAction.DROP.name());if(Math.max(0,betTarget-previous)<=available)actions.add(BetAction.FOLLOW.name());if(!firstFollowRequired&&mayRest(seat))actions.add(BetAction.REST.name());if((long)minimumRaiseTarget()-previous<=available)actions.add(BetAction.RAISE.name());if(available>0)actions.add(BetAction.ALL_IN.name());return List.copyOf(actions);}
-    private int minimumRaiseTarget(){boolean raised=lastBetActions.values().stream().anyMatch(a->a==BetAction.RAISE||a==BetAction.ALL_IN);return raised?Math.multiplyExact(Math.max(1,betTarget),2):Math.max(rules.openingBet(),betTarget);}
-    private List<Integer>quickRaiseTargets(int seat){if(seat<0||phase!=Phase.BETTING||currentSeat!=seat)return List.of();long mangoTotal=roundSeats.stream().mapToLong(s->mangos.getOrDefault(s,rules.mangoScore())).sum()+mangoPool;long base=Math.max(Math.max(rules.openingBet(),betTarget),mangoTotal);boolean rest=mayRest(seat);List<Integer>targets=new ArrayList<>(3);for(int exponent=1;exponent<=3;exponent++){long value=Math.multiplyExact(base,1L<<exponent);if(rest)value/=2;if(value>Integer.MAX_VALUE)throw new IllegalStateException("CX quick raise exceeds integer range");targets.add((int)value);}return List.copyOf(targets);}
+    // A restored opening may predate the one-point minimum. Keep the stored snapshot intact.
+    private int followTarget(){
+        return phase==Phase.BETTING?Math.max(1,betTarget):betTarget;
+    }
+    private List<String> allowedBetActions(int seat){
+        if(seat<0||phase!=Phase.BETTING||currentSeat!=seat)return List.of();
+        int previous=bets.getOrDefault(seat,0);
+        long available=availableScore(seat);
+        long follow=followTarget()-(long)previous;
+        if(forcedOpening()){
+            return List.of(available<=rules.openingBet()||available<=follow?"ALL_IN":"FOLLOW");
+        }
+        List<String> actions=new ArrayList<>();
+        actions.add("DROP");
+        if(follow>0&&follow<=available)actions.add("FOLLOW");
+        if(mayRest(seat))actions.add("REST");
+        boolean restricted=activeSeats().size()>2&&comparisonOpen()
+                &&betTarget-streetStart+1L<2L*(previous-streetStart+1L);
+        if(!restricted&&minimumRaiseTarget()>previous&&minimumRaiseTarget()-previous<=available)actions.add("RAISE");
+        if(available>0&&(!restricted||follow>available))actions.add("ALL_IN");
+        return List.copyOf(actions);
+    }
+    private int minimumRaiseTarget(){
+        long withBase=comparisonOpen()?2L*(betTarget+1L):openingWithBase();
+        return cappedTarget(Math.max(streetStart+1L,withBase-1));
+    }
+    private List<Integer> quickRaiseTargets(int seat){
+        if(seat<0||phase!=Phase.BETTING||currentSeat!=seat||!allowedBetActions(seat).contains("RAISE"))
+            return List.of();
+        long base=Math.max(wagered()?betTarget+1L:openingWithBase(),totalMango());
+        long first=mayRest(seat)?base:2L*base;
+        List<Integer> targets=new ArrayList<>(3);
+        for(int i=0;i<3;i++)targets.add(cappedTarget(Math.max(minimumRaiseTarget(),(first<<i)-1)));
+        return List.copyOf(targets);
+    }
     @Override public synchronized RoomSocialDispatch.Roster roomSocialRoster(Map<String,Object> authorityState) {
         return new RoomSocialDispatch.Roster(players, Set.of(), !roomSocialTextMuted, !rules.interactionDisabled());
     }
     public synchronized Map<String,Object>authoritativeState(){
+        return Map.copyOf(stateFields(true));
+    }
+
+    // A viewer never needs the private snapshots of carry receipts, table history or deck.
+    private Map<String,Object> stateFields(boolean authority){
         // Win/loss totals are durable authoritative room data used by final settlement and reconnect.
         Map<String,Object>m=new LinkedHashMap<>();m.put("schemaVersion",rules.modern()?12:11);
         if(rules.modern()) {
-            m.put("cxTable",table.snapshot());
+            if(authority)m.put("cxTable",table.snapshot());
             m.put("roundNo",round);
             m.put("roundScored",table.scoredVersion==stateVersion);
             m.put("handPlayers",Map.copyOf(table.dealt));
         }
-        m.put("fireproofSeats",List.copyOf(fireproofSeats));m.put("splitDealOrder",Map.copyOf(splitDealOrder));m.put("mangoExemptSeat",mangoExemptSeat);m.put("lastBaseRefund",lastBaseRefund);m.put("lastUnallocatedDroppedStake",lastUnallocatedDroppedStake);if(timeoutTrustee)m.put("_timeoutTrusteeV1",1);m.put("carryBilling",carryBillingState());m.put("sceneProgress",sceneProgressState());m.put("gameCode",CxRules.GAME_CODE);m.put("playVersion",CxRules.VERSION);m.put("roomId",roomId);m.put("ownerId",ownerId);m.put("seed",seed);m.put("seatRandomSeed",seatRandomSeed);m.put("seatRandomSequence",seatRandomSequence);m.put("rules",rules.toMap());m.put("roomSocialTextMuted",roomSocialTextMuted);m.put("phase",phase.name());m.put("started",round>0);m.put("round",round);m.put("bankerSeat",bankerSeat);m.put("stateVersion",stateVersion);m.put("roomStartedAtEpochMillis",roomStartedAtEpochMillis);m.put("roomEndsAtEpochMillis",roomEndsAtEpochMillis);m.put("terminalDeadlineEpochMillis",terminalDeadlineEpochMillis);m.put("roundSettlementDeadlineEpochMillis",roundSettlementDeadlineEpochMillis);m.put("roundSettlementTriggerSeat",roundSettlementTriggerSeat);m.put("seatRetentionDeadlineEpochMillis",Map.copyOf(seatRetentionDeadlineEpochMillis));m.put("restartCarryScores",Map.copyOf(restartCarryScores));m.put("mangoPool",mangoPool);m.put("upMangoLevel",upMangoLevel);m.put("lastMangoEvent",lastMangoEvent);m.put("mangoCursors",Map.copyOf(mangoCursors));m.put("winCounts",Map.copyOf(winCounts));m.put("loseCounts",Map.copyOf(loseCounts));m.put("playedSeats",List.copyOf(playedSeats));m.put("roundSeats",List.copyOf(roundSeats));m.put("requiredMangos",players.keySet().stream().collect(java.util.stream.Collectors.toMap(s->s,this::requiredMango,(a,b)->a,LinkedHashMap::new)));m.put("betTarget",betTarget);m.put("lastBetActions",lastBetActions.entrySet().stream().collect(java.util.stream.Collectors.toMap(Map.Entry::getKey,e->e.getValue().name(),(a,b)->a,LinkedHashMap::new)));m.put("allInSeats",List.copyOf(allInSeats));m.put("operationDeadline",operationDeadline.toMap());m.put("splitDeadlineEpochMillis",Map.copyOf(splitDeadlineEpochMillis));m.put("timeoutCounts",Map.copyOf(timeoutCounts));m.put("splitDelayCounts",Map.copyOf(splitDelayCounts));m.put("hostingSeats",List.copyOf(hostingSeats));m.put("players",Map.copyOf(players));m.put("seatJoinOrder",List.copyOf(players.keySet()));m.put("readySeats",List.copyOf(ready));m.put("explicitReadySeats",List.copyOf(ready));m.put("hands",Map.copyOf(hands));m.put("committed",Map.copyOf(committed));m.put("droppedSeats",List.copyOf(dropped));m.put("threeFlowerSeats",List.copyOf(threeFlowerSeats));m.put("splitSeats",List.copyOf(split));m.put("carryScores",Map.copyOf(carryScores));m.put("scores",Map.copyOf(scores));m.put("bases",Map.copyOf(bases));m.put("mangos",Map.copyOf(mangos));m.put("bets",Map.copyOf(bets));m.put("presetBetTypes",Map.copyOf(presetBetTypes));m.put("operations",List.copyOf(operations));m.put("phaseActedSeats",List.copyOf(phaseActedSeats));m.put("deck",List.copyOf(deck));m.put("deckCursor",deckCursor);m.put("currentSeat",currentSeat);m.put("lastDelta",Map.copyOf(lastDelta));return Map.copyOf(m);
+        if(authority||!rules.modern())m.put("fireproofSeats",List.copyOf(fireproofSeats));
+        if(authority)m.put("splitDealOrder",Map.copyOf(splitDealOrder));
+        m.put("mangoExemptSeat",mangoExemptSeat);
+        m.put("lastBaseRefund",lastBaseRefund);
+        m.put("lastUnallocatedDroppedStake",lastUnallocatedDroppedStake);
+        if(timeoutTrustee)m.put("_timeoutTrusteeV1",1);
+        if(authority)m.put("carryBilling",carryBillingState());
+        if(authority)m.put("sceneProgress",sceneProgressState());
+        m.put("gameCode",CxRules.GAME_CODE);
+        m.put("playVersion",CxRules.VERSION);
+        m.put("roomId",roomId);
+        m.put("ownerId",ownerId);
+        if(authority)m.put("seed",seed);
+        if(authority)m.put("seatRandomSeed",seatRandomSeed);
+        if(authority)m.put("seatRandomSequence",seatRandomSequence);
+        m.put("rules",rules.toMap());
+        m.put("roomSocialTextMuted",roomSocialTextMuted);
+        m.put("phase",phase.name());
+        m.put("started",round>0);
+        m.put("round",round);
+        m.put("bankerSeat",bankerSeat);
+        m.put("stateVersion",stateVersion);
+        m.put("roomStartedAtEpochMillis",roomStartedAtEpochMillis);
+        m.put("roomEndsAtEpochMillis",roomEndsAtEpochMillis);
+        m.put("terminalDeadlineEpochMillis",terminalDeadlineEpochMillis);
+        m.put("roundSettlementDeadlineEpochMillis",roundSettlementDeadlineEpochMillis);
+        m.put("roundSettlementTriggerSeat",roundSettlementTriggerSeat);
+        m.put("seatRetentionDeadlineEpochMillis",Map.copyOf(seatRetentionDeadlineEpochMillis));
+        m.put("restartCarryScores",Map.copyOf(restartCarryScores));
+        m.put("mangoPool",mangoPool);
+        m.put("upMangoLevel",upMangoLevel);
+        m.put("lastMangoEvent",lastMangoEvent);
+        m.put("mangoCursors",Map.copyOf(mangoCursors));
+        m.put("winCounts",Map.copyOf(winCounts));
+        m.put("loseCounts",Map.copyOf(loseCounts));
+        m.put("playedSeats",List.copyOf(playedSeats));
+        m.put("roundSeats",List.copyOf(roundSeats));
+        m.put("requiredMangos",players.keySet().stream().collect(java.util.stream.Collectors.toMap(s->s,this::requiredMango,(a,b)->a,LinkedHashMap::new)));
+        m.put("betTarget",authority?betTarget:followTarget());
+        if(authority && streetStart!=0)m.put("streetStart",streetStart);
+        m.put("lastBetActions",lastBetActions.entrySet().stream().collect(java.util.stream.Collectors.toMap(Map.Entry::getKey,e->e.getValue().name(),(a,b)->a,LinkedHashMap::new)));
+        m.put("allInSeats",List.copyOf(allInSeats));
+        m.put("operationDeadline",operationDeadline.toMap());
+        m.put("splitDeadlineEpochMillis",Map.copyOf(splitDeadlineEpochMillis));
+        if(authority||!rules.modern())m.put("timeoutCounts",Map.copyOf(timeoutCounts));
+        m.put("splitDelayCounts",Map.copyOf(splitDelayCounts));
+        m.put("hostingSeats",authority||timeoutTrustee?List.copyOf(hostingSeats):List.of());
+        m.put("players",Map.copyOf(players));
+        if(authority)m.put("seatJoinOrder",List.copyOf(players.keySet()));
+        m.put("readySeats",List.copyOf(ready));
+        if(authority)m.put("explicitReadySeats",List.copyOf(ready));
+        if(authority)m.put("hands",Map.copyOf(hands));
+        m.put("committed",Map.copyOf(committed));
+        m.put("droppedSeats",List.copyOf(dropped));
+        m.put("threeFlowerSeats",List.copyOf(threeFlowerSeats));
+        m.put("splitSeats",List.copyOf(split));
+        m.put("carryScores",Map.copyOf(carryScores));
+        m.put("scores",Map.copyOf(scores));
+        m.put("bases",Map.copyOf(bases));
+        m.put("mangos",Map.copyOf(mangos));
+        m.put("bets",Map.copyOf(bets));
+        if(authority||!rules.modern())m.put("presetBetTypes",Map.copyOf(presetBetTypes));
+        if(authority||!rules.modern())m.put("operations",List.copyOf(operations));
+        if(authority||!rules.modern())m.put("phaseActedSeats",List.copyOf(phaseActedSeats));
+        if(authority)m.put("deck",List.copyOf(deck));
+        if(authority)m.put("deckCursor",deckCursor);
+        m.put("currentSeat",currentSeat);
+        m.put("lastDelta",Map.copyOf(lastDelta));
+        return m;
     }
     public long stateVersion(){return stateVersion;}public OperationDeadline operationDeadline(){return operationDeadline;}public OperationDeadlineArbiter deadlineArbiter(){return arbiter;}public List<String>invariantViolations(){List<String>v=new ArrayList<>();if(players.size()>rules.maxPlayers())v.add("too many players");if(scores.size()!=players.size())v.add("score/player mismatch");if(!carryScores.keySet().equals(players.keySet()))v.add("carry-score/player mismatch");if(!players.keySet().containsAll(ready))v.add("seated/ready mismatch");if(deckCursor<0||deckCursor>deck.size())v.add("invalid deck cursor");if(phase==Phase.FINISHED&&operationDeadline.open())v.add("finished room has open deadline");if(operationDeadline.open()&&!players.containsKey(operationDeadline.seatId()))v.add("deadline seat missing");if(phase!=Phase.SPLITTING&&!splitDeadlineEpochMillis.isEmpty())v.add("split deadline outside split phase");if(!players.keySet().containsAll(splitDeadlineEpochMillis.keySet()))v.add("split deadline seat missing");return List.copyOf(v);}public SettlementPayload settlement(int roundNo,String version){if(roundNo!=round||!version.equals(CxRules.VERSION)||lastDelta.isEmpty())throw new IllegalStateException("CX settlement unavailable");return new SettlementPayload(roomId,roundNo,version,lastDelta);}public List<Object>recordedEvents(){return List.copyOf(replayEvents);}
-    public static CxSession restore(Map<String,Object>s){if(!CxRules.GAME_CODE.equals(String.valueOf(s.get("gameCode")))||!CxRules.VERSION.equals(String.valueOf(s.get("playVersion"))))throw new IllegalArgumentException("[CX] restore identity mismatch");CxSession x=new CxSession(lng(s.get("roomId")),lng(s.get("ownerId")),lng(s.get("seed")),CxRules.restoreFrom(map(s.get("rules")))).withTimeoutTrustee(s.get("_timeoutTrusteeV1"));x.roomSocialTextMuted=s.containsKey("roomSocialTextMuted")?Boolean.TRUE.equals(s.get("roomSocialTextMuted")):x.rules.mute();copyHands(s.get("splitDealOrder"),x.splitDealOrder);x.fireproofSeats.addAll(intList(s.get("fireproofSeats")));x.mangoExemptSeat=number(s,"mangoExemptSeat",-1);x.lastBaseRefund=lngOr(s.get("lastBaseRefund"),0);x.lastUnallocatedDroppedStake=lngOr(s.get("lastUnallocatedDroppedStake"),0);x.players.clear();copyLongMap(s.get("players"),x.players);restoreSeatJoinOrder(s,x);x.seatRandomSeed=lngOr(s.get("seatRandomSeed"),seatDrawSeed(x.seed,0L));x.seatRandomSequence=lngOr(s.get("seatRandomSequence"),x.players.size());x.scores.clear();copyLongMap(s.get("scores"),x.scores);x.carryScores.clear();copyLongMap(s.get("carryScores"),x.carryScores);x.players.keySet().forEach(seat->x.carryScores.putIfAbsent(seat,0L));copyIntMap(s.get("winCounts"),x.winCounts);copyIntMap(s.get("loseCounts"),x.loseCounts);x.players.keySet().forEach(seat->{x.winCounts.putIfAbsent(seat,0);x.loseCounts.putIfAbsent(seat,0);});copyIntMap(s.get("committed"),x.committed);copyIntMap(s.get("bases"),x.bases);copyIntMap(s.get("mangos"),x.mangos);copyIntMap(s.get("bets"),x.bets);copyIntMap(s.get("presetBetTypes"),x.presetBetTypes);copyIntMap(s.get("mangoCursors"),x.mangoCursors);copyIntMap(s.get("timeoutCounts"),x.timeoutCounts);copyIntMap(s.get("splitDelayCounts"),x.splitDelayCounts);copyLongMap(s.get("splitDeadlineEpochMillis"),x.splitDeadlineEpochMillis);copyLongMap(s.get("seatRetentionDeadlineEpochMillis"),x.seatRetentionDeadlineEpochMillis);map(s.get("lastBetActions")).forEach((k,v)->x.lastBetActions.put(Integer.parseInt(k),BetAction.valueOf(String.valueOf(v))));copyHands(s.get("hands"),x.hands);x.ready.addAll(intList(s.get("explicitReadySeats")));if(!x.players.keySet().containsAll(x.ready))throw new IllegalArgumentException("CX_INVALID_READY_SEATS");x.dropped.addAll(intList(s.get("droppedSeats")));x.threeFlowerSeats.addAll(intList(s.get("threeFlowerSeats")));x.split.addAll(intList(s.get("splitSeats")));x.allInSeats.addAll(intList(s.get("allInSeats")));x.hostingSeats.addAll(intList(s.get("hostingSeats")));x.phaseActedSeats.addAll(intList(s.get("phaseActedSeats")));x.playedSeats.addAll(intList(s.get("playedSeats")));x.roundSeats.addAll(intList(s.get("roundSeats")));for(Object o:list(s.get("operations")))x.operations.add(String.valueOf(o));x.deck.addAll(intList(s.get("deck")));x.deckCursor=number(s,"deckCursor",0);x.currentSeat=number(s,"currentSeat",-1);x.bankerSeat=number(s,"bankerSeat",-1);x.betTarget=number(s,"betTarget",0);x.upMangoLevel=number(s,"upMangoLevel",0);x.roundSettlementTriggerSeat=number(s,"roundSettlementTriggerSeat",-1);x.lastMangoEvent=String.valueOf(s.getOrDefault("lastMangoEvent","NONE"));x.round=number(s,"round",0);x.stateVersion=lng(s.get("stateVersion"));x.roomStartedAtEpochMillis=lngOr(s.get("roomStartedAtEpochMillis"),0);x.roomEndsAtEpochMillis=lngOr(s.get("roomEndsAtEpochMillis"),0);x.terminalDeadlineEpochMillis=lngOr(s.get("terminalDeadlineEpochMillis"),0);x.roundSettlementDeadlineEpochMillis=lngOr(s.get("roundSettlementDeadlineEpochMillis"),0);copyLongMap(s.get("restartCarryScores"),x.restartCarryScores);x.mangoPool=lngOr(s.get("mangoPool"),0);x.operationDeadline=OperationDeadline.from(s.get("operationDeadline"));x.phase=Phase.valueOf(String.valueOf(s.get("phase")));copyPlayerDelta(s.get("lastDelta"),x.lastDelta=new LinkedHashMap<>());x.roundSettlementDeadlineEpochMillis=0;x.roundSettlementTriggerSeat=-1;x.restoreCarryBilling(s.get("carryBilling"));if(s.containsKey("sceneProgress")&&s.get("sceneProgress")==null)throw new IllegalArgumentException("sceneProgress null");if(s.containsKey("sceneProgress"))x.restoreSceneProgress(s.get("sceneProgress"));
-        if(x.rules.modern())x.table.restore(map(s.get("cxTable")),x.players);
+    public static CxSession restore(Map<String,Object>s){if(!CxRules.GAME_CODE.equals(String.valueOf(s.get("gameCode")))||!CxRules.VERSION.equals(String.valueOf(s.get("playVersion"))))throw new IllegalArgumentException("[CX] restore identity mismatch");CxSession x=new CxSession(lng(s.get("roomId")),lng(s.get("ownerId")),lng(s.get("seed")),CxRules.restoreFrom(map(s.get("rules")))).withTimeoutTrustee(s.get("_timeoutTrusteeV1"));x.roomSocialTextMuted=s.containsKey("roomSocialTextMuted")?Boolean.TRUE.equals(s.get("roomSocialTextMuted")):x.rules.mute();copyHands(s.get("splitDealOrder"),x.splitDealOrder);x.fireproofSeats.addAll(intList(s.get("fireproofSeats")));x.mangoExemptSeat=number(s,"mangoExemptSeat",-1);x.lastBaseRefund=lngOr(s.get("lastBaseRefund"),0);x.lastUnallocatedDroppedStake=lngOr(s.get("lastUnallocatedDroppedStake"),0);x.players.clear();copyLongMap(s.get("players"),x.players);restoreSeatJoinOrder(s,x);x.seatRandomSeed=lngOr(s.get("seatRandomSeed"),seatDrawSeed(x.seed,0L));x.seatRandomSequence=lngOr(s.get("seatRandomSequence"),x.players.size());x.scores.clear();copyLongMap(s.get("scores"),x.scores);x.carryScores.clear();copyLongMap(s.get("carryScores"),x.carryScores);x.players.keySet().forEach(seat->x.carryScores.putIfAbsent(seat,0L));copyIntMap(s.get("winCounts"),x.winCounts);copyIntMap(s.get("loseCounts"),x.loseCounts);x.players.keySet().forEach(seat->{x.winCounts.putIfAbsent(seat,0);x.loseCounts.putIfAbsent(seat,0);});copyIntMap(s.get("committed"),x.committed);copyIntMap(s.get("bases"),x.bases);copyIntMap(s.get("mangos"),x.mangos);copyIntMap(s.get("bets"),x.bets);copyIntMap(s.get("presetBetTypes"),x.presetBetTypes);copyIntMap(s.get("mangoCursors"),x.mangoCursors);copyIntMap(s.get("timeoutCounts"),x.timeoutCounts);copyIntMap(s.get("splitDelayCounts"),x.splitDelayCounts);copyLongMap(s.get("splitDeadlineEpochMillis"),x.splitDeadlineEpochMillis);copyLongMap(s.get("seatRetentionDeadlineEpochMillis"),x.seatRetentionDeadlineEpochMillis);map(s.get("lastBetActions")).forEach((k,v)->x.lastBetActions.put(Integer.parseInt(k),BetAction.valueOf(String.valueOf(v))));copyHands(s.get("hands"),x.hands);x.ready.addAll(intList(s.get("explicitReadySeats")));if(!x.players.keySet().containsAll(x.ready))throw new IllegalArgumentException("CX_INVALID_READY_SEATS");x.dropped.addAll(intList(s.get("droppedSeats")));x.threeFlowerSeats.addAll(intList(s.get("threeFlowerSeats")));x.split.addAll(intList(s.get("splitSeats")));x.allInSeats.addAll(intList(s.get("allInSeats")));x.hostingSeats.addAll(intList(s.get("hostingSeats")));x.phaseActedSeats.addAll(intList(s.get("phaseActedSeats")));x.playedSeats.addAll(intList(s.get("playedSeats")));x.roundSeats.addAll(intList(s.get("roundSeats")));for(Object o:list(s.get("operations")))x.operations.add(String.valueOf(o));x.deck.addAll(intList(s.get("deck")));x.deckCursor=number(s,"deckCursor",0);x.currentSeat=number(s,"currentSeat",-1);x.bankerSeat=number(s,"bankerSeat",-1);x.betTarget=number(s,"betTarget",0);x.streetStart=number(s,"streetStart",0);x.upMangoLevel=number(s,"upMangoLevel",0);x.roundSettlementTriggerSeat=number(s,"roundSettlementTriggerSeat",-1);x.lastMangoEvent=String.valueOf(s.getOrDefault("lastMangoEvent","NONE"));x.round=number(s,"round",0);x.stateVersion=lng(s.get("stateVersion"));x.roomStartedAtEpochMillis=lngOr(s.get("roomStartedAtEpochMillis"),0);x.roomEndsAtEpochMillis=lngOr(s.get("roomEndsAtEpochMillis"),0);x.terminalDeadlineEpochMillis=lngOr(s.get("terminalDeadlineEpochMillis"),0);x.roundSettlementDeadlineEpochMillis=lngOr(s.get("roundSettlementDeadlineEpochMillis"),0);copyLongMap(s.get("restartCarryScores"),x.restartCarryScores);x.mangoPool=lngOr(s.get("mangoPool"),0);x.operationDeadline=OperationDeadline.from(s.get("operationDeadline"));x.phase=Phase.valueOf(String.valueOf(s.get("phase")));copyPlayerDelta(s.get("lastDelta"),x.lastDelta=new LinkedHashMap<>());x.roundSettlementDeadlineEpochMillis=0;x.roundSettlementTriggerSeat=-1;x.restoreCarryBilling(s.get("carryBilling"));if(s.containsKey("sceneProgress")&&s.get("sceneProgress")==null)throw new IllegalArgumentException("sceneProgress null");if(s.containsKey("sceneProgress"))x.restoreSceneProgress(s.get("sceneProgress"));
+        if(x.rules.modern()){
+            x.table.restore(map(s.get("cxTable")),x.players);
+            for(var entry:x.table.cycles.entrySet()){
+                var cycle=entry.getValue();
+                if(cycle.settled || cycle.hands==0)x.clearTrustee(entry.getKey());
+            }
+            if(x.phase==Phase.FINISHED){
+                x.hostingSeats.clear();
+                x.timeoutCounts.clear();
+            }
+        }
         return x;}
-    public static StatePayload replay(StatePayload base,List<Object>ordered){Map<String,Object>state=new LinkedHashMap<>(base.asMap());long version=lng(state.get("stateVersion"));for(Object raw:ordered){Map<String,Object>event=map(raw);long next=lng(event.get("version"));if(next<=version)throw new IllegalArgumentException("[CX] replay version must increase");state=new LinkedHashMap<>(map(event.get("after")));if(lng(state.get("stateVersion"))!=next)throw new IllegalArgumentException("[CX] replay event/state mismatch");version=next;}return StatePayload.copyOf(state);}
+    public static StatePayload replay(StatePayload base, List<Object> ordered) {
+        Map<String,Object> state = base.asMap();
+        long version = lng(state.get("stateVersion"));
+        // Earlier snapshots may omit identity fields. Keep each known value across sparse frames.
+        Map<String,Object> identity = new HashMap<>();
+        checkReplayIdentity(identity, state);
+        for (Object raw : ordered) {
+            var event = map(raw);
+            long next = lng(event.get("version"));
+            if (next <= version) throw new IllegalArgumentException("[CX] replay version must increase");
+            state = map(event.get("after"));
+            if (lng(state.get("stateVersion")) != next)
+                throw new IllegalArgumentException("[CX] replay event/state mismatch");
+            checkReplayIdentity(identity, state);
+            version = next;
+        }
+        return StatePayload.copyOf(state);
+    }
+
+    private static void checkReplayIdentity(Map<String,Object> identity, Map<String,Object> state) {
+        for (String field : List.of("roomId", "gameCode", "playVersion")) {
+            Object value = state.get(field);
+            if (value == null) continue;
+            if (field.equals("roomId")) value = lng(value);
+            Object known = identity.putIfAbsent(field, value);
+            if (known != null && !known.equals(value))
+                throw new IllegalArgumentException("[CX] replay identity mismatch: " + field);
+        }
+    }
+
     /** The linked player map is the sole live ordering source; the list is its durable snapshot projection. */
     private static void restoreSeatJoinOrder(Map<String,Object> snapshot,CxSession session){
         Object raw=snapshot.get("seatJoinOrder");
@@ -794,7 +1160,7 @@ case"poker.chengdu2999.sit_req"->sit(playerId,requiredLong(b,"carryScore"),r.req
     }
     private Map<String,Object> carryBillingState(){
         List<Map<String,Object>> attempts=new ArrayList<>();
-        for(CarryAttempt a:carryAttempts.values()){Proposal p=a.proposal;Map<String,Object> row=new LinkedHashMap<>();row.put("attemptId",a.id);row.put("originalRequestId",p.originalRequestId());row.put("roomId",p.roomId());row.put("actorId",p.authenticatedActorId());row.put("seatId",p.seatId());row.put("carryScore",p.carryScore());row.put("kind",p.kind().name());row.put("applied",a.applied);row.put("used",a.used);row.put("terminated",a.terminated);attempts.add(Map.copyOf(row));}
+        for(CarryAttempt attempt:carryAttempts.values())attempts.add(attempt.snapshot());
         List<Map<String,Object>> effects=new ArrayList<>();for(Effect e:carryEffects){Map<String,Object> row=new LinkedHashMap<>();row.put("effectId",e.effectId());row.put("attemptId",e.attemptId());row.put("originalRequestId",e.originalRequestId());row.put("roomId",e.roomId());row.put("actorId",e.actorId());row.put("seatId",e.seatId());row.put("carryScore",e.carryScore());row.put("kind",e.kind().name());row.put("stage",e.stage().name());row.put("ordinal",e.ordinal());row.put("stateVersion",e.stateVersion());effects.add(Map.copyOf(row));}
         return Map.of("schemaVersion",1,"throughOrdinal",carryOrdinal,"ackThroughOrdinal",carryAckOrdinal,"ackBatchHash",carryAckHash,"attempts",List.copyOf(attempts),"pendingBySeat",Map.copyOf(pendingCarryBySeat),"appliedBySeat",Map.copyOf(appliedCarryBySeat),"effects",List.copyOf(effects));
     }

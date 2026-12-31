@@ -161,7 +161,10 @@ final class ZjhScoreEquivalenceTest {
 
     @Test void x25_preBetExpiryKeepsSeat() { // X25, D06: state-machine difference deliberately retained
         ZjhTable table = started(RULES, 3);
-        int queued = otherSeat(table, table.operatorSeat());
+        int actor = table.operatorSeat();
+        int queued = table.committedBets().keySet().stream().filter(seat -> seat != actor)
+                .min(java.util.Comparator.comparingInt(seat -> Math.floorMod(seat - actor, RULES.seatLimit())))
+                .orElseThrow();
         Map<String, Object> snapshot = mutableSnapshot(table);
         mutableSeat(snapshot, queued).put("looked", true);
         mutableSeat(snapshot, queued).put("preBet", 1);
@@ -307,8 +310,8 @@ final class ZjhScoreEquivalenceTest {
         first.sit(1002L);
         ZjhTable second = ZjhTable.restore(1L, first.authoritativeSnapshot());
 
-        first.start();
-        second.start();
+        ZjhReadyFixture.start(first);
+        ZjhReadyFixture.start(second);
 
         assertEquals(handsBySeat(first), handsBySeat(second));
     }
@@ -317,7 +320,7 @@ final class ZjhScoreEquivalenceTest {
         ZjhTable table = new ZjhTable(1L, 1L, rules(Map.of("totalRounds", 30)), 20260929L);
         table.sit(1001L);
         table.sit(1002L);
-        table.start();
+        ZjhReadyFixture.start(table);
         Map<Integer, Integer> counts = new LinkedHashMap<>();
         int dealtHands = 0;
         for (int round = 1; round <= 30; round++) {
@@ -352,7 +355,7 @@ final class ZjhScoreEquivalenceTest {
     private static ZjhTable started(ZjhRules rules, int players) {
         ZjhTable table = new ZjhTable(3600 + players, 1001, rules, 36, 360036L + players);
         for (int index = 0; index < players; index++) table.sit(1001L + index);
-        table.start();
+        ZjhReadyFixture.start(table);
         return table;
     }
 

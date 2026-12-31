@@ -143,6 +143,7 @@ public final class NnSession {
     requireMutable(operationId); requirePlayer(seat);
     if (phase != Phase.ROBBING || !rules.robOptions().contains(multiplier))
       throw new IllegalArgumentException("NN invalid rob multiplier");
+    if (robMultipliers.containsKey(seat)) throw new IllegalStateException("NN_ROB_ALREADY_RECORDED");
     if (multiplier > 0 && robMinCarryScore > 0) {
       Long carryScore = carryQuery.apply(seat);
       if (carryScore == null) throw new IllegalStateException("NN rob threshold requires carry score data");
@@ -156,6 +157,7 @@ public final class NnSession {
     requireMutable(operationId); requirePlayer(seat);
     if (phase != Phase.BETTING || seat == bankerSeat || !betOptions(seat).contains(multiplier))
       throw new IllegalArgumentException("NN invalid bet");
+    if (bets.containsKey(seat)) throw new IllegalStateException("NN_BET_ALREADY_RECORDED");
     bets.put(seat, multiplier); changed(operationId);
     Set<Integer> required = new LinkedHashSet<>(players.keySet()); required.remove(bankerSeat);
     if (bets.keySet().containsAll(required)) {

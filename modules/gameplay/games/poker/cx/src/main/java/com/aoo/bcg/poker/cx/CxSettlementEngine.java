@@ -88,7 +88,7 @@ public final class CxSettlementEngine {
         }
         return new Result(delta,carriedMangoPool,pool,tailWinners.stream().map(Player::seat).toList(),baseRefund,unallocated);
     }
-    static int compareTailFirst(CxHandEvaluator.SplitRank a,CxHandEvaluator.SplitRank b){int c=a.tail().compareTo(b.tail());return c!=0?c:a.head().compareTo(b.head());}
+    static int compareTailFirst(CxHandEvaluator.SplitRank a,CxHandEvaluator.SplitRank b){return a.compareTo(b);}
     private static Player winner(Player a,Player b){int tail=a.rank().tail().compareTo(b.rank().tail()),head=a.rank().head().compareTo(b.rank().head());if(tail<0&&head<=0)return a;if(tail==0&&head!=0)return head<0?a:b;return null;}
     private static Map<Integer,List<Player>> tiedGroups(List<Player> ordered){
         Map<Integer,List<Player>> groups=new HashMap<>();
